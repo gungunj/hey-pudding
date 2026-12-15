@@ -1,0 +1,20 @@
+[package]
+name = "pudding"
+version = "0.2.3"
+edition = "2021"
+
+[build-dependencies]
+tempfile = "3"
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+tokio = { version = "1", features = ["macros", "time", "sync", "process", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+security-framework = "3"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
