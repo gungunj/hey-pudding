@@ -1,0 +1,320 @@
+import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
+import { diffLines } from "diff";
+import { Markdown } from "./Markdown";
+import { FileText, Plus, ArrowUpRight, MessageCircle } from "lucide-react";
+import {
+  append,
+  decode,
+  encode,
+  listNotes,
+  noteId,
+  resolveSource,
+  saveNote,
+  searchLibrary,
+  title,
+  type Citation,
+  type Note,
+} from "./notes";
+import { useSession } from "./session";
+
+export function Changes({ before, after }: { before: string; after: string }) {
+  const { t } = useTranslation();
+  const parts = diffLines(before, after, { timeout: 80, maxEditLength: 2000 });
+  if (!parts)
+    return (
+      <>
+        <small>{t("largeDiff")}</small>
+        <pre>{before}</pre>
+      </>
+    );
+  return (
+    <pre className="changes" tabIndex={0}>
+      {parts.map((part, i) => {
+        const Tag = part.added ? "ins" : part.removed ? "del" : "span";
+        const marker = part.added ? "+ " : part.removed ? "− " : "  ";
+        return (
+          <Tag key={i}>
+            {part.value.replace(
+              /[^\n]*\n|[^\n]+$/g,
+              (line) => marker + line + (line.endsWith("\n") ? "" : "\n"),
+            )}
+          </Tag>
+        );
+      })}
+    </pre>
+  );
+}
+
+export function Notes({
+  source,
+  close,
+  jump,
+}: {
+  source?: Citation;
+  close: () => void;
+  jump: (source: Citation) => void;
+}) {
+  const { t } = useTranslation();
+  const chats = useSession((s) => s.chats);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [notes, setNotes] = useState<Note[]>();
+  const [draft, setDraft] = useState<Note>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<"editNote" | "previewNote" | "changesNote">(
+    "editNote",
+  );
+  const { matches, turns } = searchLibrary(
+    notes ?? [],
+    source || draft ? [] : chats,
+    draft ? "" : query,
+  );
+  const linked = source
+    ? matches.filter((n) =>
+        n.sources.some(
+          (s) =>
+            s.chat === source.chat &&
+            s.step === source.step &&
+            s.created === source.created,
+        ),
+      )
+    : [];
+  const turn = source && resolveSource(chats, source);
+  const dirty = !!draft && draft.base !== encode(draft);
+  function load() {
+    setError("");
+    void listNotes().then(setNotes, () => setError("noteError"));
+  }
+  useEffect(() => {
+    dialog.current?.showModal();
+    load();
+  }, []);
+  function choose(note: Note) {
+    setDraft(source && turn ? append(note, source, turn.question) : note);
+  }
+  function dismiss() {
+    if (busy) return;
+    if (dirty && !confirm) setConfirm(true);
+    else close();
+  }
+  async function save() {
+    if (!draft || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      setDraft(await saveNote(draft));
+      setSaved(true);
+      if (mode === "changesNote") setMode("previewNote");
+    } catch (e) {
+      setError(e === "noteConflict" ? "noteConflict" : "noteError");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      className="notes"
+      aria-labelledby="notes-heading"
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (confirm) setConfirm(false);
+        else dismiss();
+      }}
+    >
+      <h2 id="notes-heading">{t(source && !draft ? "addNote" : "library")}</h2>
+      {confirm ? (
+        <>
+          <p>{t("discardHint")}</p>
+          <footer>
+            <button onClick={() => setConfirm(false)}>
+              {t("keepEditing")}
+            </button>
+            <button onClick={close}>{t("discard")}</button>
+          </footer>
+        </>
+      ) : (
+        <>
+          <small>{t(isTauri() ? "notesLocal" : "notesPreview")}</small>
+          {!draft ? (
+            <>
+              <input
+                autoFocus
+                type="search"
+                aria-label={t(source ? "searchNotes" : "searchLibrary")}
+                placeholder={t(source ? "searchNotes" : "searchLibrary")}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {turn && <p className="excerpt">{turn.question}</p>}
+              {notes && (
+                <div className="note-list">
+                  {turn && (
+                    <button
+                      onClick={() =>
+                        choose({
+                          id: noteId(),
+                          base: null,
+                          text: "",
+                          sources: [],
+                        })
+                      }
+                    >
+                      <Plus />
+                      {t("newNote")}
+                    </button>
+                  )}
+                  {linked.length > 0 && <small>{t("linkedNotes")}</small>}
+                  {linked.map((note) => (
+                    <button key={note.id} onClick={() => choose(note)}>
+                      <FileText />
+                      <span className="truncate">{title(note.text)}</span>
+                    </button>
+                  ))}
+                  {turn && matches.length > linked.length && (
+                    <small>{t("appendNote")}</small>
+                  )}
+                  {!turn && !notes.length && !query.trim() && (
+                    <p>{t("emptyNotes")}</p>
+                  )}
+                  {matches
+                    .filter((n) => !linked.includes(n))
+                    .map((note) => (
+                      <button key={note.id} onClick={() => choose(note)}>
+                        <FileText />
+                        <span className="truncate">{title(note.text)}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+              {turns.length > 0 && (
+                <div className="note-list">
+                  <small>{t("chatMatches")}</small>
+                  {turns.map(({ source, excerpt }) => (
+                    <button
+                      key={source.chat + "-" + source.step}
+                      onClick={() => {
+                        close();
+                        jump(source);
+                      }}
+                    >
+                      <MessageCircle />
+                      <span className="truncate">{excerpt}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {notes && query.trim() && !matches.length && !turns.length && (
+                <p role="status">{t("noMatches")}</p>
+              )}
+              {error && <button onClick={load}>{t("retry")}</button>}
+            </>
+          ) : (
+            <>
+              <div className="note-modes">
+                {(["editNote", "previewNote", "changesNote"] as const).map(
+                  (m) =>
+                    m === "changesNote" &&
+                    (!dirty || draft.base === null) ? null : (
+                      <button
+                        key={m}
+                        disabled={busy}
+                        aria-pressed={mode === m}
+                        onClick={() => setMode(m)}
+                      >
+                        {t(m)}
+                      </button>
+                    ),
+                )}
+              </div>
+              {mode === "previewNote" ? (
+                <section className="preview" tabIndex={0}>
+                  <Markdown text={draft.text} />
+                </section>
+              ) : mode === "changesNote" && dirty && draft.base !== null ? (
+                <Changes
+                  before={decode([draft.id, draft.base]).text}
+                  after={draft.text}
+                />
+              ) : (
+                <textarea
+                  autoFocus
+                  aria-label={t("noteBody")}
+                  value={draft.text}
+                  readOnly={busy}
+                  onChange={(e) => {
+                    setSaved(false);
+                    setDraft({ ...draft, text: e.target.value });
+                  }}
+                />
+              )}
+              {draft.sources.length > 0 && <small>{t("noteSources")}</small>}
+              {draft.sources.map((s) => {
+                const original = resolveSource(chats, s);
+                return (
+                  <div key={[s.chat, s.step, s.created].join(":")}>
+                    {!original ? (
+                      <small>{t("deletedSource")}</small>
+                    ) : dirty ? (
+                      <details>
+                        <summary>{original.question}</summary>
+                        <pre>{original.question}</pre>
+                        <small>{t("replyLabel")}</small>
+                        <pre>{original.answer}</pre>
+                      </details>
+                    ) : (
+                      <button
+                        className="note-link"
+                        onClick={() => {
+                          close();
+                          jump(s);
+                        }}
+                      >
+                        <ArrowUpRight />
+                        <span className="truncate">{original.question}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {saved && <small role="status">{t("noteSaved")}</small>}
+            </>
+          )}
+          {error && <p role="alert">{t(error)}</p>}
+          <footer>
+            <button disabled={busy} onClick={dismiss}>
+              {t(dirty ? "cancel" : "close")}
+            </button>
+            {draft &&
+              dirty &&
+              (error === "noteConflict" ? (
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setMode("editNote");
+                    setDraft({ ...draft, id: noteId(), base: null });
+                    setError("");
+                  }}
+                >
+                  {t("asCopy")}
+                </button>
+              ) : (
+                <button
+                  className="primary"
+                  disabled={busy || !draft.text.trim()}
+                  onClick={save}
+                >
+                  {t("saveNote")}
+                </button>
+              ))}
+          </footer>
+        </>
+      )}
+    </dialog>
+  );
+}

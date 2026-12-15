@@ -4,6 +4,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 import {
+  FilePlus2,
+  NotebookPen,
   Trash2,
   House,
   MessageCircle,
@@ -24,6 +26,9 @@ import artwork from "./pudding.svg?raw";
 import { useModel, submitModel, stop } from "./models";
 import { ModelSettings, Approval } from "./ModelSettings";
 import "./style.css";
+import { Markdown } from "./Markdown";
+import { Notes } from "./NoteDialog";
+import type { Citation } from "./notes";
 import { initialize, useDisk } from "./workspace";
 import type { Source } from "../runtime/memory";
 
@@ -89,6 +94,7 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
   const { chats, selected, select, start, edit, remove, trip } = useSession();
   const [chat, setChat] = useState(false);
   const disk = useDisk();
+  const [notes, setNotes] = useState<{ source?: Citation }>();
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Source>();
   function jump(source: Source) {
@@ -185,6 +191,11 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
         else if (win) void win.hide();
         else setChat(false);
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSidebar(false);
+        setNotes({});
+      }
       if (e.metaKey && e.key === "n") {
         e.preventDefault();
         start();
@@ -279,6 +290,15 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
             <House />
             {t("home")}
           </button>
+          <button
+            onClick={() => {
+              setSidebar(false);
+              setNotes({});
+            }}
+          >
+            <NotebookPen />
+            {t("library")}
+          </button>
           <div className="group">
             {t("recent")}
             <button
@@ -356,11 +376,27 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
                   <p>{turn.question}</p>
                   <div>
                     <Character />
-                    <span>
-                      {turn.answer}
+                    <div className="reply">
+                      <Markdown text={turn.answer} />
                       <small>
                         {turn.local ? t("memory") : turn.model || t("demo")}
                       </small>
+                      <button
+                        className="source"
+                        disabled={!!disk.error}
+                        onClick={() =>
+                          setNotes({
+                            source: {
+                              chat: active.id,
+                              step: i,
+                              created: turn.created ?? 0,
+                            },
+                          })
+                        }
+                      >
+                        <FilePlus2 />
+                        {t("addNote")}
+                      </button>
                       {turn.source &&
                         (chats.some((c) => c.id === turn.source?.chat) ? (
                           <button
@@ -373,7 +409,7 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
                         ) : (
                           <small>{t("deletedSource")}</small>
                         ))}
-                    </span>
+                    </div>
                   </div>
                 </article>
               ))}
@@ -436,6 +472,13 @@ function Main({ paused, toggle }: { paused: boolean; toggle: () => void }) {
           </section>
         )}
       </main>
+      {notes && (
+        <Notes
+          source={notes.source}
+          close={() => setNotes(undefined)}
+          jump={jump}
+        />
+      )}
       <Approval />
       <dialog ref={deleteDialog}>
         <h2>{t("removeChat")}</h2>

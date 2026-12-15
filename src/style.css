@@ -325,7 +325,7 @@ article {
   white-space: pre-wrap;
   font-size: 15px;
 }
-article p {
+article > p {
   width: fit-content;
   max-width: 86%;
   padding: 9px 15px;
@@ -333,7 +333,7 @@ article p {
   border-radius: 17px 17px 4px 17px;
   margin-left: auto;
 }
-article div {
+article > div {
   display: flex;
   gap: 10px;
   margin: 22px 0 30px;
@@ -423,8 +423,12 @@ input {
   min-width: 0;
   max-width: 74%;
 }
-article span {
+article span,
+article .reply {
   min-width: 0;
+}
+article .reply {
+  flex: 1;
 }
 article small {
   margin-top: 6px;
@@ -535,4 +539,248 @@ article:focus {
   .conversation .welcome .character {
     width: 78px;
   }
+}
+
+dialog.notes {
+  width: min(620px, 93vw);
+}
+.notes textarea,
+.notes pre,
+.notes .excerpt {
+  margin: 14px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 24vh;
+}
+.notes textarea {
+  height: 36vh;
+  max-height: none;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.notes textarea:focus {
+  border-color: var(--accent);
+}
+.notes summary {
+  cursor: pointer;
+  padding: 6px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notes details + small,
+.note-list {
+  margin-top: 12px;
+}
+.note-list button,
+.notes .note-link {
+  background: transparent;
+  width: 100%;
+  padding-left: 4px;
+}
+.note-list button:hover,
+.notes .note-link:hover {
+  background: var(--cream);
+}
+.notes footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+.notes [role="status"],
+.notes .note-link {
+  color: var(--accent);
+}
+.notes input[type="search"] {
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font: inherit;
+  outline: none;
+}
+.notes input[type="search"]:focus {
+  border-color: var(--accent);
+}
+.note-modes {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+.note-modes button {
+  padding: 6px 11px;
+  font-size: 13px;
+  background: transparent;
+  color: var(--muted);
+}
+.note-modes button:hover {
+  background: #b78c5614;
+}
+.note-modes button[aria-pressed="true"] {
+  background: var(--cream);
+  color: #32291f;
+  font-weight: 600;
+}
+.notes .preview,
+.notes .changes {
+  margin: 14px 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  overflow: auto;
+  height: 36vh;
+  max-height: none;
+}
+.notes .preview:focus-visible,
+.notes .changes:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.notes .changes {
+  font:
+    13px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.notes .changes ins,
+.notes .changes del,
+.notes .changes span {
+  display: block;
+  text-decoration: none;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.notes .changes ins {
+  background: #e6f4ea;
+  color: #1f5c2e;
+}
+.notes .changes del {
+  background: #fce8e6;
+  color: #8f241c;
+}
+.markdown {
+  white-space: normal;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #32291f;
+  overflow-wrap: anywhere;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p {
+  margin: 0.65em 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 1em 0 0.45em;
+}
+.markdown h1 {
+  font-size: 1.35em;
+}
+.markdown h2 {
+  font-size: 1.18em;
+}
+.markdown h3 {
+  font-size: 1.05em;
+}
+.markdown ul,
+.markdown ol {
+  margin: 0.6em 0;
+  padding-left: 1.4em;
+}
+.markdown ul {
+  list-style: disc;
+}
+.markdown ol {
+  list-style: decimal;
+}
+.markdown li {
+  margin: 0.2em 0;
+}
+.markdown li.task-list-item {
+  list-style: none;
+  margin-left: -1.4em;
+}
+.markdown li > input[type="checkbox"] {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.markdown blockquote {
+  margin: 0.7em 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid #dfae69;
+  color: var(--muted);
+}
+.markdown code {
+  font:
+    0.9em ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  background: #f5efe7;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.markdown pre {
+  margin: 0.75em 0;
+  padding: 10px 12px;
+  background: #faf6f1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: none;
+  white-space: pre;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 13.5px;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: left;
+}
+.markdown th {
+  background: #faf6f1;
+  font-weight: 600;
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 1em 0;
+}
+.markdown .link-text {
+  color: var(--accent);
+  text-decoration: underline dotted;
 }
