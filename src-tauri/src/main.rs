@@ -1,4 +1,5 @@
 mod harness;
+mod notes;
 mod pi;
 mod storage;
 use tauri::{
@@ -126,6 +127,8 @@ fn main() {
         .manage(harness::Harness::default())
         .invoke_handler(tauri::generate_handler![
             storage::load_workspace,
+            notes::list_notes,
+            notes::save_note,
             storage::save_workspace,
             open_surface,
             configure_menu,
