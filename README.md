@@ -31,6 +31,14 @@ Local English and Chinese rules cover one trip at a time. Suggested dates are ed
 
 The desktop app saves drafts, completed turns and trip state to `workspace/pudding.sqlite3` in the app data directory. The database has no separate encryption. Confirm deletion from the chat header to remove that chat and its linked trip. Historical replies in other chats remain. Browser previews do not persist chats.
 
+## Save a conversation as a note
+
+Chat replies render Markdown (including GFM tables and task lists) without loading remote images or opening links directly. Choose **Add to notes** under a reply and **Create a note**. Edit the Markdown, switch to **Preview** to check formatting, and choose **Save note**. Only your selected message seeds the draft. Expand the source to check Pudding’s reply. No model request is made.
+
+In a different chat, select the same note to append a message. Switch to **Changes** to review a line-by-line diff before saving, or cancel and discard the draft. Open **Notes** in the sidebar (or press `Cmd+K` / `Ctrl+K`) to search across saved notes and chat history, edit notes, or jump back to their original messages. Deleting a chat keeps the note and marks its source as deleted.
+
+The desktop app stores unencrypted Markdown in the app data directory under `notes/`. The final comment contains local source references. If the file has changed, keep your edits in a separate copy. Unsaved edits and browser preview notes are temporary.
+
 ## Model settings
 
 Click the model name in the composer or open Settings. Select a provider, enter a model ID and choose Save model. Each provider retains its last configuration. Browser previews only offer scripted replies.
