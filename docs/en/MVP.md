@@ -2,11 +2,11 @@
 
 [简体中文](../zh-CN/MVP.md) · [Overview](../../README.md)
 
-Proposal · Build three demonstrable increments. Test whether people want to keep Pudding on their desktop before investing in more artwork and integrations.
+Proposal · Ship in demonstrable increments. Validate desktop companionship, next-day continuity and local Wiki trust before expanding integrations and generated props.
 
-## First demo · Pick up yesterday’s conversation
+## First demo · Pick up yesterday’s conversation (V0.2 baseline verified)
 
-Try the companion on one Mac with observation off. Use idle and map poses, one correctable event and its original conversation. Test window behavior with fixtures, then connect one model for natural conversation and corrections.
+Verify desktop companionship on one Mac with observation off, idle and map poses, one correctable local event memory and its original conversation.
 
 | Action | Expected result |
 | --- | --- |
@@ -16,27 +16,23 @@ Try the companion on one Mac with observation off. Use idle and map poses, one c
 | Say “I was looking it up for a friend” or advance past the trip | The theme and prompts clear and stay cleared after restart. The original chat remains. |
 | Discuss a project color palette without mentioning travel | Chat works without triggering travel or a specialized interface. Timeouts preserve input. |
 
-Try it during two real workdays. Note what prompted voluntary use, interruptions and hiding. Check next-day continuity and willingness to keep it running before choosing what to refine.
-
-## Second step · Extend the experience
+## Second step · Core desktop Agent experience (V1 core)
 
 | Scenario | Acceptance |
 | --- | --- |
-| Chat to notes | Turn a project discussion into a sourced Markdown draft. Update one note across sessions. Rejection preserves the file and retries avoid duplicates. |
-| Travel and consent | Enable one activity source. Travel research yields at most a tentative clue. Confirmation enables the theme. Revocation stops new observations. |
-| Home and Workspace | Home has no graph. Open a suggested draft, edit it, return Home and reopen it with edits intact. Chat remains available without suggestions. |
-| Right chat panel | Keep navigation on the left. Ask about departure, then the route. Focus shifts from the trip to route notes without moving nodes. Check citations independently. Late results cannot replace current focus. Switching to an unrelated project clears the travel graph. |
-| Local memory graph | Open Memory from the sidebar and select the trip in the graph. Keep selection in list view. Editing the date updates Home. Forgetting the event preserves route notes. |
-| External sources | Manually import an authorized agent excerpt with attribution. Separate its suggestions from user decisions. |
-| Obsidian | Write a linked note in a designated test vault folder. An external edit updates search. Concurrent edits surface a conflict and preserve the file. |
-| Languages | Run the first demo in English and Simplified Chinese. Switching locales preserves notes, events and citations. |
+| Independent sessions & shared memory | Collapsible “Recent chats” and New chat in the sidebar keep topics separate. Events, project context and preferences are extracted automatically with quiet inline notices; a brand-new chat recalls yesterday’s memory across sessions, and users can inspect, reschedule or forget anytime in Memory. |
+| Interactive memory associations | Memory defaults to a local association graph (including cross-event links). Selecting any node highlights its direct edges and dims unrelated nodes; forgetting disconnects its edges live while preserving independent notes and chats. The right chat panel shifts highlights smoothly by turn and lists turn citations separately. |
+| Two-layer library (read-only sources + local Wiki) | Support uploading/dropping PDFs, Markdown, screenshots and authorized external Agent sessions as **strictly read-only sources** that Pudding never modifies. Pudding auto-maintains its local Wiki (or an approved `Pudding/` folder in Obsidian) with quiet notices and one-click undo, separating facts, suggestions and concurrent conflicts. |
+| 6-state layered SVG character | Lock the base chassis and drive `working` (headphones), `writing` (notebook & pencil), `waiting` (raised hand), `trip` (map), `study` (book & glasses) and `idle` poses by priority. Reduced motion switches immediately to still poses with text labels. |
+| V1 plugin-free lightweight awareness | Observation starts off. Grant per-source macOS native access to active page titles/URLs, editor projects or error clipboards (never page bodies). Clues surface quietly in Home or the desktop companion; revoking clears queued clues immediately. |
+| Languages | Run core flows in both English and Simplified Chinese. Switching interface language preserves notes, read-only sources, memories and citations. |
 
-## Third step · Test one external agent
+## Third step · External Agent delegation & background follow-up (Codex first)
 
-Evaluate Codex first. Select a project discussion excerpt and request implementation steps. Preview the destination and payload. Cancellation sends nothing. Returned work stays in a draft until accepted.
+1. **Tiered permissions & inline approval**: Select a discussion excerpt or drop an error screenshot and ask an external tool (evaluating Codex first) for implementation steps or a minimal fix. Show target tool, permission scope and payload preview inline before sending; cancellation sends nothing.
+2. **Background execution & result draft**: Approved delegations run in the background (`working` pose, live indicator on the matching sidebar chat, zero focus stealing) and return a reviewable draft before writing to the local Wiki.
+3. **Graceful degradation & memory-driven light reminders**: Record launch, submission, progress and result capabilities separately; launch-only tools show “Opened” with manual import. Validate memory-driven light reminders (pre-exam review, trip checklist).
 
-Record launch, submission, progress and result support separately. A launch-only integration shows “Opened” and offers manual copying and result import. Automated delegation requires a verified submission and returned result.
+## Deferred (V2 and later)
 
-## Deferred
-
-Generated Web UI, teaching widgets, complex task dashboards, freeform layouts, 3D and generated assets, library-wide knowledge graph visualization, bulk conversation capture, unattended rewrites, concurrent orchestration and device sync. Measure idle CPU, memory, model requests and time to first response before setting performance budgets.
+Optional browser clipper extension (for full-page capture into read-only sources), cached LLM-generated prop SVG patches for long-tail themes, broader tool/MCP orchestration, generated Web UI, teaching widgets, complex Cron builders, gamification, 3D assets, library-wide graph visualization and multi-device sync. Capture idle CPU, memory, model request counts and time-to-first-response baselines before setting performance budgets.

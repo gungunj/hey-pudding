@@ -31,6 +31,11 @@ import { Notes } from "./NoteDialog";
 import type { Citation } from "./notes";
 import { initialize, useDisk } from "./workspace";
 import type { Source } from "../runtime/memory";
+import { PrototypeApp } from "./prototype/PrototypeApp";
+
+const isPrototype =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("prototype") === "1";
 
 const native = isTauri();
 const win = native ? getCurrentWindow() : null;
@@ -579,6 +584,10 @@ function App() {
   );
 }
 async function launch() {
+  if (isPrototype) {
+    createRoot(document.getElementById("root")!).render(<PrototypeApp />);
+    return;
+  }
   if (native && !pet) await initialize();
   createRoot(document.getElementById("root")!).render(<App />);
 }

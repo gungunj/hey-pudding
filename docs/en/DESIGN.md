@@ -2,88 +2,85 @@
 
 [简体中文](../zh-CN/DESIGN.md) · [Overview](../../README.md)
 
-Home and Workspace coexist. Layouts, movement and colors below are prototype proposals.
+Desktop capture and main-window depth coexist. The layout, Agent flow and layered character rules below guide the prototype and V1 implementation.
 
-## Three entry points, one character
+## Three entry points, one character and state machine
 
 | Surface | User goal | Interaction |
 | --- | --- | --- |
-| Desktop companion | Capture a thought or ask a question | Click for quick chat, drag to move, Escape to dismiss and restore focus. Provide keyboard access, pause and hide. |
-| Home | Pick up where you left off | Show the character, composer and suggested next steps. Offer “Talk about today” even with no history or permissions. |
-| Workspace | Edit notes alongside their sources | Navigation on the left, editor in the center, optional chat and sources on the right. Use a drawer in narrow windows. |
+| Desktop companion | Quick chat, drag-and-drop screenshots/PDFs, light reminders | Floats on the desktop, drags to reposition, accepts dropped files directly. Click opens a quiet card; Escape dismisses and restores focus. Supports keyboard access, pause and hide. |
+| Home | Read Pudding’s briefing, resolve pending items, pick up work | Centers the character with a “Why?” status explanation, lists pending observation clues, approvals and active themes, and provides a multimodal drop composer. No graph on Home. |
+| Main window workspace | Multi-turn Agent collaboration, Wiki review, memory exploration | Minimal left navigation, focused center view (Chat / Library / Memory / Capabilities & Privacy), and a single-slot right panel on demand for Memory linkage or Document preview. Narrow windows convert sidebars into drawers. |
 
-Preserve drafts, document selection and scroll position across surfaces. Update background status without taking focus. For the first Home, use space and character movement. Defer room decoration and custom panes.
+Preserve drafts, document selection and scroll position across views. Background completions and automatic memory updates never steal focus.
 
-## Main window layout from the earlier Pudding client
+## Main window layout: clear hierarchy in a minimal sidebar
 
-Keep the adjustable navigation sidebar, central canvas and collapsible chat panel from the earlier desktop layout. Home and Workspace share this frame. Moving from chat to the library keeps navigation in place while the center and right panel follow the task.
+Keep an adjustable, collapsible left sidebar, a focused central canvas and a single-slot right context panel. Separate **fixed primary navigation** from the **collapsible recent conversation list** so long histories never push core destinations off screen:
 
-| Position | Prototype behavior |
+| Position | Design behavior |
 | --- | --- |
-| Top left | Keep the avatar and name. Click to return Home. Show current activity below the name. Move model and connection controls to Settings. |
-| Middle left | Retain collapsible Recent chats and Library groups with New chat beside the chat heading. Keep Memory and Tasks as navigation items. Scroll long lists independently. |
-| Bottom left | Pin Settings so privacy and observation controls remain reachable even with a long history. |
-| Center | Show the character and next steps on Home. Keep the message list and bottom composer in chat. Open the editor from the library list. |
-| Right | In chat, stack the memory graph, reply citations and character in that order. Collapse the panel or hide just the character to make room for reading. |
+| Top left | Live Pudding avatar (reflecting real-time state), name and live status subtitle (e.g. “Map mode”, “Codex running”, “1 item waiting”). |
+| Primary navigation (4 fixed items) | `Home`, `Library`, `Memory`, `Capabilities & Privacy`. |
+| Middle left (collapsible, independent scroll) | `▾ Recent chats` with `+` New chat beside it. Uses a lighter secondary row style without repetitive icons, showing timestamp or a subtle status indicator (caramel dot for pending approval, pulsing green dot for background execution). |
+| Bottom left (pinned) | Mini background progress strip (visible only while running), Desktop companion preview/toggle, language and settings. |
+| Center | Home shows the character, briefing and drop composer; Chat stays clean single-column by default; Library and Memory use clear list/graph and detail panes. |
+| Right (single slot, on demand) | In Chat, show either “Turn memory linkage + citations” or a “Linked document / draft drawer”. Never add a fourth column. |
 
-### Memory graph in the right chat panel
+### Chat: Agent trace, quiet notices and inline approvals
 
-Keep navigation on the left. The graph on the right highlights the current topic. The citations below list sources used for the reply. Highlighting indicates relevance alone and makes no claim about citation or disclosure to a model.
+Keep everyday conversation in a focused single column rather than forcing a permanent `.md` split-screen:
 
-1. “When is my probability exam?” highlights the Friday exam.
-2. A follow-up about a mistake dims the exam and highlights the review notebook, conditional probability and their existing edge. Preserve node positions across turns.
-3. Update focus on a stable topic change for the active turn, never on each generated token. Emphasize one or two key nodes and clear emphasis when no match exists. Use outlines and bold labels alongside color. Switch immediately with reduced motion.
+1. **Collapsible execution trace (Tool & Memory Trace)**: Show concise steps above each reply (e.g. “Read local memory → Search read-only PDF → Auto-update local Wiki”) so users can see what the Agent actually did.
+2. **Quiet notices for automatic memory & local Wiki**: When Pudding records a memory or updates its local Wiki, attach a subtle non-blocking strip below the reply with “Inspect / Correct” (jumps to Memory) or “View doc / Undo”.
+3. **Inline approval cards (Human-in-the-loop)**: Shown only for outbound cloud calls, external Agent delegation (such as Codex) or writes to external apps (calendar/repos). Display target tool, scope and payload/diff preview; approval transitions the card in place into a background progress state and surfaces the returned draft on completion.
 
-Inspect a node in the same panel. Closing details returns to the current turn. Never interrupt a note preview. Clear the graph on chat switches and ignore late highlights from previous chats or turns. Keep Home free of graphs.
+### Right chat panel: live memory linkage and citations
 
-### From chat to a note
+Render a position-stable local relation graph that shifts focus smoothly on stable turn changes, never per streamed token:
 
-| Action | Center | Right panel |
+- Clicking different turns or shifting topics moves highlight emphasis smoothly (e.g. from “Coast Weekend ↔ Route Note” to “API Refactor ↔ Codex”) while dimming unrelated nodes.
+- List “Turn citations” separately below to distinguish “topical relevance” from “sources actually sent to the model”.
+- Clicking a node opens its linked document in the same right slot. Switching chats clears old focus and drops late updates from previous turns. Keep Home free of graphs.
+
+### Library: two-layer isolation (Local Wiki + Read-only Sources)
+
+Split the sidebar list into two explicit sections:
+
+1. **Pudding Local Wiki (auto-maintained)**: Pudding organizes topics, maintains backlinks and appends key takeaways. Clearly separate confirmed text, model suggestions (pending adoption) and external concurrent conflicts (preserving both versions).
+2. **Read-only Sources (never modified)**: Holds uploaded PDFs, docs, screenshots, imported external Agent sessions and mounted Obsidian originals. Displays an explicit read-only banner with a one-click “Distill into local Wiki” action.
+
+### Memory: interactive association network
+
+Default to the **Memory relation graph** (sharing selection with list view):
+
+- Display events, linked notes, source quotes, core concepts, delegated tasks and **cross-event links** (such as `Probability Exam Dec 18` — “Post-exam getaway” — `Coast Weekend Dec 19`).
+- Selecting any node highlights its direct edges and neighbors while dimming unrelated nodes; the inspector lists source quotes, one-hop neighbors (clickable to traverse) and actions (reschedule, pin theme, forget).
+- Forgetting an event removes its active edges and theme prompts live on the canvas while keeping independent notes, original chats and read-only sources intact.
+
+### Resizing and accessibility
+
+Default to a ~210 px sidebar and ~32% (or 350–420 px) right panel with drag and keyboard divider support. Narrow windows turn the right panel into a temporary drawer first, then collapse the sidebar, returning focus to the trigger on close. Reduced motion disables breathing and transition animations while keeping clear static poses and text labels.
+
+## When the character changes (6-state layered SVG state machine)
+
+Lock the body silhouette, gradients and stroke style from [pudding.svg](../../src/pudding.svg) and switch between 6 layered vector poses driven directly by Agent state:
+
+| Pose | Trigger | User control |
 | --- | --- | --- |
-| Choose “Resume studying” on Home | Reopen the last study note | Start closed. Open on source selection. |
-| Ask about the exam in chat | Messages and composer | Exam highlighted in the graph, with citations and Pudding below |
-| Select messages and choose “Save as note” | Keep the conversation and selection visible | Preview the draft in place with edit, save and discard controls |
-| Choose “Open note” after saving | Open that note | Focus the source message and allow follow-up questions |
+| `working` (headphones) | Delegated external Agent (e.g. Codex) or long tool running in background | Monitor progress or cancel from status strip |
+| `writing` (pencil & notebook) | Automatically updating or distilling the local Wiki | Restores previous theme when done; supports undo |
+| `waiting` (raised hand + indicator) | Pending outbound/delegation approval or new observation clue | Inspect and approve/decline; dismissed clues stay quiet |
+| `trip` / `study` (map / book & glasses) | Active travel or study memory event | Click “Why?” to inspect source, date and reschedule or forget |
+| `idle` (resting) | No active background run, pending approval or life theme | Click anytime for quick chat |
 
-Discarding returns to the selection. Back from the note restores the chat, scroll position and unsent text. Show one panel at a time on the right to avoid adding a fourth column. Show the character once in the window, central on Home and smaller at the lower right in Workspace.
+Priority order: **hidden/paused > working (`working`) > writing (`writing`) > awaiting user (`waiting`) > pinned/latest active life theme (`trip`/`study`) > idle (`idle`)**. Long-tail life themes later generate scoped prop SVG patches matching the palette and anchor slots, cached locally.
 
-### Resizing
+## Visual style and early concept references
 
-Start the prototype with the earlier layout’s regular 200 px sidebar and a chat panel using roughly 32% of the remaining width. Support drag and keyboard adjustment on both dividers. Protect the reading area and composer. As space runs out, turn the right panel into a temporary drawer first, then collapse navigation. Return focus to the trigger when the drawer closes. Restore the preferred widths and visibility when the window grows.
+Use warm white surfaces (`#FDFBF7` / `#F5F2EC`), dark charcoal ink (`#1F1B16`) and restrained caramel accents (`#C8741E`). Avoid pill clutter; rely on whitespace, 1px warm hairlines and crisp typography for a native macOS feel.
 
-## Home suggests what to do next
-
-Keep shortcuts on Home. Omit the graph and its preview link. Suggest up to two concrete next steps based on recent conversations, notes and unfinished work. “Retry yesterday’s dice problem” opens the question. “Plan day two in Tokyo” returns to the itinerary draft. Selection restores context without sending messages or starting external tasks. Hide the section when no suggestion fits.
-
-## Explore relationships in Memory
-
-Open Memory from the sidebar. Default to a local graph of sources, current effects and linked notes or tasks. Label each edge and include only explicit references or confirmed relationships. Selection updates the inspector with sources and actions. Graph and list share search, selection and keyboard access.
-
-Editing the date updates the countdown and theme expiry. Forgetting the event removes its links and theme prompts while preserving independent chats, notes and tasks.
-
-## When the character changes
-
-| Trigger | Visible response | User control |
-| --- | --- | --- |
-| Tentative travel clue | Keep the current theme. Home may ask once. | Dismissing silences the same clue. |
-| Confirmed trip or exam | Show a suitcase or book. | “Why?” reveals source, date and correction. |
-| Drafting a note | Play a short writing action. | Restore the theme on cancellation or completion. |
-| External task awaiting consent | Raise a hand with a text label. | Inspect or decline. Inaction sends nothing. |
-| Event ends | Put the prop away. | Notes remain accessible. |
-
-Priority runs from hidden or paused to awaiting input, working, life theme and idle. For overlapping events, prefer a pinned active theme, then the most recently confirmed active event. Allow a return to the default at any time.
-
-## First visual review
-
-Try warm white surfaces, dark text and a restrained caramel accent. Keep expression in the character and the editor quiet. Prototype idle, reading, map and writing poses. Reduced motion uses still poses and keeps labels.
-
-Test idle behavior, quick chat and theme changes on a real desktop. Use a weekend trip and a project discussion to check whether people can resume a conversation or quiet the companion. Check keyboard focus, clipping, contrast and comprehension without animation in both languages at narrow widths.
-
-## Layout reference · Early exam-week concepts
-
-Use these frames to review character placement, columns and memory highlights. Exercises are sample content. Teaching widgets are out of scope.
-
-These static Chinese mockups follow the second visual direction. Times, tasks and messages are illustrative. The last frame assumes the user approved delegation and the exercises were returned.
+Below are early exam-week static concepts preserved for historical layout comparison (exercises are illustrative only; teaching widgets are out of scope):
 
 ### Home · Suggested next steps
 

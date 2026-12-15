@@ -2,37 +2,42 @@
 
 [简体中文](../zh-CN/PRODUCT.md) · [Overview](../../README.md)
 
-2026-12-15 · Initial product discussion
+2026-12-15 · Product direction finalized
 
-People work on one project across several AI conversations. Two weeks later, recovering a decision often means rereading a whole thread. Pudding should feel welcome on the desktop. A small gesture can recall what mattered recently. One click should bring back the decision and its evidence.
+People work on one project across several AI conversations. Two weeks later, recovering a decision often means rereading a whole thread. Pudding is a local-first desktop AI companion that changes with your day, turns scattered chats and reference files into a living Markdown Wiki, and delegates selected work to external tools such as Codex.
 
 ## Agreed direction
 
 | Decision | Effect on the experience |
 | --- | --- |
-| Companionship comes first, with both Home and Workspace | Click the character to chat. Open Workspace for longer edits. |
-| Appearance follows recent life events | Start with preset study and travel themes. Explore generated clothing, props and scenes later while preserving the character’s identity. |
-| Awareness requires consent | Users choose what Pudding can observe. Conversation still works with observation off. |
-| Conversations can become lasting knowledge | Turn discussions into editable documents. An LLM-maintained Wiki keeps topics, links and sources together. |
-| Support a standalone library and Obsidian | Start from scratch or choose an existing vault. |
-| Run an independent agent loop on the client | Remove the OpenClaw dependency. Aim to delegate selected tasks to coding agents or tools such as WorkBuddy. |
+| Desktop capture, main window depth | Use the desktop companion for quick chat, dropping screenshots/PDFs and light updates; open the main window for approvals, Wiki editing and memory exploration. |
+| Independent sessions, shared memory and knowledge | Recent conversations stay separate by topic without cross-talk, while every new chat shares the same global memory and local Wiki for next-day continuity. |
+| Automatic memory with non-intrusive correction | Extract events, project context and personal preferences automatically. Show a quiet inline notice without blocking the flow, with one-click review, rescheduling or forgetting in Memory. |
+| Two-layer library: read-only sources + Pudding-maintained local Wiki | Uploaded PDFs/docs/screenshots, imported agent sessions and existing Obsidian originals stay strictly read-only. Pudding only maintains its own local Wiki (or an approved `Pudding/` subfolder in Obsidian), keeping topics and backlinks updated. |
+| Tiered permissions: local autonomy, preview before outbound | Local retrieval, memory updates and Pudding local Wiki maintenance run automatically with a visible trace and one-click undo. Cloud calls, external agent delegation (such as Codex) and writes to external apps require inline approval previews. |
+| Consent-based awareness, plugin-free lightweight V1 | Observation starts disabled and is enabled per source; revoking clears queued clues immediately. V1 uses native macOS APIs to read active app/page titles, URLs, editor projects and error clipboards without reading page bodies; V2 adds an optional browser clipper extension. |
+| Background tracking and memory-driven light reminders | Follow asynchronous delegated runs (such as Codex) in the background with quiet completion updates, plus memory-driven reminders (pre-exam review, trip checklists, daily briefs) without stealing focus. |
+| Pure state- and theme-driven character expression | No gamified leveling or cosmetics store. Lock the character chassis and drive 6 layered SVG poses from real Agent states and life themes; explore cached generated prop patches for long-tail themes later. |
 | Design for multiple languages | Handle interface text, character voice, model output and source languages independently. |
 
 ## Conversation and companionship
 
-Use natural language by default, with Markdown, images and files where helpful. Home suggests what to resume. The right chat panel highlights topical connections separately from citations. Defer generated Web UI, teaching widgets and complex task dashboards.
+Use natural language by default, with Markdown, images and files where helpful. Conversations display a collapsible Agent execution trace and inline approval cards for external actions. The right panel opens on demand for local memory highlights with separate citations, or slides out a linked document drawer. Defer generated Web UI, teaching widgets, complex Cron dashboards and gamification.
 
-## One event, three records
+## One event, three records + read-only sources
 
-“I’m thinking of going to the coast this weekend. We haven’t picked a route yet.” The original message stays in chat. A confirmed date can become a time-limited memory. Create an editable route note when the user asks for one.
+Say “I’m thinking of going to the coast this weekend, route undecided” and drop in `east-coast-guide.pdf`.
 
-The next discussion should update the same note and keep its references. An early train stays a suggestion until the user adopts it. The end of the trip retires the theme and reminders. The user decides whether to keep the note.
+- **Original message (Chat)**: stays in the conversation as provenance.
+- **Read-only source (Sources)**: the uploaded PDF is indexed locally and never modified by Pudding.
+- **Memory**: Pudding automatically records the time-bounded trip event, switches to the map pose, tracks cross-event links (such as an exam the day before), and retires prompts when the trip ends or is forgotten.
+- **Local Wiki (Library)**: Pudding distills route points into the editable `Coast Weekend Route` note with backlinks and citations. Model proposals such as an early train stay marked as suggestions until adopted. Ending or forgetting the event leaves the note intact.
 
 ## Open questions
 
-- Can people explain why Pudding opened a map and correct a mistaken assumption?
-- In another session tomorrow, can they recover a decision, its source and the unresolved questions?
-- Which Wiki edits would they delegate? Start by previewing proposed changes.
-- Which external tool accepts a bounded task and returns a verifiable result? Test one real integration before committing.
+- Can people immediately read the 6 layered poses (idle, map, study, working, waiting, writing) and correct any mistaken state effortlessly?
+- In a fresh session tomorrow, can they recover unresolved decisions, sources and memory links without restating background?
+- Do quiet inline notices and one-click undo feel trustworthy enough for automatic memory and local Wiki updates?
+- Which external tool (evaluating Codex first) reliably accepts scoped delegation, runs in the background and returns verifiable result drafts?
 
-Release scope, character art and the stack remain proposals. The [MVP plan](MVP.md) sets out the proposed order of experiments.
+Release milestones and implementation boundaries continue to be validated. The [MVP plan](MVP.md) records the staged acceptance order.
