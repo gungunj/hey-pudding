@@ -70,47 +70,10 @@ button > svg {
 .pet:active {
   cursor: grabbing;
 }
-@media (prefers-reduced-motion: no-preference) {
-  :not(.paused) > .pet .body,
-  :not(.paused) > .app .canvas > .character .body {
-    transform-origin: 100px 149px;
-    animation: breathe 4s ease-in-out infinite;
-  }
-  :not(.paused) > .pet .eyes,
-  :not(.paused) > .app .canvas > .character .eyes {
-    transform-origin: 100px 97px;
-    animation: blink 5.7s infinite;
-  }
-  :not(.paused) > .pet:hover .hand {
-    transform-origin: 155px 130px;
-    animation: wave 0.42s ease-in-out alternate 4;
-  }
-}
-@keyframes breathe {
-  50% {
-    transform: scale(1.015, 0.97);
-  }
-}
-@keyframes blink {
-  0%,
-  45%,
-  49%,
-  100% {
-    transform: scaleY(1);
-  }
-  47% {
-    transform: scaleY(0.08);
-  }
-}
-@keyframes wave {
-  to {
-    transform: translateY(-12px) rotate(22deg);
-  }
-}
 .app {
   display: flex;
   height: 100vh;
-  background: white;
+  background: #fdfbf7;
 }
 aside,
 main,
@@ -123,7 +86,8 @@ aside {
   width: 210px;
   flex: none;
   padding: 40px 12px 16px;
-  background: linear-gradient(150deg, #faf5ef, #f8f6f4);
+  background: #f5f2ec;
+  overflow-y: auto;
   border-right: 1px solid var(--line);
 }
 .brand {
@@ -148,7 +112,7 @@ small,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 20px 0 5px 12px;
+  margin: 20px 0 5px;
 }
 nav {
   overflow: auto;
@@ -494,14 +458,6 @@ dialog.approval {
   text-align: left;
   margin: 0 0 10px;
 }
-.character .map {
-  display: none;
-}
-[data-map="true"] > .pet .map,
-[data-map="true"] .canvas > .character .map,
-[data-map="true"] .welcome .map {
-  display: inline;
-}
 button.source {
   background: none;
   color: var(--accent);
@@ -783,4 +739,252 @@ dialog.notes {
 .markdown .link-text {
   color: var(--accent);
   text-decoration: underline dotted;
+}
+.character.pa-avatar {
+  aspect-ratio: 10/9;
+}
+.paused .character * {
+  animation: none;
+}
+.app aside button {
+  gap: 8px;
+}
+.group button {
+  padding: 6px;
+  font-size: 12px;
+}
+#recent button {
+  font-size: 13px;
+  justify-content: space-between;
+}
+#recent button small {
+  flex: none;
+  padding: 0;
+  font-size: 11px;
+}
+.run-dot {
+  background: #297450;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.run-dot[data-waiting="true"] {
+  background: #c8741e;
+}
+.trip-summary {
+  margin: 12px auto;
+  color: var(--accent);
+  background: #fbf1e2;
+  font-size: 13px;
+}
+dialog.memory-panel {
+  width: min(620px, 94vw);
+  color: #1f1b16;
+}
+.memory-panel h3 {
+  font-weight: 600;
+}
+.memory-panel button {
+  background: #fbf1e2;
+  color: var(--accent);
+}
+.memory-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.memory-panel .forget {
+  color: #b53d2c;
+  background: transparent;
+}
+.memory-content {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 24px;
+  margin-top: 18px;
+}
+.memory-links {
+  padding: 14px;
+  background: #f5f2ec;
+  border-radius: 14px;
+  overflow: auto;
+  max-height: 55vh;
+}
+.memory-links button {
+  margin: 0;
+  width: 100%;
+  background: white;
+  color: inherit;
+  font-size: 13px;
+}
+.memory-links [aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px #c8741e;
+  background: var(--cream);
+}
+.branch {
+  padding: 12px 0 0 14px;
+  margin-left: 6px;
+  border-left: 1px solid #bf935d;
+  position: relative;
+}
+.branch:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 30px;
+  width: 14px;
+  border-top: 1px solid #bf935d;
+}
+.memory-links .distant {
+  color: var(--muted);
+  background: transparent;
+}
+.memory-detail {
+  overflow-wrap: anywhere;
+}
+.memory-detail label {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 540px) {
+  .memory-content {
+    grid-template-columns: 1fr;
+  }
+  .memory-links {
+    max-height: 30vh;
+  }
+}
+.chat-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.chat-layout .conversation {
+  min-width: 0;
+  height: 100%;
+}
+.turn-actions {
+  display: flex;
+  gap: 0 14px;
+  flex-wrap: wrap;
+}
+.turn-actions button[aria-pressed="true"] {
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.turn-panel {
+  display: flex;
+  flex-direction: column;
+  width: clamp(310px, 32vw, 420px);
+  background: #faf7f2;
+  border-left: 1px solid var(--line);
+  flex: none;
+  overflow-wrap: anywhere;
+}
+dialog.turn-panel {
+  margin: 0 0 0 auto;
+  padding: 0;
+  max-height: 100vh;
+  height: 100vh;
+  max-width: 94vw;
+  border-radius: 16px 0 0 16px;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.panel-heading button:last-child {
+  margin-left: auto;
+}
+.panel-scroll {
+  overflow: auto;
+  padding: 20px;
+}
+.panel-scroll h3 {
+  font-size: 13px;
+  margin: 22px 0 8px;
+  font-weight: 600;
+}
+.panel-scroll blockquote {
+  padding-left: 12px;
+  border-left: 2px solid #ca873d;
+  line-height: 1.6;
+}
+.turn-panel button {
+  background: transparent;
+  color: var(--accent);
+  margin: 0;
+}
+.turn-panel button:hover {
+  background: #f6ead7;
+}
+.panel-scroll button {
+  margin-top: 8px;
+  width: 100%;
+  background: white;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.panel-scroll button span {
+  min-width: 0;
+}
+.panel-scroll button small {
+  margin-top: 4px;
+}
+.turn-panel .markdown {
+  white-space: normal;
+}
+@media (min-width: 900px) and (max-width: 1100px) {
+  .chat-layout:has(.turn-panel) .conversation {
+    padding-inline: 14px;
+  }
+}
+.notes .material-drop {
+  margin: 14px 0 0;
+  width: 100%;
+  padding: 14px;
+  border: 1px dashed #bc986c;
+  background: #fdf9f1;
+  color: var(--accent);
+  justify-content: center;
+}
+.notes .material-drop[data-over="true"],
+.notes .material-drop:hover {
+  background: var(--cream);
+}
+.notes .material-drop > * {
+  pointer-events: none;
+}
+.notes .library-group {
+  margin-top: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.notes .material-meta {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.material-view h2 {
+  overflow-wrap: anywhere;
+}
+.material-view > small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.material-view img {
+  max-height: 48vh;
+  object-fit: contain;
+  margin: auto;
+}
+.material-view pre {
+  max-height: 48vh;
+}
+.material-view footer {
+  flex-wrap: wrap;
 }

@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import { conversation, day, type Source, type Trip } from "../runtime/memory";
+import {
+  conversation,
+  day,
+  validDates,
+  type Source,
+  type Trip,
+} from "../runtime/memory";
 import { en, zh } from "./i18n";
 
 export function fixture(text: string) {
@@ -26,6 +32,8 @@ type Session = {
   nextId: number;
   trip?: Trip;
   expire: () => void;
+  reschedule: (start: string, end: string) => boolean;
+  forgetTrip: () => void;
   remove: (id: number) => void;
   respondLocally: () => boolean;
   select: (id: number) => void;
@@ -43,6 +51,13 @@ export const useSession = create<Session>((set, get) => ({
     const { trip } = get();
     if (trip && trip.end < day(trip.zone)) set({ trip: undefined });
   },
+  reschedule: (start, end) => {
+    const { trip } = get();
+    if (!trip?.confirmed || !validDates(start, end, trip.zone)) return false;
+    set({ trip: { ...trip, start, end } });
+    return true;
+  },
+  forgetTrip: () => set({ trip: undefined }),
   remove: (id) =>
     set((s) => {
       const remaining = s.chats.filter((c) => c.id !== id);

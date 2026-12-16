@@ -1,3 +1,4 @@
+import "./avatar.css";
 import { useId } from "react";
 
 export type PuddingState =
@@ -10,7 +11,7 @@ export type PuddingState =
 
 export function PuddingAvatar({
   state = "idle",
-  size = 40,
+  size,
   animate = true,
   className = "",
 }: {
@@ -27,7 +28,7 @@ export function PuddingAvatar({
     <span
       className={`pa-avatar ${animate ? "pa-anim" : ""} ${className}`}
       data-state={state}
-      style={{ width: size, height: Math.round(size * 0.9) }}
+      style={size ? { width: size, height: Math.round(size * 0.9) } : undefined}
       aria-hidden
     >
       <svg

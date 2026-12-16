@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { Markdown } from "../Markdown";
 import { Changes } from "../NoteDialog";
-import { PuddingAvatar, type PuddingState } from "./PuddingAvatar";
+import { PuddingAvatar, type PuddingState } from "../PuddingAvatar";
 import { MemoryGraph, type GraphEdge, type GraphNode } from "./MemoryGraph";
 import {
   INITIAL_JOBS,

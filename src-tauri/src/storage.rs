@@ -9,9 +9,9 @@ const ERROR: &str = "storageError";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default)]
-pub struct Storage(Mutex<Option<Connection>>);
+pub struct Storage(pub(crate) Mutex<Option<Connection>>);
 
-fn open(dir: &Path) -> Result<Connection> {
+pub(crate) fn open(dir: &Path) -> Result<Connection> {
     fs::create_dir_all(dir).map_err(|_| ERROR)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|_| ERROR)?;
     let db = Connection::open(dir.join("pudding.sqlite3")).map_err(|_| ERROR)?;
@@ -20,6 +20,14 @@ fn open(dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS workspace(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, state TEXT NOT NULL);
         INSERT OR IGNORE INTO workspace VALUES(1,0,'{}');
+        CREATE TABLE IF NOT EXISTS materials(
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS wiki_revisions(
+            page TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
+            created INTEGER NOT NULL DEFAULT(unixepoch()), PRIMARY KEY(page,version));
+        CREATE TABLE IF NOT EXISTS wiki(
+            source TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE,
+            model TEXT NOT NULL, entries TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY,draft TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS turns(
             chat INTEGER REFERENCES chats(id) ON DELETE CASCADE,

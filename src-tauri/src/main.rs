@@ -1,7 +1,9 @@
 mod agent;
 mod harness;
+mod materials;
 mod notes;
 mod storage;
+mod wiki;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -127,6 +129,16 @@ fn main() {
         .manage(harness::Harness::default())
         .invoke_handler(tauri::generate_handler![
             storage::load_workspace,
+            wiki::list_wiki,
+            wiki::wiki_revisions,
+            wiki::save_wiki_revision,
+            wiki::index_wiki,
+            wiki::undo_wiki,
+            materials::choose_material,
+            materials::import_material,
+            materials::list_materials,
+            materials::read_material,
+            materials::remove_material,
             notes::list_notes,
             notes::save_note,
             storage::save_workspace,

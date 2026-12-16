@@ -30,6 +30,7 @@
       },
       {
         "label": "main",
+        "dragDropEnabled": false,
         "title": "Pudding",
         "width": 940,
         "height": 680,
@@ -49,6 +50,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "externalBin": ["binaries/pudding-extract"],
     "icon": ["icons/icon.png", "icons/icon.icns"]
   }
 }

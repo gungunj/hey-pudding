@@ -11,6 +11,7 @@ import {
   resolveSource,
   saveNote,
   searchLibrary,
+  turnLinks,
   type Note,
 } from "./notes";
 
@@ -57,15 +58,28 @@ it("rejects stale writes, discards without writing and deduplicates across chats
 it("searches notes and chat history including short CJK terms", () => {
   const notes: Note[] = [
     { id: "n1", base: null, text: "# 项目配色\n主色调暖黄", sources: [] },
-    { id: "n2", base: null, text: "# Weekend Plan\nCoastal train", sources: [] },
+    {
+      id: "n2",
+      base: null,
+      text: "# Weekend Plan\nCoastal train",
+      sources: [],
+    },
   ];
   const chats = [
     {
       id: 2,
       draft: "",
       turns: [
-        { question: "讨论下配色方案", answer: "可以用暖黄色和奶油白", created: 10 },
-        { question: "Any route?", answer: "Check the coastal bus", created: 20 },
+        {
+          question: "讨论下配色方案",
+          answer: "可以用暖黄色和奶油白",
+          created: 10,
+        },
+        {
+          question: "Any route?",
+          answer: "Check the coastal bus",
+          created: 20,
+        },
       ],
     },
   ];
@@ -123,4 +137,69 @@ it("renders line-by-line additions and removals in Changes", () => {
   );
   expect(html).toContain("<del>− 蓝色\n</del>");
   expect(html).toContain("<ins>+ 暖黄\n+ 奶油白\n</ins>");
+});
+
+it("keeps recalled citations distinct from notes, expired memories and unrelated turns", () => {
+  const first = {
+    id: 0,
+    draft: "",
+    turns: [{ question: "海边", answer: "日期？", created: 123 }],
+  };
+  const recall = { chat: 1, step: 0, created: 456 };
+  const second = {
+    id: 1,
+    draft: "",
+    turns: [
+      { question: "昨天？", answer: "路线", created: 456, source, local: true },
+      { question: "颜色", answer: "蓝", created: 789 },
+    ],
+  };
+  const chats = [first, second];
+  const trip = {
+    start: "2026-12-19",
+    end: "2026-12-20",
+    zone: "UTC",
+    source,
+    routeOpen: true,
+    confirmed: true,
+  };
+  const note = append(append(fresh, source, "海边"), recall, "昨天？");
+  const stale = { ...fresh, sources: [{ ...source, created: 999 }] };
+  expect(turnLinks(chats, recall, [note, stale], trip)).toMatchObject({
+    original: first.turns[0],
+    trip,
+    notes: [note],
+  });
+  expect(turnLinks(chats, recall, [note])).toMatchObject({
+    trip: undefined,
+    notes: [note],
+  });
+  expect(
+    turnLinks(chats, { ...recall, step: 1, created: 789 }, [note], trip),
+  ).toMatchObject({ trip: undefined, notes: [] });
+  expect(
+    turnLinks([second], recall, [append(fresh, source, "海边")]),
+  ).toMatchObject({ original: undefined, notes: [] });
+  expect(turnLinks(chats, { ...recall, created: 999 }, [note])).toBeUndefined();
+});
+
+it("keeps a read-only file link through edits and appended chat citations", () => {
+  const materialId = "a".repeat(64);
+  const fileNote = {
+    ...fresh,
+    materialId,
+    text: "# 原始记录\n\n<!-- pudding:v1 1:2:3 -->\n",
+  };
+  const restored = decode([fresh.id, encode(fileNote)]);
+  expect(restored).toMatchObject({
+    materialId,
+    sources: [],
+    text: fileNote.text,
+  });
+  const edited = append({ ...restored, text: "新的摘要" }, source, "引用");
+  expect(decode([edited.id, encode(edited)])).toMatchObject({
+    materialId,
+    sources: [source],
+    text: "新的摘要\n\n引用",
+  });
 });

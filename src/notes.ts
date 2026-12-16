@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { Source } from "../runtime/memory";
+import type { Source, Trip } from "../runtime/memory";
 import type { Chat } from "./session";
 
 export type Citation = Source & { created: number };
@@ -8,6 +8,7 @@ export type Note = {
   base: string | null;
   text: string;
   sources: Citation[];
+  materialId?: string;
 };
 const preview = new Map<string, string>();
 export const noteId = () => crypto.randomUUID().replaceAll("-", "");
@@ -24,12 +25,14 @@ export function resolveSource(chats: Chat[], source: Citation) {
   return turn && (turn.created ?? 0) === source.created ? turn : undefined;
 }
 
-// Store only numeric references in the footer. The editable Markdown is independent.
+// Keep file digests and chat references out of editable Markdown. Read legacy v1 notes too.
 export function decode([id, base]: [string, string]): Note {
   const footer =
-    /\n\n<!-- pudding:v1 (\d+:\d+:\d+(?: \d+:\d+:\d+)*) -->\n?$/.exec(base);
-  const sources = footer
-    ? footer[1].split(" ").map((item) => {
+    /\n\n<!-- pudding:(?:v1 |v2 ([a-f0-9]{64}) )(\d+:\d+:\d+(?: \d+:\d+:\d+)*)? -->\n?$/.exec(
+      base,
+    );
+  const sources = footer?.[2]
+    ? footer[2].split(" ").map((item) => {
         const [chat, step, created] = item.split(":").map(Number);
         return { chat, step, created };
       })
@@ -37,6 +40,7 @@ export function decode([id, base]: [string, string]): Note {
   return {
     id,
     base,
+    ...(footer?.[1] ? { materialId: footer[1] } : {}),
     text: footer ? base.slice(0, footer.index) : base,
     sources,
   };
@@ -46,6 +50,15 @@ export function encode(note: Note) {
   const refs = note.sources
     .map((s) => [s.chat, s.step, s.created].join(":"))
     .join(" ");
+  if (note.materialId)
+    return (
+      note.text +
+      "\n\n<!-- pudding:v2 " +
+      note.materialId +
+      " " +
+      refs +
+      " -->\n"
+    );
   return refs
     ? note.text + "\n\n<!-- pudding:v1 " + refs + " -->\n"
     : note.text;
@@ -108,5 +121,41 @@ export function searchLibrary(notes: Note[], chats: Chat[], query: string) {
   return {
     matches: notes.filter((n) => n.text.toLowerCase().includes(term)),
     turns,
+  };
+}
+
+// A note can cite the current turn or its original message. Neither makes
+// that note an input to the model.
+export function turnLinks(
+  chats: Chat[],
+  point: Citation,
+  notes: Note[],
+  trip?: Trip,
+) {
+  const turn = resolveSource(chats, point);
+  if (!turn) return;
+  const source = turn.source;
+  const original =
+    source && chats.find((c) => c.id === source.chat)?.turns[source.step];
+  const matchesTrip = (s: Source | undefined) =>
+    s?.chat === trip?.source.chat && s?.step === trip?.source.step;
+  const related =
+    trip?.confirmed &&
+    (matchesTrip(point) ||
+      (original && matchesTrip(source)) ||
+      (turn.local &&
+        point.chat === trip.source.chat &&
+        trip.askedAt !== undefined &&
+        point.step === trip.askedAt + 1));
+  return {
+    turn,
+    original,
+    trip: related ? trip : undefined,
+    notes: notes.filter((note) =>
+      note.sources.some((s) => {
+        const cited = resolveSource(chats, s);
+        return cited && (cited === turn || cited === original);
+      }),
+    ),
   };
 }

@@ -2439,11 +2439,15 @@ dependencies = [
 name = "pudding"
 version = "0.2.3"
 dependencies = [
+ "base64 0.22.1",
+ "objc2",
+ "objc2-app-kit",
  "reqwest",
  "rusqlite",
  "security-framework",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tempfile",

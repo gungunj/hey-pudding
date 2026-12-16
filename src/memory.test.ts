@@ -159,3 +159,23 @@ it("does not interrupt questions or accept consent from another chat or topic", 
   expect(state().respondLocally()).toBe(false);
   expect(state().trip).toBeUndefined();
 });
+it("reschedules and forgets across restarts without changing the source or another draft", () => {
+  trip();
+  state().start();
+  state().edit("another topic");
+  const chats = state().chats;
+  expect(state().reschedule("2026-12-22", "2026-12-21")).toBe(false);
+  expect(state().reschedule("2026-12-25", "2026-12-26")).toBe(true);
+  restart();
+  expect(state().trip).toMatchObject({
+    start: "2026-12-25",
+    end: "2026-12-26",
+    routeOpen: true,
+    source,
+  });
+  state().forgetTrip();
+  restart();
+  expect(state().trip).toBeUndefined();
+  expect(state().chats).toEqual(chats);
+  expect(state().reschedule("2026-12-27", "2026-12-28")).toBe(false);
+});

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { diffLines } from "diff";
+import { catalog, MaterialView, type Material } from "./Materials";
+
 import { Markdown } from "./Markdown";
 import { FileText, Plus, ArrowUpRight, MessageCircle } from "lucide-react";
 import {
@@ -48,24 +50,33 @@ export function Changes({ before, after }: { before: string; after: string }) {
 }
 
 export function Notes({
+  initialNote,
+  onSaving,
   source,
   close,
   jump,
 }: {
   source?: Citation;
+  initialNote?: Note;
+  onSaving: (busy: boolean) => void;
   close: () => void;
   jump: (source: Citation) => void;
 }) {
   const { t } = useTranslation();
+
   const chats = useSession((s) => s.chats);
   const dialog = useRef<HTMLDialogElement>(null);
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const [item, setItem] = useState<Material>();
+  const [materialFailed, setMaterialFailed] = useState(false);
   const [notes, setNotes] = useState<Note[]>();
-  const [draft, setDraft] = useState<Note>();
+  const [draft, setDraft] = useState<Note | undefined>(initialNote);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [query, setQuery] = useState("");
+  const linkedFile = materials.find((m) => m.id === draft?.materialId);
   const [mode, setMode] = useState<"editNote" | "previewNote" | "changesNote">(
     "editNote",
   );
@@ -88,6 +99,15 @@ export function Notes({
   const dirty = !!draft && draft.base !== encode(draft);
   function load() {
     setError("");
+
+    if (isTauri())
+      void catalog().then(
+        (rows) => {
+          setMaterials(rows);
+          setMaterialFailed(false);
+        },
+        () => setMaterialFailed(true),
+      );
     void listNotes().then(setNotes, () => setError("noteError"));
   }
   useEffect(() => {
@@ -105,6 +125,7 @@ export function Notes({
   async function save() {
     if (!draft || busy) return;
     setBusy(true);
+    onSaving(true);
     setError("");
     try {
       setDraft(await saveNote(draft));
@@ -114,6 +135,7 @@ export function Notes({
       setError(e === "noteConflict" ? "noteConflict" : "noteError");
     } finally {
       setBusy(false);
+      onSaving(false);
     }
   }
   return (
@@ -127,7 +149,9 @@ export function Notes({
         else dismiss();
       }}
     >
-      <h2 id="notes-heading">{t(source && !draft ? "addNote" : "library")}</h2>
+      <h2 id="notes-heading">
+        {t(source && !draft ? "addNote" : "wikiNotes")}
+      </h2>
       {confirm ? (
         <>
           <p>{t("discardHint")}</p>
@@ -253,6 +277,18 @@ export function Notes({
                   }}
                 />
               )}
+              {draft.materialId &&
+                (linkedFile ? (
+                  <button
+                    className="note-link"
+                    onClick={() => setItem(linkedFile)}
+                  >
+                    <FileText />
+                    <span className="truncate">{linkedFile.name}</span>
+                  </button>
+                ) : (
+                  <small>{t("materialMissing")}</small>
+                ))}
               {draft.sources.length > 0 && <small>{t("noteSources")}</small>}
               {draft.sources.map((s) => {
                 const original = resolveSource(chats, s);
@@ -284,6 +320,31 @@ export function Notes({
               })}
               {saved && <small role="status">{t("noteSaved")}</small>}
             </>
+          )}
+          {materialFailed && (
+            <p role="alert">
+              {t("materialError")}
+              <button onClick={load}>{t("retry")}</button>
+            </p>
+          )}
+          {item && (
+            <MaterialView
+              key={item.id}
+              item={item}
+              removed={() => {
+                setMaterials((rows) =>
+                  rows.filter((row) => row.id !== item.id),
+                );
+                setItem(undefined);
+              }}
+              close={() => setItem(undefined)}
+              linked={(notes ?? []).filter((n) => n.materialId === item.id)}
+              choose={(n) => {
+                setItem(undefined);
+                choose(n);
+              }}
+              manage={false}
+            />
           )}
           {error && <p role="alert">{t(error)}</p>}
           <footer>
