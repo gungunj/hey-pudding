@@ -49,7 +49,6 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
-    "externalBin": ["binaries/pudding-agent"],
     "icon": ["icons/icon.png", "icons/icon.icns"]
   }
 }

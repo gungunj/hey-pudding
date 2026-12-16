@@ -10,14 +10,14 @@ A desktop companion that changes with your day.
 
 ## Run locally
 
-On a Mac, install Xcode Command Line Tools, stable Rust, Node.js 22.19+, pnpm 10 and Bun (tested with 1.4.3).
+On a Mac, install Xcode Command Line Tools, stable Rust, Node.js 22.19+, and pnpm 10.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-Cargo uses Bun to compile [Pi Agent Core and pi-ai](runtime/agent.ts) into a sidecar bundled with the app. Build on the target Mac. The packaged app needs no separate Bun, Node.js or Pi installation. Each model turn starts one process. Remote previews expire after five minutes. The process exits on cancellation or completion.
+Build on the target Mac. The [local Rust chat module](src-tauri/src/agent.rs) builds requests and parses streaming responses in the client. No Agent server is required. Remote previews expire after five minutes.
 
 Click Pudding for quick chat or drag to move. Use the menu bar icon to open Home, hide or restore Pudding, or quit. Escape dismisses the window, ⌘N starts a chat and ⌘, opens settings. Home offers up to two recent chats. Selecting one resumes it without sending anything.
 

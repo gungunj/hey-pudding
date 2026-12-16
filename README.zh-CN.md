@@ -10,14 +10,14 @@
 
 ## 本地运行
 
-在 Mac 上准备 Xcode 命令行工具、稳定版 Rust、Node.js 22.19+、pnpm 10 和 Bun（已用 1.4.3 验证）。
+在 Mac 上准备 Xcode 命令行工具、稳定版 Rust、Node.js 22.19+、pnpm 10。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-构建时，Cargo 调用 Bun 将 [Pi Agent Core 和 pi-ai](runtime/agent.ts) 编译为独立进程并随应用打包。请在目标 Mac 上构建。打包后无需另装 Bun、Node.js 或 Pi。每次真实对话启动一个进程，云端预览保留 5 分钟。取消预览或完成回复后进程退出。
+请在目标 Mac 上构建。[本地 Rust 对话模块](src-tauri/src/agent.rs) 在客户端内生成请求并解析流式回复。无需部署 Agent 服务。云端请求预览保留 5 分钟。
 
 点击布丁打开快捷对话，拖动即可移动。通过菜单栏的布丁图标打开小屋、隐藏或找回布丁、退出应用。按 Esc 收起窗口，⌘N 新建对话，⌘, 打开设置。小屋最多展示两条最近会话，点击即可继续，不会自动发送。
 

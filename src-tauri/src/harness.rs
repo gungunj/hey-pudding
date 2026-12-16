@@ -1,5 +1,5 @@
 //! One bounded text generation per approval. No tool or observation permissions.
-use crate::pi::Agent;
+use crate::agent;
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
@@ -103,7 +103,6 @@ pub struct Preview {
 }
 struct Prepared {
     expires: std::time::Instant,
-    agent: Agent,
     profile: Profile,
     preview: Preview,
 }
@@ -113,12 +112,7 @@ pub struct Harness {
     running: Mutex<Option<(String, oneshot::Sender<()>)>>,
 }
 
-async fn prepare(
-    id: String,
-    profile: Profile,
-    history: Vec<Turn>,
-    question: String,
-) -> Result<Prepared> {
+fn prepare(id: String, profile: Profile, history: Vec<Turn>, question: String) -> Result<Prepared> {
     profile.validate()?;
     if question.trim().is_empty() || question.len() > 16000 {
         return Err("inputLimit");
@@ -134,18 +128,13 @@ async fn prepare(
         recent.push(turn);
     }
     recent.reverse();
-    let (agent, request) = Agent::start(json!({
-        "model":profile.model,"provider":profile.provider,"base":profile.base,
-        "system":SYSTEM,"history":recent,"question":question
-    }))
-    .await?;
-    if request["model"] != profile.model
-        || request["stream"] != true
-        || request.get("tools").is_some()
-        || !request["messages"].is_array()
-    {
-        return Err("runtimeError");
-    }
+    let request = agent::request(
+        &profile.model,
+        &profile.provider,
+        SYSTEM,
+        recent.into_iter().map(|turn| (turn.question, turn.answer)),
+        &question,
+    );
     let preview = Preview {
         id,
         request,
@@ -154,7 +143,6 @@ async fn prepare(
     };
     Ok(Prepared {
         expires: std::time::Instant::now() + PREVIEW_TTL,
-        agent,
         profile,
         preview,
     })
@@ -168,27 +156,18 @@ pub async fn prepare_turn(
     history: Vec<Turn>,
     question: String,
 ) -> Result<Preview> {
-    // Reserve the slot before startup. A cancelled launch must never replace
-    // a newer turn's preview.
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut slot = state.running.lock().unwrap();
-        if slot.is_some() {
-            return Err("busy");
-        }
-        state.pending.lock().unwrap().take();
-        *slot = Some((id.clone(), tx));
+    // Preparing a preview is entirely in memory. Keep the same lock order as run_turn.
+    let running = state.running.lock().unwrap();
+    if running.is_some() {
+        return Err("busy");
     }
-    let result = tokio::select! {
-        biased;
-        _=rx=>Err("cancelled"),
-        result=prepare(id.clone(),profile,history,question)=>result,
-    };
-    let mut slot = state.running.lock().unwrap();
-    slot.take_if(|(run, _)| *run == id).ok_or("cancelled")?;
-    let plan = result?;
+    let mut pending_slot = state.pending.lock().unwrap();
+    pending_slot.take();
+    let plan = prepare(id.clone(), profile, history, question)?;
     let preview = plan.preview.clone();
-    *state.pending.lock().unwrap() = Some(plan);
+    *pending_slot = Some(plan);
+    drop(pending_slot);
+    drop(running);
     let pending = Arc::downgrade(&state.pending);
     tokio::spawn(async move {
         tokio::time::sleep(PREVIEW_TTL).await;
@@ -260,6 +239,34 @@ struct ModelInfo {
     remote_host: Option<String>,
 }
 
+pub(crate) async fn check_local(http: &reqwest::Client, model: &str) -> Result<()> {
+    if model.trim().is_empty()
+        || model.len() > 160
+        || model.to_lowercase().contains("cloud")
+        || model.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("modelMissing");
+    }
+    let info = http
+        .post("http://127.0.0.1:11434/api/show")
+        .json(&json!({"model":model}))
+        .send()
+        .await
+        .map_err(|_| "connection")?
+        .error_for_status()
+        .map_err(|_| "modelMissing")?
+        .json::<ModelInfo>()
+        .await
+        .map_err(|_| "modelMissing")?;
+    if info.remote_host.is_some()
+        || info.remote_model.is_some()
+        || !info.capabilities.iter().any(|c| c == "completion")
+    {
+        return Err("modelMissing");
+    }
+    Ok(())
+}
+
 async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Result<String> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -269,23 +276,7 @@ async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Res
         .map_err(|_| "connection")?;
     let profile = plan.profile;
     let key = if profile.local() {
-        let info = http
-            .post("http://127.0.0.1:11434/api/show")
-            .json(&json!({"model":profile.model}))
-            .send()
-            .await
-            .map_err(|_| "connection")?
-            .error_for_status()
-            .map_err(|_| "modelMissing")?
-            .json::<ModelInfo>()
-            .await
-            .map_err(|_| "modelMissing")?;
-        if info.remote_host.is_some()
-            || info.remote_model.is_some()
-            || !info.capabilities.iter().any(|c| c == "completion")
-        {
-            return Err("modelMissing");
-        }
+        check_local(&http, &profile.model).await?;
         "ollama".to_owned()
     } else {
         let bytes = get_generic_password(SERVICE, &profile.account()).map_err(|_| "keyError")?;
@@ -305,7 +296,7 @@ async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Res
     if !response.status().is_success() {
         return Err("connection");
     }
-    plan.agent.reply(response, emit).await
+    agent::reply(response, emit).await
 }
 
 #[cfg(test)]
@@ -336,27 +327,23 @@ mod tests {
         }
         assert!(!valid_key("abc\nxyz"));
     }
-    #[tokio::test]
-    async fn budget_limits_history() {
+    #[test]
+    fn budget_limits_history() {
         let history = (0..10)
             .map(|i| Turn {
                 question: i.to_string(),
                 answer: "ok".into(),
             })
             .collect();
-        let plan = prepare("id".into(), local(), history, "now".into())
-            .await
-            .unwrap();
+        let plan = prepare("id".into(), local(), history, "now".into()).unwrap();
         assert_eq!(
             plan.preview.request["messages"].as_array().unwrap().len(),
             14
         );
-        assert!(prepare("id".into(), local(), vec![], "a".repeat(16001))
-            .await
-            .is_err());
+        assert!(prepare("id".into(), local(), vec![], "a".repeat(16001)).is_err());
     }
-    #[tokio::test]
-    async fn cloud_approval_is_scoped_and_single_use() {
+    #[test]
+    fn cloud_approval_is_scoped_and_single_use() {
         let state = Harness::default();
         for (provider, base) in [
             ("openai", "https://api.openai.com/v1"),
@@ -368,12 +355,16 @@ mod tests {
                 base: base.into(),
                 model: "example".into(),
             };
-            let plan = prepare("cloud".into(), profile, vec![], "hello".into())
-                .await
-                .unwrap();
+            let plan = prepare("cloud".into(), profile, vec![], "hello".into()).unwrap();
             assert_eq!(plan.preview.destination, format!("{base}/chat/completions"));
             assert_eq!(plan.preview.request["messages"][0]["content"], SYSTEM);
             assert_eq!(plan.preview.request["messages"][1]["content"], "hello");
+            assert_eq!(
+                plan.preview.request.get("store"),
+                (provider == "openai").then_some(&Value::Bool(false))
+            );
+            assert_eq!(plan.preview.request["stream"], true);
+            assert!(plan.preview.request.get("tools").is_none());
             assert!(!plan.preview.local);
             *state.pending.lock().unwrap() = Some(plan);
             assert!(state.take_plan("other", true).is_err());
@@ -382,12 +373,10 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn expired_preview_never_runs() {
+    #[test]
+    fn expired_preview_never_runs() {
         let state = Harness::default();
-        let mut plan = prepare("old".into(), local(), vec![], "test".into())
-            .await
-            .unwrap();
+        let mut plan = prepare("old".into(), local(), vec![], "test".into()).unwrap();
         plan.expires = std::time::Instant::now();
         *state.pending.lock().unwrap() = Some(plan);
         assert!(matches!(state.take_plan("old", true), Err("timedOut")));
@@ -405,7 +394,6 @@ mod tests {
             history,
             "今天的代号是什么？只回复数字。".into(),
         )
-        .await
         .unwrap();
         let mut parts = Vec::new();
         let response = tokio::time::timeout(

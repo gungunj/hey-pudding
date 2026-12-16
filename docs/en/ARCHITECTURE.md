@@ -8,9 +8,9 @@ Keep character reactions local. Invoke a model for language understanding or tas
 
 React manages settings, previews and streaming display. The [Rust host](../../src-tauri/src/harness.rs) selects up to six recent model exchanges from the current chat, limiting input to 16,000 bytes and input plus history to 24,000 bytes. Each text-only turn allows one model request. The model cannot use tools, track activity or write memories directly.
 
-1. The [Pi sidecar](../../runtime/agent.ts) runs pi-agent-core with pi-ai generating Chat Completions requests. It starts with a cleared environment and receives the turn context on standard input.
-2. The [pipe bridge](../../src-tauri/src/pi.rs) carries requests and events. Rust retains the destination and request body for single-use approval. Remote previews expire after five minutes. Rust reads the Keychain after approval and keeps credentials out of Pi.
-3. Rust disables redirects and forwards the HTTP response stream to Pi for parsing. The UI displays text deltas and commits only completed replies to the session. Cancellation or a 120-second timeout terminates the process and preserves the draft. Process separation does not provide an OS sandbox.
+1. The [local chat module](../../src-tauri/src/agent.rs) builds a Chat Completions request in the client with prior exchanges in chronological order.
+2. Rust retains the destination and body for single-use approval. Remote previews expire after five minutes. Rust reads the Keychain after approval and disables redirects.
+3. Rust parses SSE incrementally. The UI displays text deltas and commits only nonempty replies with an explicit normal stop. Cancellation or a 120-second timeout stops reception and preserves the draft.
 
 ## Implemented local storage and trip memory
 

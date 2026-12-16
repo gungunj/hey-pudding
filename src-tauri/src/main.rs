@@ -1,6 +1,6 @@
+mod agent;
 mod harness;
 mod notes;
-mod pi;
 mod storage;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
