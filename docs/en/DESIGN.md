@@ -64,7 +64,7 @@ Default to a ~210 px sidebar and ~32% (or 350–420 px) right panel with drag an
 
 ## When the character changes (6-state layered SVG state machine)
 
-Lock the body silhouette, gradients and stroke style from [pudding.svg](../../src/pudding.svg) and switch between 6 layered vector poses driven directly by Agent state:
+Lock the body silhouette, gradients and stroke style from [pudding.svg](../../src/companion/pudding.svg) and switch between 6 layered vector poses driven directly by Agent state:
 
 | Pose | Trigger | User control |
 | --- | --- | --- |

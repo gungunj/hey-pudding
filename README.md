@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-Build on the target Mac. The [local Rust chat module](src-tauri/src/agent.rs) builds requests and parses streaming responses in the client. No Agent server is required. Remote previews expire after five minutes. The build compiles a separate Swift document extractor.
+Build on the target Mac. [Pi Agent Core](src/agent/piRuntime.ts) manages model turns in the WebView without bundling Bun or Node.js. The [local Rust chat module](src-tauri/src/agent/mod.rs) prepares context. The [provider layer](src-tauri/src/providers/mod.rs) sends requests and parses streaming responses. No Agent server is required. Remote previews expire after five minutes. The build compiles a separate Swift document extractor.
 
 Click Pudding for quick chat or drag to move. Use the menu bar icon to open Home, hide or restore Pudding, or quit. Escape dismisses the window, ⌘N starts a chat and ⌘, opens settings. Home offers up to two recent chats. Selecting one resumes it without sending anything.
 
@@ -60,6 +60,7 @@ Click the model name in the composer or open Settings. Select a provider, enter 
 - **Ollama** defaults to `127.0.0.1:11434`. Start Ollama and run `ollama pull qwen2.5:7b`, or enter an installed local chat model ID. Streaming and conversational context were verified with this default model. Choose Local demo for scripted replies.
 - **OpenAI, DeepSeek and custom endpoints** require streaming Chat Completions. For custom endpoints enter the HTTPS API base such as `https://example.com/v1`, excluding `/chat/completions`. Remote inference remains unverified. Keys are stored in macOS Keychain per provider and base URL. Leave the field blank to reuse the key for that address. Remove the old key before switching custom endpoints if desired. Keep secrets out of URLs.
 - **Request scope** includes the system prompt, current input and up to six recent model exchanges from the same chat, including earlier models after switching. Review the destination and request body before each remote call. Canceling the preview sends nothing. Stopping the stream cannot guarantee billing stops. Failures and timeouts preserve the draft for retry.
+- **Auto search** matches the question to a current confirmed trip and up to two Wiki excerpts, preferring manual revisions. Short follow-ups can reuse the last turn’s sources in the same chat. Use the composer control to select sources or skip retrieval for this turn. Remote previews can be rebuilt without references. Referenced exchanges stay in local history and are excluded from automatic history replay.
 
 The optional live test requires Ollama running locally with the default model installed.
 

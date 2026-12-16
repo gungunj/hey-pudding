@@ -1,0 +1,72 @@
+.composer .ref-button {
+  flex: none;
+  margin-left: auto;
+  margin-right: 8px;
+  font-size: 12px;
+  gap: 4px;
+  color: var(--muted);
+}
+.ref-chips,
+dialog.refs footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ref-chips button {
+  font-size: 12px;
+  background: #eaf5ef;
+  color: #176344;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.ref-trace {
+  display: block;
+  overflow-wrap: anywhere;
+}
+dialog.refs {
+  width: min(480px, 92vw);
+  text-align: left;
+}
+dialog.refs footer {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+dialog.refs label {
+  justify-content: flex-start;
+  display: flex;
+  align-items: flex-start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+dialog.refs label input {
+  margin-top: 4px;
+  flex: none;
+}
+dialog.refs label:has(:checked) {
+  background: #edf7f2;
+}
+dialog.refs input[type="search"] {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  margin: 8px 0;
+}
+.ref-list {
+  max-height: 35vh;
+  overflow: auto;
+}
+.ref-excerpt {
+  display: block;
+  font-size: 13px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  margin-top: 5px;
+}
+dialog.refs label:not(:has(:checked)) .ref-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

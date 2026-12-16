@@ -1,10 +1,11 @@
-//! One bounded text generation per approval. No tool or observation permissions.
-use crate::agent;
-use security_framework::passwords::{
-    delete_generic_password, get_generic_password, set_generic_password,
+//! Keep approvals bound to one immutable request, with cancellation and timeout.
+use crate::{
+    agent::{self, Reference, Turn},
+    providers::{self, Profile},
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
+type Result<T> = std::result::Result<T, &'static str>;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -13,87 +14,6 @@ use tauri::{ipc::Channel, State};
 use tokio::sync::oneshot;
 
 const PREVIEW_TTL: Duration = Duration::from_secs(300);
-const SERVICE: &str = "app.pudding.companion.model";
-const LOCAL: &str = "http://127.0.0.1:11434/v1";
-const SYSTEM:&str="You are Pudding (布丁), a warm desktop companion. Reply concisely in the user's language unless asked otherwise. You can only chat. Do not claim to observe the desktop, remember other sessions, schedule tasks or use tools. Distinguish suggestions from confirmed facts.";
-type Result<T> = std::result::Result<T, &'static str>;
-
-#[derive(Deserialize, Clone)]
-pub struct Profile {
-    provider: String,
-    base: String,
-    model: String,
-}
-
-impl Profile {
-    fn validate(&self) -> Result<()> {
-        let valid = match self.provider.as_str() {
-            "ollama" => self.base == LOCAL && !self.model.to_lowercase().contains("cloud"),
-            "openai" => self.base == "https://api.openai.com/v1",
-            "deepseek" => self.base == "https://api.deepseek.com",
-            "custom" => reqwest::Url::parse(&self.base).is_ok_and(|url| {
-                url.scheme() == "https"
-                    && url.host_str().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-                    && url.as_str().trim_end_matches('/') == self.base
-            }),
-            _ => false,
-        };
-        if !valid
-            || self.model.is_empty()
-            || self.model.len() > 160
-            || self
-                .model
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err("invalidModel");
-        }
-        Ok(())
-    }
-    fn account(&self) -> String {
-        format!("{}/{}", self.provider, self.base)
-    }
-    fn local(&self) -> bool {
-        self.provider == "ollama"
-    }
-}
-
-fn valid_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 4096 && key.bytes().all(|c| c.is_ascii_graphic())
-}
-
-#[tauri::command]
-pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool) -> Result<()> {
-    profile.validate()?;
-    if profile.local() {
-        return Ok(());
-    }
-    let account = profile.account();
-    if forget {
-        return match delete_generic_password(SERVICE, &account) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(_) => Err("keyError"),
-        };
-    }
-    if let Some(key) = key {
-        if !valid_key(&key) {
-            return Err("keyError");
-        }
-        set_generic_password(SERVICE, &account, key.as_bytes()).map_err(|_| "keyError")?;
-    }
-    Ok(())
-}
-
-#[derive(Deserialize, Serialize)]
-pub struct Turn {
-    question: String,
-    answer: String,
-}
 #[derive(Serialize, Clone)]
 pub struct Preview {
     id: String,
@@ -112,34 +32,21 @@ pub struct Harness {
     running: Mutex<Option<(String, oneshot::Sender<()>)>>,
 }
 
-fn prepare(id: String, profile: Profile, history: Vec<Turn>, question: String) -> Result<Prepared> {
+fn prepare(
+    id: String,
+    profile: Profile,
+    history: Vec<Turn>,
+    question: String,
+    references: Vec<Reference>,
+) -> Result<Prepared> {
     profile.validate()?;
-    if question.trim().is_empty() || question.len() > 16000 {
-        return Err("inputLimit");
-    }
-    let mut budget = 24000 - question.len();
-    let mut recent = vec![];
-    for turn in history.into_iter().rev().take(6) {
-        let size = turn.question.len() + turn.answer.len();
-        if size > budget {
-            break;
-        }
-        budget -= size;
-        recent.push(turn);
-    }
-    recent.reverse();
-    let request = agent::request(
-        &profile.model,
-        &profile.provider,
-        SYSTEM,
-        recent.into_iter().map(|turn| (turn.question, turn.answer)),
-        &question,
-    );
+    let plan = agent::plan(history, question, references)?;
+    let request = providers::request(&profile, plan);
     let preview = Preview {
         id,
         request,
         local: profile.local(),
-        destination: format!("{}/chat/completions", profile.base),
+        destination: profile.destination(),
     };
     Ok(Prepared {
         expires: std::time::Instant::now() + PREVIEW_TTL,
@@ -155,6 +62,7 @@ pub async fn prepare_turn(
     profile: Profile,
     history: Vec<Turn>,
     question: String,
+    references: Option<Vec<Reference>>,
 ) -> Result<Preview> {
     // Preparing a preview is entirely in memory. Keep the same lock order as run_turn.
     let running = state.running.lock().unwrap();
@@ -163,7 +71,13 @@ pub async fn prepare_turn(
     }
     let mut pending_slot = state.pending.lock().unwrap();
     pending_slot.take();
-    let plan = prepare(id.clone(), profile, history, question)?;
+    let plan = prepare(
+        id.clone(),
+        profile,
+        history,
+        question,
+        references.unwrap_or_default(),
+    )?;
     let preview = plan.preview.clone();
     *pending_slot = Some(plan);
     drop(pending_slot);
@@ -232,100 +146,26 @@ pub async fn run_turn(
     result
 }
 
-#[derive(Deserialize)]
-struct ModelInfo {
-    capabilities: Vec<String>,
-    remote_model: Option<String>,
-    remote_host: Option<String>,
-}
-
-pub(crate) async fn check_local(http: &reqwest::Client, model: &str) -> Result<()> {
-    if model.trim().is_empty()
-        || model.len() > 160
-        || model.to_lowercase().contains("cloud")
-        || model.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return Err("modelMissing");
-    }
-    let info = http
-        .post("http://127.0.0.1:11434/api/show")
-        .json(&json!({"model":model}))
-        .send()
-        .await
-        .map_err(|_| "connection")?
-        .error_for_status()
-        .map_err(|_| "modelMissing")?
-        .json::<ModelInfo>()
-        .await
-        .map_err(|_| "modelMissing")?;
-    if info.remote_host.is_some()
-        || info.remote_model.is_some()
-        || !info.capabilities.iter().any(|c| c == "completion")
-    {
-        return Err("modelMissing");
-    }
-    Ok(())
-}
-
 async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Result<String> {
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| "connection")?;
-    let profile = plan.profile;
-    let key = if profile.local() {
-        check_local(&http, &profile.model).await?;
-        "ollama".to_owned()
-    } else {
-        let bytes = get_generic_password(SERVICE, &profile.account()).map_err(|_| "keyError")?;
-        String::from_utf8(bytes).map_err(|_| "keyError")?
-    };
-    if !valid_key(&key) {
-        return Err("keyError");
-    }
-    let response = http
-        .post(&plan.preview.destination)
-        .bearer_auth(key)
-        .header("Accept", "text/event-stream")
-        .json(&plan.preview.request)
-        .send()
-        .await
-        .map_err(|_| "connection")?;
-    if !response.status().is_success() {
-        return Err("connection");
-    }
-    agent::reply(response, emit).await
+    providers::generate(
+        plan.profile,
+        &plan.preview.destination,
+        &plan.preview.request,
+        emit,
+    )
+    .await
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::Turn;
+    use crate::providers::LOCAL;
     fn local() -> Profile {
         Profile {
             provider: "ollama".into(),
             base: LOCAL.into(),
             model: "qwen2.5:7b".into(),
         }
-    }
-    #[test]
-    fn reject_redirected_local_and_invalid_credentials() {
-        let mut p = local();
-        p.base = "https://example.org".into();
-        assert!(p.validate().is_err());
-        p.provider = "custom".into();
-        assert!(p.validate().is_ok());
-        for base in [
-            "http://example.org",
-            "https://key@example.org",
-            "https://example.org/?token=a",
-            "https://example.org/#fragment",
-        ] {
-            p.base = base.into();
-            assert!(p.validate().is_err());
-        }
-        assert!(!valid_key("abc\nxyz"));
     }
     #[test]
     fn budget_limits_history() {
@@ -335,12 +175,12 @@ mod tests {
                 answer: "ok".into(),
             })
             .collect();
-        let plan = prepare("id".into(), local(), history, "now".into()).unwrap();
+        let plan = prepare("id".into(), local(), history, "now".into(), vec![]).unwrap();
         assert_eq!(
             plan.preview.request["messages"].as_array().unwrap().len(),
             14
         );
-        assert!(prepare("id".into(), local(), vec![], "a".repeat(16001)).is_err());
+        assert!(prepare("id".into(), local(), vec![], "a".repeat(16001), vec![]).is_err());
     }
     #[test]
     fn cloud_approval_is_scoped_and_single_use() {
@@ -355,9 +195,9 @@ mod tests {
                 base: base.into(),
                 model: "example".into(),
             };
-            let plan = prepare("cloud".into(), profile, vec![], "hello".into()).unwrap();
+            let plan = prepare("cloud".into(), profile, vec![], "hello".into(), vec![]).unwrap();
             assert_eq!(plan.preview.destination, format!("{base}/chat/completions"));
-            assert_eq!(plan.preview.request["messages"][0]["content"], SYSTEM);
+            assert_eq!(plan.preview.request["messages"][0]["role"], "system");
             assert_eq!(plan.preview.request["messages"][1]["content"], "hello");
             assert_eq!(
                 plan.preview.request.get("store"),
@@ -376,7 +216,7 @@ mod tests {
     #[test]
     fn expired_preview_never_runs() {
         let state = Harness::default();
-        let mut plan = prepare("old".into(), local(), vec![], "test".into()).unwrap();
+        let mut plan = prepare("old".into(), local(), vec![], "test".into(), vec![]).unwrap();
         plan.expires = std::time::Instant::now();
         *state.pending.lock().unwrap() = Some(plan);
         assert!(matches!(state.take_plan("old", true), Err("timedOut")));
@@ -393,6 +233,7 @@ mod tests {
             local(),
             history,
             "今天的代号是什么？只回复数字。".into(),
+            vec![],
         )
         .unwrap();
         let mut parts = Vec::new();
@@ -409,5 +250,38 @@ mod tests {
         assert!(response.contains("73621"));
         assert_eq!(parts.concat(), response);
         assert!(parts.len() > 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a running local Ollama with qwen2.5:7b"]
+    async fn local_references() {
+        let refs = vec![
+            Reference::Trip {
+                start: "2031-05-17".into(),
+                end: "2031-05-18".into(),
+                zone: "Asia/Shanghai".into(),
+            },
+            Reference::Wiki {
+                title: "集合点".into(),
+                excerpt: "集合点的代号是 85462。".into(),
+                version: Some(1),
+            },
+        ];
+        let plan = prepare(
+            "refs".into(),
+            local(),
+            vec![],
+            "请根据提供的行程和资料，输出行程开始日期（YYYY-MM-DD）和集合点代号。".into(),
+            refs,
+        )
+        .unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(120), generate(plan, |_| Ok(())))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            answer.contains("2031-05-17") && answer.contains("85462"),
+            "{answer}"
+        );
     }
 }

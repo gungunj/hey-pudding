@@ -1,0 +1,45 @@
+.notes .material-drop {
+  margin: 14px 0 0;
+  width: 100%;
+  padding: 14px;
+  border: 1px dashed #bc986c;
+  background: #fdf9f1;
+  color: var(--accent);
+  justify-content: center;
+}
+.notes .material-drop[data-over="true"],
+.notes .material-drop:hover {
+  background: var(--cream);
+}
+.notes .material-drop > * {
+  pointer-events: none;
+}
+.notes .library-group {
+  margin-top: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.notes .material-meta {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.material-view h2 {
+  overflow-wrap: anywhere;
+}
+.material-view > small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.material-view img {
+  max-height: 48vh;
+  object-fit: contain;
+  margin: auto;
+}
+.material-view pre {
+  max-height: 48vh;
+}
+.material-view footer {
+  flex-wrap: wrap;
+}

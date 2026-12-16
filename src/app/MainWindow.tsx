@@ -1,0 +1,565 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
+import {
+  Network,
+  FilePlus2,
+  Trash2,
+  House,
+  MessageCircle,
+  Settings,
+  Sun,
+  Lightbulb,
+  Map,
+  ChevronRight,
+  ArrowLeft,
+  PanelLeft,
+} from "lucide-react";
+import i18n from "../shared/i18n";
+import { useSession, chatTitle } from "../chat/session";
+import { Character } from "../companion/Character";
+import { native, win, openSurface } from "../shared/desktop";
+import { Composer } from "../chat/Composer";
+import type { Reference } from "../agent/references";
+import { TurnPanel } from "../chat/TurnPanel";
+import { MemoryDialog } from "../memory/MemoryDialog";
+import { useModel } from "../agent/models";
+import { submitModel } from "../agent/turn";
+import { Sidebar } from "./Sidebar";
+import { ModelSettings, Approval } from "../agent/ModelSettings";
+import { Markdown } from "../shared/Markdown";
+
+import type { Citation, Note } from "../notes/notes";
+import { useDisk } from "../chat/workspace";
+import type { Source } from "../memory/memory";
+
+const Library = lazy(() => import("../knowledge/Library"));
+const Notes = lazy(async () => ({
+  default: (await import("../notes/NoteDialog")).Notes,
+}));
+
+export function MainWindow({
+  paused,
+  toggle,
+  onSaving,
+}: {
+  paused: boolean;
+  toggle: () => void;
+  onSaving: (busy: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { chats, selected, select, start, remove, trip } = useSession();
+  const libraryControls =
+    useRef<import("../knowledge/Library").LibraryControls>(null);
+  const [library, setLibrary] = useState(false);
+  const [chat, setChat] = useState(false);
+  const disk = useDisk();
+  const [notes, setNotes] = useState<{
+    source?: Citation;
+    initialNote?: Note;
+  }>();
+  const [point, setPoint] = useState<Citation>();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  function closePanel() {
+    setPoint(undefined);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  const [memory, setMemory] = useState(false);
+  function inspect() {
+    setSidebar(false);
+    setMemory(true);
+  }
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const [target, setTarget] = useState<Source>();
+  function jump(source: Source) {
+    setLibrary(false);
+    setPoint(undefined);
+    select(source.chat);
+    setChat(true);
+    setSidebar(false);
+    setTarget({ ...source });
+  }
+  useEffect(() => {
+    const refresh = () => useSession.getState().expire();
+    const timer = setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  const active = chats.find((c) => c.id === selected)!;
+  const { profile, run } = useModel();
+  const [refs, setRefs] = useState<Reference[]>();
+  useEffect(() => setRefs(undefined), [selected, profile]);
+  const pending = run?.chatId === active.id ? run : undefined;
+  const [showSettings, setShowSettings] = useState(false);
+  const [capabilities, setCapabilities] = useState(false);
+  function settingsOpen() {
+    setCapabilities(false);
+    setSidebar(false);
+    setShowSettings(true);
+    dialog.current?.showModal();
+  }
+  const recent = chats.filter((c) => c.turns.length || c.draft);
+  const [quick, setQuick] = useState(false);
+  const [sidebar, setSidebar] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const focus = () => requestAnimationFrame(() => input.current?.focus());
+  function navigate(toChat: boolean) {
+    setLibrary(false);
+    setPoint(undefined);
+    setChat(toChat);
+    setSidebar(false);
+    focus();
+  }
+  function home() {
+    if (quick && native) {
+      void openSurface(false);
+      return;
+    }
+    if (active.turns.length) start();
+    navigate(false);
+  }
+  function resume(id: number) {
+    select(id);
+    navigate(true);
+  }
+  function submit() {
+    if (!active.draft.trim() || run) return;
+    void submitModel(refs);
+    setRefs(undefined);
+    navigate(true);
+  }
+  useEffect(() => {
+    if (!win) return;
+    const listener = win.listen<boolean>("surface", ({ payload }) => {
+      setQuick(payload);
+      const s = useSession.getState();
+      if (!payload && s.chats.find((c) => c.id === s.selected)?.turns.length)
+        s.start();
+      navigate(payload);
+    });
+    return () => {
+      void listener.then((fn) => fn());
+    };
+  }, []);
+  useEffect(() => {
+    if (!native) return;
+    void invoke("configure_menu", {
+      labels: ["home", "chat", "hide", "restore", "quit"].map((k) => t(k)),
+    });
+  }, [t]);
+  useEffect(() => {
+    if (log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [active.turns, chat, pending?.answer]);
+  useEffect(() => {
+    if (!target || !chat || target.chat !== selected) return;
+    const source = document.getElementById("turn-" + target.step);
+    source?.scrollIntoView({ block: "center" });
+    source?.focus({ preventScroll: true });
+    setTarget(undefined);
+  }, [target, chat, selected]);
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") {
+        if (sidebar) setSidebar(false);
+        else if (library) {
+          e.preventDefault();
+          if (!libraryControls.current?.escape()) setLibrary(false);
+        } else if (point) closePanel();
+        else if (win) void win.hide();
+        else setChat(false);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSidebar(false);
+        if (quick) setNotes({});
+        else {
+          setLibrary(true);
+          libraryControls.current?.focusSearch();
+        }
+      }
+      if (e.metaKey && e.key === "n") {
+        e.preventDefault();
+        start();
+        navigate(true);
+      }
+      if (e.metaKey && e.key === ",") {
+        e.preventDefault();
+        settingsOpen();
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [sidebar, start, point, library, quick]);
+  const settings = (
+    <button onClick={settingsOpen} title={t("settings")}>
+      <Settings />
+      {!quick && t("settings")}
+    </button>
+  );
+  const composer = (
+    <Composer
+      active={active}
+      input={input}
+      refs={refs}
+      setRefs={setRefs}
+      resume={resume}
+      submit={submit}
+      settingsOpen={settingsOpen}
+    />
+  );
+  return (
+    <div
+      className={"app " + (quick ? "quick " : "") + (sidebar ? "expanded" : "")}
+    >
+      {sidebar && <div className="scrim" onClick={() => setSidebar(false)} />}
+      <Sidebar
+        quick={quick}
+        paused={paused}
+        current={library ? "library" : chat ? selected : "home"}
+        recent={recent}
+        home={home}
+        inspect={inspect}
+        resume={resume}
+        settings={settings}
+        showLibrary={() => {
+          setSidebar(false);
+          setLibrary(true);
+        }}
+        showCapabilities={() => {
+          settingsOpen();
+          setCapabilities(true);
+        }}
+        newChat={() => {
+          start();
+          navigate(true);
+        }}
+      />
+      <main>
+        {library ? (
+          <Suspense fallback={<small>{t("library")}</small>}>
+            <Library
+              ref={libraryControls}
+              model={profile.provider === "ollama" ? profile.model : ""}
+              menu={() => setSidebar(!sidebar)}
+              notes={() => setNotes({})}
+              edit={(initialNote) => setNotes({ initialNote })}
+            />
+          </Suspense>
+        ) : (
+          <>
+            <header data-tauri-drag-region>
+              {quick ? (
+                <button title={t("home")} onClick={home}>
+                  <House />
+                </button>
+              ) : (
+                <button
+                  className="drawer"
+                  aria-label={t("recent")}
+                  onClick={() => setSidebar(!sidebar)}
+                >
+                  <PanelLeft />
+                </button>
+              )}
+              {chat && !quick && (
+                <button title={t("home")} onClick={home}>
+                  <ArrowLeft />
+                </button>
+              )}
+              <strong className="truncate">
+                {chat ? active.turns[0]?.question || t("chat") : t("home")}
+              </strong>
+              {chat &&
+                !pending &&
+                (active.turns.length > 0 || active.draft) && (
+                  <button
+                    className="delete-chat"
+                    aria-label={t("removeChat")}
+                    title={t("removeChat")}
+                    onClick={() => deleteDialog.current?.showModal()}
+                  >
+                    <Trash2 />
+                  </button>
+                )}
+              {quick && settings}
+            </header>
+            {chat ? (
+              <div className="chat-layout">
+                <section className="conversation">
+                  <div className="log" ref={log} role="log">
+                    {!pending && !active.turns.length && (
+                      <div className="welcome">
+                        <Character />
+                        {t("welcome")}
+                      </div>
+                    )}
+                    {active.turns.map((turn, i) => (
+                      <article key={i} id={"turn-" + i} tabIndex={-1}>
+                        <p>{turn.question}</p>
+                        <div>
+                          <Character still />
+                          <div className="reply">
+                            <Markdown text={turn.answer} />
+                            {trip?.confirmed &&
+                              trip.source.chat === active.id &&
+                              (trip.askedAt ?? trip.source.step) + 1 === i && (
+                                <button className="source" onClick={inspect}>
+                                  <Map />
+                                  {t("reviewTrip")}
+                                  <ChevronRight />
+                                </button>
+                              )}
+                            <small>
+                              {turn.local
+                                ? t("memory")
+                                : turn.model || t("demo")}
+                            </small>
+                            {turn.lookupFailed && (
+                              <small role="status">{t("lookupFailed")}</small>
+                            )}
+                            {!!turn.references?.length && (
+                              <small className="ref-trace">
+                                {t("attachedRefs")} ·{" "}
+                                {turn.references
+                                  .map((r) =>
+                                    r.kind === "trip"
+                                      ? t("tripRef")
+                                      : r.title +
+                                        (r.version ? " v" + r.version : ""),
+                                  )
+                                  .join(" · ")}
+                              </small>
+                            )}
+                            <div className="turn-actions">
+                              {!quick && (
+                                <button
+                                  className="source"
+                                  aria-pressed={
+                                    point?.chat === selected && point.step === i
+                                  }
+                                  onClick={(e) => {
+                                    trigger.current = e.currentTarget;
+                                    setPoint(
+                                      point?.step === i
+                                        ? undefined
+                                        : {
+                                            chat: selected,
+                                            step: i,
+                                            created: turn.created ?? 0,
+                                          },
+                                    );
+                                  }}
+                                >
+                                  <Network />
+                                  {t("turnContext")}
+                                </button>
+                              )}
+                              <button
+                                className="source"
+                                disabled={!!disk.error}
+                                onClick={() =>
+                                  setNotes({
+                                    source: {
+                                      chat: active.id,
+                                      step: i,
+                                      created: turn.created ?? 0,
+                                    },
+                                  })
+                                }
+                              >
+                                <FilePlus2 />
+                                {t("addNote")}
+                              </button>
+                              {turn.source &&
+                                (chats.some(
+                                  (c) => c.id === turn.source?.chat,
+                                ) ? (
+                                  <button
+                                    className="source"
+                                    onClick={() => jump(turn.source!)}
+                                  >
+                                    {t("source")}
+                                    <ChevronRight />
+                                  </button>
+                                ) : (
+                                  <small>{t("deletedSource")}</small>
+                                ))}
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                    {pending && (
+                      <article>
+                        <p>{pending.question}</p>
+                        {!!pending.references.length && (
+                          <small className="ref-trace">
+                            {t("attachedRefs")} ·{" "}
+                            {pending.references
+                              .map((r) =>
+                                r.kind === "wiki" ? r.title : t("tripRef"),
+                              )
+                              .join(" · ")}
+                          </small>
+                        )}
+                        <div>
+                          <Character />
+                          {pending.answer || t("thinking")}
+                        </div>
+                      </article>
+                    )}
+                  </div>
+                  {composer}
+                </section>
+                {point && !quick && point.chat === selected && (
+                  <TurnPanel
+                    key={point.chat + "-" + point.step}
+                    point={point}
+                    close={closePanel}
+                    jump={jump}
+                    inspect={inspect}
+                    edit={(initialNote) => setNotes({ initialNote })}
+                    editing={!!notes}
+                  />
+                )}
+              </div>
+            ) : (
+              <section className="home">
+                <div className="canvas">
+                  <Character />
+                  <h1>{t("greeting")}</h1>
+                  <p>{t("intro")}</p>
+                  {trip?.confirmed && (
+                    <button className="trip-summary" onClick={inspect}>
+                      <Map />
+                      {t("tripEvent")} · {trip.start} – {trip.end}
+                      <ChevronRight />
+                    </button>
+                  )}
+                  {composer}
+                  <div className="actions">
+                    {(
+                      [
+                        ["today", "promptToday", Sun],
+                        ["idea", "promptIdea", Lightbulb],
+                        ["trip", "promptTrip", Map],
+                      ] as const
+                    ).map(([label, prompt, Icon]) => (
+                      <button
+                        key={label}
+                        onClick={() => {
+                          if (active.draft) start();
+                          useSession.getState().edit(t(prompt));
+                          navigate(true);
+                        }}
+                      >
+                        <Icon />
+                        {t(label)}
+                      </button>
+                    ))}
+                  </div>
+                  {recent.some((c) => c.turns.length > 0) && (
+                    <div className="suggestions">
+                      <h2>{t("next")}</h2>
+                      {recent
+                        .filter((c) => c.turns.length)
+                        .slice(0, 2)
+                        .map((c) => (
+                          <button key={c.id} onClick={() => resume(c.id)}>
+                            <MessageCircle />
+                            <span className="truncate">{chatTitle(c)}</span>
+                            <ChevronRight />
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+      {memory && (
+        <MemoryDialog
+          close={() => setMemory(false)}
+          jump={jump}
+          openNote={(initialNote) => setNotes({ initialNote })}
+        />
+      )}
+      {notes && (
+        <Suspense fallback={null}>
+          <Notes
+            onSaving={onSaving}
+            initialNote={notes.initialNote}
+            source={notes.source}
+            close={() => setNotes(undefined)}
+            jump={jump}
+          />
+        </Suspense>
+      )}
+      <Approval />
+      <dialog ref={deleteDialog}>
+        <h2>{t("removeChat")}</h2>
+        <p>{t("deleteHint")}</p>
+        <div className="flex justify-end gap-2">
+          <button onClick={() => deleteDialog.current?.close()}>
+            {t("cancel")}
+          </button>
+          <button
+            className="primary"
+            onClick={() => {
+              deleteDialog.current?.close();
+              remove(active.id);
+              start();
+              navigate(quick);
+            }}
+          >
+            {t("removeChat")}
+          </button>
+        </div>
+      </dialog>
+      <dialog ref={dialog} onClose={() => setShowSettings(false)}>
+        <h2>{t(capabilities ? "capabilities" : "settings")}</h2>
+        {!native && <p>{t("previewPrivacy")}</p>}
+        {!capabilities && (
+          <>
+            <label>
+              {t("language")}
+              <select
+                value={i18n.language}
+                onChange={(e) => {
+                  localStorage.setItem("language", e.target.value);
+                  void i18n.changeLanguage(e.target.value);
+                }}
+              >
+                <option value="zh-CN">简体中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <label>
+              {t("pause")}
+              <input type="checkbox" checked={paused} onChange={toggle} />
+            </label>
+          </>
+        )}
+        {native ? (
+          showSettings && (
+            <ModelSettings close={() => dialog.current?.close()} />
+          )
+        ) : (
+          <form method="dialog">
+            <button>{t("close")}</button>
+          </form>
+        )}
+      </dialog>
+    </div>
+  );
+}

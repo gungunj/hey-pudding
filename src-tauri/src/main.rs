@@ -2,6 +2,7 @@ mod agent;
 mod harness;
 mod materials;
 mod notes;
+mod providers;
 mod storage;
 mod wiki;
 use tauri::{
@@ -144,7 +145,7 @@ fn main() {
             storage::save_workspace,
             open_surface,
             configure_menu,
-            harness::configure_model,
+            providers::configure_model,
             harness::prepare_turn,
             harness::run_turn,
             harness::cancel_turn

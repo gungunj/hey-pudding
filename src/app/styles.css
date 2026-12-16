@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@import "./base.css";
+@import "../notes/notes.css";
+@import "../shared/markdown.css";
+@import "./sidebar.css";
+@import "../memory/memory.css";
+@import "../chat/turn-panel.css";
+@import "../knowledge/materials.css";
+@import "../chat/references.css";

@@ -24,9 +24,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Markdown } from "../Markdown";
-import { Changes } from "../NoteDialog";
-import { PuddingAvatar, type PuddingState } from "../PuddingAvatar";
+import { Markdown } from "../shared/Markdown";
+import { Changes } from "../notes/NoteDialog";
+import { PuddingAvatar, type PuddingState } from "../companion/PuddingAvatar";
 import { MemoryGraph, type GraphEdge, type GraphNode } from "./MemoryGraph";
 import {
   INITIAL_JOBS,

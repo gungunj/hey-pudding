@@ -1,0 +1,38 @@
+.character.pa-avatar {
+  aspect-ratio: 10/9;
+}
+.paused .character * {
+  animation: none;
+}
+.app aside button {
+  gap: 8px;
+}
+.group button {
+  padding: 6px;
+  font-size: 12px;
+}
+#recent button {
+  font-size: 13px;
+  justify-content: space-between;
+}
+#recent button small {
+  flex: none;
+  padding: 0;
+  font-size: 11px;
+}
+.run-dot {
+  background: #297450;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.run-dot[data-waiting="true"] {
+  background: #c8741e;
+}
+.trip-summary {
+  margin: 12px auto;
+  color: var(--accent);
+  background: #fbf1e2;
+  font-size: 13px;
+}

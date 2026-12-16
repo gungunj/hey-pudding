@@ -64,7 +64,7 @@
 
 ## 角色何时改变（6 态分层 SVG 状态机）
 
-基于统一的 [pudding.svg](../../src/pudding.svg) 底盘锁定身形、渐变与描边，通过 6 套分层矢量姿态实时反映 Agent 状态：
+基于统一的 [pudding.svg](../../src/companion/pudding.svg) 底盘锁定身形、渐变与描边，通过 6 套分层矢量姿态实时反映 Agent 状态：
 
 | 姿态 | 触发条件 | 用户控制 |
 | --- | --- | --- |

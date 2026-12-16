@@ -4,19 +4,37 @@
 
 Keep character reactions local. Invoke a model for language understanding or tasks. Initial candidates are macOS, Tauri, Rust, React, TypeScript and SQLite. Prototype focus, dragging, multi-display behavior and idle resource use before adopting the stack.
 
+## Client source layout
+
+[main.tsx](../../src/main.tsx) starts the selected window. Frontend tests live in the top-level [tests](../../tests) directory and mirror the feature folders under `src`. Run all tests with `pnpm test` or a single feature with `pnpm test tests/agent`. [styles.css](../../src/app/styles.css) preserves the load order of shared and feature styles.
+
+| Directory | Responsibilities |
+| --- | --- |
+| [app](../../src/app) | Window composition, navigation and global styles |
+| [agent](../../src/agent) | Pi runtime, model settings, turn orchestration and local retrieval |
+| [chat](../../src/chat) | Composer, reference selection, conversation state and persistence |
+| [knowledge](../../src/knowledge) | Document import, Wiki index, reader and revisions |
+| [memory](../../src/memory) | Trip recognition, confirmation and review |
+| [notes](../../src/notes) | Note editing, comparison and source links |
+| [companion](../../src/companion) | Desktop pet, poses and artwork |
+| [shared](../../src/shared) | Markdown rendering, translations and desktop window access |
+| [prototype](../../src/prototype) | Development-only design preview |
+
 ## Implemented chat path
 
-React manages settings, previews and streaming display. The [Rust host](../../src-tauri/src/harness.rs) selects up to six recent model exchanges from the current chat, limiting input to 16,000 bytes and input plus history to 24,000 bytes. Each text-only turn allows one model request. The model cannot use tools, track activity or write memories directly.
+React manages settings, previews and streaming display. The [context module](../../src-tauri/src/agent/context.rs) selects up to six recent model exchanges without attachments from the current chat, limiting input to 16,000 bytes and input plus references and history to 24,000 bytes. Each text-only turn allows one model request. The model cannot use tools, track activity or write memories directly.
 
-1. The [local chat module](../../src-tauri/src/agent.rs) builds a Chat Completions request in the client with prior exchanges in chronological order.
-2. Rust retains the destination and body for single-use approval. Remote previews expire after five minutes. Rust reads the Keychain after approval and disables redirects.
-3. Rust parses SSE incrementally. The UI displays text deltas and commits only nonempty replies with an explicit normal stop. Cancellation or a 120-second timeout stops reception and preserves the draft.
+[Pi Agent Core](../../src/agent/piRuntime.ts) runs in the WebView with a separate abort signal per turn. Its context transform uses [local retrieval](../../src/agent/retrieval.ts) to match titles, English and Chinese keywords, and prior source labels for short follow-ups. It can select a current confirmed trip and up to two Wiki excerpts. Failed Wiki reads surface a notice. A custom stream function calls Rust and keeps credentials out of Pi.
+
+1. The [Agent](../../src-tauri/src/agent/mod.rs) assembles [embedded instructions](../../src-tauri/prompts/system.md) and ordered exchanges. Automatically matched or manually selected trip and Wiki details enter as data in a user message. The client rechecks the selection after remote approval.
+2. The [harness](../../src-tauri/src/harness.rs) retains the destination and body for single-use approval. Remote previews expire after five minutes. Rust reads the Keychain after approval and disables redirects.
+3. The [provider](../../src-tauri/src/providers/mod.rs) parses SSE incrementally. The UI displays text deltas and commits only nonempty replies with an explicit normal stop. Cancellation or a 120-second timeout stops reception and preserves the draft.
 
 ## Implemented local storage and trip memory
 
-[Session persistence](../../src/workspace.ts) coalesces changes during writes and sends changed drafts and new turns. The [Rust store](../../src-tauri/src/storage.rs) commits chats, turns and workspace state in one SQLite transaction. Stale revisions cannot overwrite newer data. A read failure starts a temporary session.
+[Session persistence](../../src/chat/workspace.ts) coalesces changes during writes and sends changed drafts and new turns. The [Rust store](../../src-tauri/src/storage.rs) commits chats, turns and workspace state in one SQLite transaction. Stale revisions cannot overwrite newer data. A read failure starts a temporary session.
 
-[Local rules](../../runtime/memory.ts) detect clues only in user messages and retain the chat ID and turn index. Pudding asks about dates in chat. Only a direct reply in the same chat can confirm them. The confirmed dates and time zone control the map. The desktop window reads only the map flag for this feature. Withdrawal, expiry and source deletion clear the trip. General semantic retrieval and multiple events remain proposals.
+[Local rules](../../src/memory/memory.ts) detect clues only in user messages and retain the chat ID and turn index. Pudding asks about dates in chat. Only a direct reply in the same chat can confirm them. The confirmed dates and time zone control the map. The desktop window reads only the map flag for this feature. Withdrawal, expiry and source deletion clear the trip. General semantic retrieval and multiple events remain proposals.
 
 ## Data flow and ownership
 
