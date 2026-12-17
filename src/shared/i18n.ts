@@ -132,7 +132,11 @@ export const en = {
   savePage: "Save revision",
   editPage: "Edit page",
   wikiConflict:
-    "A newer edit exists. Copy your draft and reopen the Wiki before merging.",
+    "A newer edit exists. Review the differences against the latest version before saving.",
+  wikiConflictTitle: "Compare with latest version v{{version}}",
+  wikiConflictDiffHint:
+    "Lines marked − are from the saved latest version; lines marked + are your current draft.",
+  wikiRebase: "Keep editing on top of v{{version}}",
   findFile: "Search documents…",
   confirmUndo:
     "Remove topics and summaries contributed by “{{name}}”? The source copy will stay in Documents.",
@@ -182,6 +186,24 @@ export const en = {
     "The folder or its contents changed. Reload the status and retry. Reconnect if the folder was replaced.",
   vaultLimit:
     "Choose a smaller folder with up to 5,000 Markdown notes and 128 MiB in total.",
+  vaultExportAction: "Sync to Pudding/",
+  vaultExportHint:
+    "Write {{count}} Wiki pages as Markdown inside the Pudding/ subfolder only. Existing Obsidian notes outside Pudding/ stay strictly read-only, and externally edited files will not be overwritten.",
+  vaultExportConfirm: "Write to Pudding/",
+  vaultExported: "Synced to Pudding/.",
+  vaultExportedCount: "{{count}} exported in Pudding/",
+  vaultExportResult:
+    "Pudding/: {{written}} written, {{unchanged}} unchanged, {{conflicts}} skipped (edited externally)",
+  vaultUndoExport: "Undo Pudding/ writes",
+  vaultExportUndone: "Removed unmodified Pudding/ exports.",
+  vaultUndoResult:
+    "Undo complete: {{removed}} removed, {{preserved}} preserved (edited externally).",
+  distillChat: "Distill chat to note",
+  distillDiscussion: "Discussion notes",
+  distillTurn: "Turn {{count}}",
+  sendNoteToWiki: "Add to local Wiki",
+  noteSentToWiki: "Saved to read-only sources and queued for local Wiki indexing.",
+  noteImportedToSources: "Saved to read-only sources. Select Ollama in Settings to index.",
   importFile: "Choose or drop one file",
   fileFormats: "Markdown, TXT, PDF, PNG or JPEG · up to 16 MB",
   importing: "Importing…",
@@ -406,7 +428,11 @@ export const zh: Record<keyof typeof en, string> = {
   revisionHistory: "修订历史",
   savePage: "保存修订",
   editPage: "编辑词条",
-  wikiConflict: "已有更新版本，请复制草稿后重新打开知识库合并。",
+  wikiConflict: "已有更新版本，请先对比最新修订后再合并保存。",
+  wikiConflictTitle: "与最新版本 v{{version}} 对比",
+  wikiConflictDiffHint:
+    "− 为已保存的最新版本，+ 为你当前的草稿。确认后可基于最新版本继续编辑并保存。",
+  wikiRebase: "基于 v{{version}} 继续合并",
   findFile: "搜索文档名…",
   confirmUndo:
     "撤销《{{name}}》的整理结果？这份资料生成的词条内容和摘要将移除，文档副本会保留。",
@@ -455,6 +481,24 @@ export const zh: Record<keyof typeof en, string> = {
     "目录或文件已变更，请重新读取状态后重试。若目录已被替换，请解除挂载再重新选择。",
   vaultLimit:
     "目录过大，请选择较小的子目录。最多 5000 篇 Markdown 笔记，合计不超过 128 MiB。",
+  vaultExportAction: "写入 Pudding/",
+  vaultExportHint:
+    "仅将 {{count}} 篇本地 Wiki 写入该目录下的 Pudding/ 子目录。不会修改目录内其他笔记，也不会覆盖你在 Obsidian 中手动编辑过的文件。",
+  vaultExportConfirm: "确认写入 Pudding/",
+  vaultExported: "已同步到 Pudding/ 目录。",
+  vaultExportedCount: "Pudding/ 已写入 {{count}} 篇",
+  vaultExportResult:
+    "Pudding/ 同步完成：写入 {{written}} 篇、未变更 {{unchanged}} 篇、外部修改跳过 {{conflicts}} 篇",
+  vaultUndoExport: "撤销写入",
+  vaultExportUndone: "已撤销未改动的 Pudding/ 导出文件。",
+  vaultUndoResult:
+    "已撤销：移除 {{removed}} 篇，保留 {{preserved}} 篇（已被外部修改）。",
+  distillChat: "沉淀整段对话",
+  distillDiscussion: "讨论记录",
+  distillTurn: "第 {{count}} 轮",
+  sendNoteToWiki: "纳入本地 Wiki",
+  noteSentToWiki: "已保存为只读资料并加入本地 Wiki 整理队列。",
+  noteImportedToSources: "已保存为只读资料，在设置中选择 Ollama 后即可整理。",
   importFile: "选择文件或拖到这里",
   fileFormats: "Markdown、TXT、PDF、PNG 或 JPEG · 单个文件不超过 16 MB",
   importing: "正在导入…",

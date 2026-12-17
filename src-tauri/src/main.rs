@@ -140,6 +140,8 @@ fn main() {
             vault::mount_vault,
             vault::refresh_vault,
             vault::detach_vault,
+            vault::export_vault_wiki,
+            vault::undo_vault_exports,
             materials::choose_material,
             materials::import_material,
             materials::list_materials,

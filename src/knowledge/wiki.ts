@@ -27,6 +27,87 @@ export type Page = {
   overview?: Entry["overview"];
 };
 
+export type ExportPage = {
+  page: string;
+  title: string;
+  body: string;
+};
+
+export function formatWikiMarkdown(
+  page: Page,
+  files: Map<string, { name: string }>,
+  revision?: Revision,
+  allPages?: Map<string, Page>,
+): ExportPage {
+  const safeKey = page.key.replaceAll('"', '\\"');
+  const lines = [
+    "---",
+    "managed_by: pudding",
+    `page_key: "${safeKey}"`,
+    `version: ${revision ? `v${revision.version}` : "ai-generated"}`,
+    `sources: ${page.sources.size}`,
+    "---",
+    "",
+    `# ${page.title}`,
+    "",
+  ];
+  if (revision) {
+    lines.push(
+      `> Manual revision v${revision.version} · Maintained in Pudding`,
+      "",
+      revision.body.trim(),
+      "",
+    );
+  } else {
+    lines.push(
+      "> AI-generated summary · Verify against the read-only sources below",
+      "",
+    );
+    if (page.overview?.text) {
+      lines.push("## Overview", "", page.overview.text.trim(), "");
+    }
+    for (const claim of page.claims) {
+      const sourceName = files.get(claim.source)?.name ?? claim.source.slice(0, 8);
+      lines.push(`### ${sourceName}`, "", claim.summary.trim(), "");
+      if (claim.article?.trim()) {
+        lines.push(claim.article.trim(), "");
+      }
+    }
+  }
+  if (page.claims.length) {
+    lines.push("## Sources & Excerpts", "");
+    for (const claim of page.claims) {
+      const sourceName = files.get(claim.source)?.name ?? claim.source.slice(0, 8);
+      lines.push(
+        `- **${sourceName}**: ${claim.summary.trim()}`,
+        `  > ${claim.quote.replaceAll("\n", "\n  > ")}`,
+      );
+    }
+    lines.push("");
+  }
+  const relatedKeys = new Set([
+    ...page.mentions,
+    ...page.backlinks,
+    ...page.links,
+  ]);
+  const relatedTitles = [...relatedKeys]
+    .map((k) => allPages?.get(k)?.title)
+    .filter((v): v is string => !!v)
+    .sort((a, b) => a.localeCompare(b));
+  if (relatedTitles.length) {
+    lines.push("## Related", "");
+    for (const title of relatedTitles) {
+      lines.push(`- [[${title}]]`);
+    }
+    lines.push("");
+  }
+  return {
+    page: page.key,
+    title: page.title,
+    body: lines.join("\n"),
+  };
+}
+
 export function wikiTopics(records: Contribution[], linkSources = false) {
   const pages = new Map<string, Page>();
   for (const { source, entries, model } of records) {

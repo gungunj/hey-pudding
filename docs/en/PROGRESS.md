@@ -6,7 +6,7 @@
 
 **V0.3 implements three local memory types. Live cloud inference remains unverified.** Existing trips and chats are preserved. English and Chinese rules read user statements from completed turns and can miss or misclassify them. No backfill, automatic conflict resolution or reminders.
 
-**V0.4’s second increment adds project review and Wiki source tracing.** The bundle still reports V0.3.0. With automatic lookup enabled, questions about rationale and open issues can combine cross-chat memories with indexed Wiki passages. Cloud lookup remains off by default.
+**V0.4’s third increment adds scoped `Pudding/` Markdown writes, multi-turn chat distillation, and Wiki conflict diff recovery.** The bundle still reports V0.3.0. With an Obsidian vault mounted, users can explicitly sync local Wiki pages into the isolated `Pudding/` subfolder without touching external originals; externally edited files are skipped on conflict, and unmodified exports can be undone in one click. Chats can be distilled across turns into structured notes (preserving provenance and separating facts from replies) and queued into the local Wiki. Concurrent Wiki edits now show a line diff against the latest version for safe rebasing.
 
 Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export format” in separate turns. In a new chat ask “Why did we choose SQLite for Project Atlas?” then “What open issues remain?” Check Turn context for user statements and linked read-only copies. A choice alone does not establish its rationale.
 
@@ -18,9 +18,9 @@ Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export fo
 | Chat and models | Pi runs in the WebView. Rust assembles context and streams requests. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
 | Permissions and data | One action sends ordinary messages and manual references. Optional cloud lookup requires inline review only for matches. Keys are reused per provider and URL, with Keychain and session-only modes | The workspace database has no separate encryption and personal notes are plain text. Observation, delegation and external writes still need separate permissions |
 | Memory and links | Multiple project decisions, tasks or events and preferences coexist. Inline notices, searchable list, cross-chat recall, source links, rescheduling and forgetting. Map mode still tracks one confirmed trip | Expand language coverage. Complex graphs deferred |
-| Personal notes | Create or append Markdown from chat, preview, compare edits, search, trace sources and save a copy on conflict | Distill project knowledge across multiple turns |
-| Read-only sources | Import Markdown, TXT, PDF, PNG and JPEG as read-only copies with deduplication, text extraction and OCR. Connect a read-only Obsidian folder, refresh, index individual notes or disconnect | External Agent session imports and scoped folder writes |
-| Local Wiki | Ollama organizes topics, merges matching titles and synthesizes across sources. Browse the directory, backlinks and local topic graph, inspect edit history and undo indexing | Entries currently live in the local database. Improve separation of facts and suggestions, concurrent edit handling and Markdown folder maintenance |
+| Personal notes | Create, append or distill multi-turn chats (separating recorded decisions/events from replies) into Markdown, preview, compare edits, search, trace sources, save a copy on conflict and add saved notes to the local Wiki | Longer cross-session project synthesis via local models |
+| Read-only sources | Import Markdown, TXT, PDF, PNG and JPEG as read-only copies with deduplication, text extraction and OCR. Connect a read-only Obsidian folder, refresh, index individual notes, write Wiki exports into an isolated `Pudding/` subfolder with conflict/undo protection, or disconnect | External Agent session imports |
+| Local Wiki | Ollama organizes topics, merges matching titles and synthesizes across sources. Browse the directory, backlinks and local topic graph, inspect edit history, resolve concurrent edit conflicts with line diffs, undo indexing and export `[[wikilinks]]` Markdown to `Pudding/` | Index stays in local SQLite; `Pudding/` sync is explicit rather than two-way live watch |
 | Retrieval | Direct recall shows up to 5 entries. Automatic model context can include 1 trip, 2 memories and 2 Wiki excerpts. Manual selection, opt-out and revalidation at approval | Ranking uses project names, term rarity, titles, passage matches and local quote overlap. No vector index or full chat archive search |
 | Languages | Simplified Chinese and English interfaces | Run core flows in both languages and verify that switching preserves memories, sources, notes and citations |
 
@@ -47,8 +47,8 @@ See the [MVP plan](MVP.md) for further deferred work, including browser clipping
 | 2 · List and retrieval | Browser demo search and source jumps in both languages, rescheduling and forgetting in Chinese, narrow window in English |
 | 3 · Models and approvals | Mock approval and streaming callbacks for OpenAI, DeepSeek and custom endpoints, without live cloud keys. Rescheduling or forgetting invalidates an outstanding preview |
 
-- `pnpm test` passed 63 tests. `cargo test --manifest-path src-tauri/Cargo.toml` passed 25 tests.
-- `pnpm build` passed type checks and compilation. The main JS bundle was about 636 kB, above the 500 kB warning threshold.
+- `vitest` passed 65 tests (adding multi-turn distillation and `Pudding/` export/undo tests). `cargo test --manifest-path src-tauri/Cargo.toml` passed 27 tests (adding `Pudding/` writes, external-edit conflict protection, symlink rejection and undo tests).
+- `tsc --noEmit && vite build` passed type checks and compilation. The main JS bundle was about 641 kB, above the 500 kB warning threshold.
 - `pnpm tauri build --debug --bundles app` produced the V0.3.0 debug bundle. Full manual acceptance in the standalone app remains pending.
 - `cargo test --manifest-path src-tauri/Cargo.toml harness::tests::local_ -- --ignored --test-threads=1` passed 2 live Ollama tests covering multi-turn streaming and combined trip, project decision and Wiki references.
 - Local Wiki compilation returned `wikiModel` on the first run. A separate retry with `cargo test --manifest-path src-tauri/Cargo.toml local_wiki -- --ignored` passed in about 102 seconds. The initial cause remains unconfirmed.

@@ -1,16 +1,40 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderLock, RefreshCw, Unplug } from "lucide-react";
+import { FolderLock, RefreshCw, Unplug, FolderOutput, Undo2 } from "lucide-react";
 import { create } from "zustand";
+import {
+  formatWikiMarkdown,
+  useWiki,
+  wikiPages,
+  type Revision,
+} from "./wiki";
+import type { Material } from "./Materials";
 
-type Vault = { name: string; count: number; skipped: number; token: string };
+type Vault = {
+  name: string;
+  count: number;
+  skipped: number;
+  token: string;
+  exported?: number;
+};
+export type ExportReport = {
+  written: number;
+  unchanged: number;
+  conflicts: string[];
+};
+export type UndoReport = {
+  removed: number;
+  preserved: number;
+};
 type Operation = "mount_vault" | "refresh_vault" | "detach_vault";
 type VaultState = {
   vault?: Vault | null;
   busy: boolean;
   error?: string;
   notice?: string;
+  exportReport?: ExportReport;
+  undoReport?: UndoReport;
   revision: number;
 };
 export const useVault = create<VaultState>(() => ({
@@ -21,7 +45,13 @@ export const useVault = create<VaultState>(() => ({
 export async function syncVault(operation?: Operation) {
   const { busy, vault } = useVault.getState();
   if (busy) return;
-  useVault.setState({ busy: true, error: undefined, notice: undefined });
+  useVault.setState({
+    busy: true,
+    error: undefined,
+    notice: undefined,
+    exportReport: undefined,
+    undoReport: undefined,
+  });
   try {
     if (operation) {
       const result = await invoke(
@@ -52,10 +82,94 @@ export async function syncVault(operation?: Operation) {
   }
 }
 
-export function VaultPanel({ disabled }: { disabled: boolean }) {
+export async function exportVaultWiki(materials: Material[]) {
+  const { busy, vault } = useVault.getState();
+  if (busy || !vault) return;
+  useVault.setState({
+    busy: true,
+    error: undefined,
+    notice: undefined,
+    exportReport: undefined,
+    undoReport: undefined,
+  });
+  try {
+    const files = new Map(materials.map((m) => [m.id, m]));
+    const records = useWiki
+      .getState()
+      .records.filter((r) => files.has(r.source));
+    const revisionRows = await invoke<Revision[]>("wiki_revisions", {
+      page: null,
+    });
+    const revisions = new Map(revisionRows.map((r) => [r.page, r]));
+    const pages = wikiPages(records, revisions);
+    const payload = [...pages.values()].map((page) =>
+      formatWikiMarkdown(page, files, revisions.get(page.key), pages),
+    );
+    const report = await invoke<ExportReport>("export_vault_wiki", {
+      token: vault.token,
+      pages: payload,
+    });
+    const current = await invoke<Vault | null>("vault_status");
+    useVault.setState({
+      vault: current,
+      exportReport: report,
+      notice: "vaultExported",
+    });
+  } catch (e) {
+    const error =
+      typeof e === "string" && ["vaultLimit", "vaultChanged"].includes(e)
+        ? e
+        : "vaultError";
+    useVault.setState({ error, notice: undefined });
+  } finally {
+    useVault.setState({ busy: false });
+  }
+}
+
+export async function undoVaultExports() {
+  const { busy, vault } = useVault.getState();
+  if (busy || !vault) return;
+  useVault.setState({
+    busy: true,
+    error: undefined,
+    notice: undefined,
+    exportReport: undefined,
+    undoReport: undefined,
+  });
+  try {
+    const report = await invoke<UndoReport>("undo_vault_exports", {
+      token: vault.token,
+    });
+    const current = await invoke<Vault | null>("vault_status");
+    useVault.setState({
+      vault: current,
+      undoReport: report,
+      notice: "vaultExportUndone",
+    });
+  } catch (e) {
+    const error =
+      typeof e === "string" && ["vaultLimit", "vaultChanged"].includes(e)
+        ? e
+        : "vaultError";
+    useVault.setState({ error, notice: undefined });
+  } finally {
+    useVault.setState({ busy: false });
+  }
+}
+
+export function VaultPanel({
+  disabled,
+  materials = [],
+  wikiCount = 0,
+}: {
+  disabled: boolean;
+  materials?: Material[];
+  wikiCount?: number;
+}) {
   const { t } = useTranslation();
-  const { vault, busy, error, notice } = useVault();
+  const { vault, busy, error, notice, exportReport, undoReport } = useVault();
   const [confirm, setConfirm] = useState(false);
+  const [confirmExport, setConfirmExport] = useState(false);
   useEffect(() => {
     if (useVault.getState().vault === undefined) void syncVault();
   }, []);
@@ -77,7 +191,8 @@ export function VaultPanel({ disabled }: { disabled: boolean }) {
           </small>
         </div>
         {vault ? (
-          !confirm && (
+          !confirm &&
+          !confirmExport && (
             <>
               <button
                 disabled={blocked}
@@ -86,6 +201,24 @@ export function VaultPanel({ disabled }: { disabled: boolean }) {
                 <RefreshCw />
                 {t("vaultRefresh")}
               </button>
+              {wikiCount > 0 && (
+                <button
+                  disabled={blocked}
+                  onClick={() => setConfirmExport(true)}
+                >
+                  <FolderOutput />
+                  {t("vaultExportAction")}
+                </button>
+              )}
+              {(vault.exported ?? 0) > 0 && (
+                <button
+                  disabled={blocked}
+                  onClick={() => void undoVaultExports()}
+                >
+                  <Undo2 />
+                  {t("vaultUndoExport")}
+                </button>
+              )}
               <button disabled={blocked} onClick={() => setConfirm(true)}>
                 <Unplug />
                 {t("vaultDetach")}
@@ -116,8 +249,30 @@ export function VaultPanel({ disabled }: { disabled: boolean }) {
             {t("vaultConfirm")}
           </button>
         </div>
+      ) : vault && confirmExport ? (
+        <div className="vault-row">
+          <small className="vault-heading">
+            {t("vaultExportHint", { count: wikiCount })}
+          </small>
+          <button onClick={() => setConfirmExport(false)}>{t("cancel")}</button>
+          <button
+            disabled={blocked}
+            onClick={() => {
+              setConfirmExport(false);
+              void exportVaultWiki(materials);
+            }}
+          >
+            {t("vaultExportConfirm")}
+          </button>
+        </div>
       ) : (
-        vault && <small>{t("vaultHint")}</small>
+        vault && (
+          <small>
+            {t("vaultHint")}
+            {(vault.exported ?? 0) > 0 &&
+              " · " + t("vaultExportedCount", { count: vault.exported })}
+          </small>
+        )
       )}
       {error ? (
         <div role="alert" className="vault-row">
@@ -128,7 +283,23 @@ export function VaultPanel({ disabled }: { disabled: boolean }) {
         </div>
       ) : (
         <small role="status">
-          {busy ? t("vaultBusy") : notice && t(notice)}
+          {busy
+            ? t("vaultBusy")
+            : exportReport
+              ? t("vaultExportResult", {
+                  written: exportReport.written,
+                  unchanged: exportReport.unchanged,
+                  conflicts: exportReport.conflicts.length,
+                }) +
+                (exportReport.conflicts.length
+                  ? ` (${exportReport.conflicts.join(", ")})`
+                  : "")
+              : undoReport
+                ? t("vaultUndoResult", {
+                    removed: undoReport.removed,
+                    preserved: undoReport.preserved,
+                  })
+                : notice && t(notice)}
         </small>
       )}
     </section>

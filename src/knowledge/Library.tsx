@@ -247,7 +247,23 @@ export default function Library({
           <h2>
             {t("materials")} <small>{materials.length}</small>
           </h2>
-          {isTauri() && <VaultPanel disabled={busy || !!pending.length} />}
+          {isTauri() && (
+            <VaultPanel
+              disabled={busy || !!pending.length}
+              materials={materials}
+              wikiCount={
+                new Set(
+                  records
+                    .filter((r) => materials.some((m) => m.id === r.source))
+                    .flatMap((r) =>
+                      r.entries.map((e) =>
+                        e.title.normalize("NFKC").toLowerCase().trim(),
+                      ),
+                    ),
+                ).size
+              }
+            />
+          )}
           {importer(false)}
           <input
             type="search"

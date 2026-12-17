@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { Markdown } from "../shared/Markdown";
+import { Changes } from "../shared/Changes";
 import type { Page, Revision } from "./wiki";
 
 export function WikiEditor({
@@ -19,7 +20,8 @@ export function WikiEditor({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [base] = useState(revision?.version ?? 0);
+  const [base, setBase] = useState(revision?.version ?? 0);
+  const [latestConflict, setLatestConflict] = useState<Revision>();
   const [initial] = useState(
     () =>
       revision?.body ??
@@ -32,7 +34,7 @@ export function WikiEditor({
   );
   const [draft, setDraft] = useState(initial);
   const [versions, setVersions] = useState<Revision[]>([]);
-  const [mode, setMode] = useState<"edit" | "preview" | "history">(
+  const [mode, setMode] = useState<"edit" | "preview" | "history" | "conflict">(
     history ? "history" : "edit",
   );
   const [error, setError] = useState("");
@@ -63,7 +65,22 @@ export function WikiEditor({
         }),
       );
     } catch (e) {
-      setError(e === "wikiConflict" ? e : "wikiError");
+      if (e === "wikiConflict") {
+        setError("wikiConflict");
+        try {
+          const rows = await invoke<Revision[]>("wiki_revisions", {
+            page: page.key,
+          });
+          if (rows[0]) {
+            setLatestConflict(rows[0]);
+            setMode("conflict");
+          }
+        } catch {
+          // Keep the conflict message visible even if fetching history fails.
+        }
+      } else {
+        setError("wikiError");
+      }
       setBusy(false);
     }
   }
@@ -105,7 +122,15 @@ export function WikiEditor({
         </>
       ) : (
         <>
-          {mode === "history" ? (
+          {mode === "conflict" && latestConflict ? (
+            <>
+              <h3>
+                {t("wikiConflictTitle", { version: latestConflict.version })}
+              </h3>
+              <small>{t("wikiConflictDiffHint")}</small>
+              <Changes before={latestConflict.body} after={draft} />
+            </>
+          ) : mode === "history" ? (
             <>
               <h3>{t("revisionHistory")}</h3>
               {versions.map((v) => (
@@ -160,14 +185,28 @@ export function WikiEditor({
             <button onClick={dismiss} disabled={busy}>
               {t("close")}
             </button>
-            {mode !== "history" && (
+            {mode === "conflict" && latestConflict ? (
               <button
                 className="primary"
-                onClick={save}
-                disabled={busy || !draft.trim() || draft === initial}
+                onClick={() => {
+                  setBase(latestConflict.version);
+                  setLatestConflict(undefined);
+                  setError("");
+                  setMode("edit");
+                }}
               >
-                {t("savePage")}
+                {t("wikiRebase", { version: latestConflict.version })}
               </button>
+            ) : (
+              mode !== "history" && (
+                <button
+                  className="primary"
+                  onClick={save}
+                  disabled={busy || !draft.trim() || draft === initial}
+                >
+                  {t("savePage")}
+                </button>
+              )
             )}
           </footer>
         </>

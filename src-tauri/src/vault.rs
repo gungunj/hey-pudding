@@ -4,13 +4,16 @@ use crate::{
     storage::Storage,
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use rustix::fs::{open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
-use serde::Serialize;
+use rustix::{
+    fs::{mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags},
+    io::Errno,
+};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -29,6 +32,24 @@ pub struct Status {
     token: String,
     count: i64,
     skipped: i64,
+    exported: i64,
+}
+#[derive(Deserialize, Debug, Clone)]
+pub struct ExportPage {
+    page: String,
+    title: String,
+    body: String,
+}
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+pub struct ExportReport {
+    written: usize,
+    unchanged: usize,
+    conflicts: Vec<String>,
+}
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+pub struct UndoReport {
+    removed: usize,
+    preserved: usize,
 }
 struct Root {
     path: PathBuf,
@@ -169,7 +190,7 @@ impl Snapshot {
 
 fn status(db: &Connection) -> Result<Option<Status>> {
     db.query_row(
-        "SELECT root, token, skipped, (SELECT count(*) FROM vault_files) FROM vault",
+        "SELECT root, token, skipped, (SELECT count(*) FROM vault_files), (SELECT count(*) FROM vault_exports) FROM vault",
         [],
         |row| {
             let path: String = row.get(0)?;
@@ -182,6 +203,7 @@ fn status(db: &Connection) -> Result<Option<Status>> {
                 token: row.get(1)?,
                 skipped: row.get(2)?,
                 count: row.get(3)?,
+                exported: row.get(4)?,
             })
         },
     )
@@ -220,6 +242,10 @@ fn apply(db: &Connection, root: &Root, snapshot: Option<Snapshot>) -> Result<()>
         .collect::<rusqlite::Result<HashSet<_>>>()
         .map_err(|_| ERROR)?;
     tx.execute("DELETE FROM vault", []).map_err(|_| ERROR)?;
+    if snapshot.is_none() || root.token.is_none() {
+        tx.execute("DELETE FROM vault_exports", [])
+            .map_err(|_| ERROR)?;
+    }
     if let Some(snapshot) = snapshot {
         tx.execute(
             "INSERT INTO vault VALUES(1,?,?,lower(hex(randomblob(16))),?)",
@@ -289,6 +315,283 @@ pub async fn detach_vault(
     token: String,
 ) -> Result<()> {
     with_db(&window, &storage, |db| apply(db, &saved(db, token)?, None))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn safe_filename(title: &str, page: &str, used: &HashSet<String>) -> String {
+    let mut stem = String::new();
+    let mut prev_space = false;
+    for ch in title.trim().chars() {
+        let bad = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || ch.is_control();
+        let next = if bad { '-' } else { ch };
+        if next.is_whitespace() {
+            if !prev_space && !stem.is_empty() {
+                stem.push(' ');
+                prev_space = true;
+            }
+        } else {
+            stem.push(next);
+            prev_space = false;
+        }
+        if stem.chars().count() >= 64 {
+            break;
+        }
+    }
+    let stem = stem.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let short = &sha256_hex(page.as_bytes())[..6];
+    let base = if stem.is_empty() || stem == "." || stem == ".." {
+        format!("topic-{short}")
+    } else {
+        stem.to_owned()
+    };
+    let candidate = format!("{base}.md");
+    if !used.contains(&candidate.to_lowercase()) {
+        return candidate;
+    }
+    format!("{base}-{short}.md")
+}
+
+fn open_pudding_dir(root: &Root, create: bool) -> Result<Option<File>> {
+    let dir = directory(&root.path)?;
+    if identity(&dir)? != root.identity {
+        return Err(CONFLICT);
+    }
+    if create {
+        match mkdirat(&dir, "Pudding", Mode::RUSR | Mode::WUSR | Mode::XUSR) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(_) => return Err(ERROR),
+        }
+    }
+    match openat(
+        &dir,
+        "Pudding",
+        OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(Errno::NOENT) if !create => Ok(None),
+        Err(_) => Err(ERROR),
+    }
+}
+
+fn read_regular_at(dir: &File, name: &str) -> Result<Option<Vec<u8>>> {
+    let file = match openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(ERROR),
+    };
+    let meta = file.metadata().map_err(|_| ERROR)?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_FILE {
+        return Err(ERROR);
+    }
+    let mut body = Vec::new();
+    (&file)
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| ERROR)?;
+    if body.len() as u64 != meta.len() {
+        return Err(CONFLICT);
+    }
+    Ok(Some(body))
+}
+
+fn write_atomic_at(dir: &File, name: &str, body: &[u8]) -> Result<()> {
+    let tag = &sha256_hex(body)[..12];
+    let tmp = format!(".pudding-tmp-{}-{tag}", std::process::id());
+    let mut file = File::from(
+        openat(
+            dir,
+            &tmp,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|_| ERROR)?,
+    );
+    let write_res = file.write_all(body).and_then(|()| file.sync_all());
+    drop(file);
+    if write_res.is_err() {
+        let _ = unlinkat(dir, &tmp, AtFlags::empty());
+        return Err(ERROR);
+    }
+    if renameat(dir, &tmp, dir, name).is_err() {
+        let _ = unlinkat(dir, &tmp, AtFlags::empty());
+        return Err(ERROR);
+    }
+    Ok(())
+}
+
+fn load_exports(db: &Connection) -> Result<HashMap<String, (String, String)>> {
+    let mut stmt = db
+        .prepare("SELECT page, filename, hash FROM vault_exports")
+        .map_err(|_| ERROR)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (r.get::<_, String>(1)?, r.get::<_, String>(2)?),
+            ))
+        })
+        .map_err(|_| ERROR)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(|_| ERROR)
+}
+
+type ExportUpdate = (String, String, String);
+
+fn write_exports_to_disk(
+    root: &Root,
+    existing: &HashMap<String, (String, String)>,
+    pages: &[ExportPage],
+) -> Result<(ExportReport, Vec<ExportUpdate>)> {
+    if pages.len() > 500 {
+        return Err(LIMIT);
+    }
+    let pudding = open_pudding_dir(root, true)?.ok_or(ERROR)?;
+    pudding.lock().map_err(|_| ERROR)?;
+    let mut used: HashSet<String> = existing
+        .values()
+        .map(|(name, _)| name.to_lowercase())
+        .collect();
+    let mut report = ExportReport::default();
+    let mut updates = Vec::new();
+    for item in pages {
+        if item.page.trim().is_empty()
+            || item.body.trim().is_empty()
+            || item.body.len() > 2_000_000
+        {
+            continue;
+        }
+        let filename = match existing.get(&item.page) {
+            Some((name, _)) => name.clone(),
+            None => {
+                let name = safe_filename(&item.title, &item.page, &used);
+                used.insert(name.to_lowercase());
+                name
+            }
+        };
+        let target_hash = sha256_hex(item.body.as_bytes());
+        let recorded = existing.get(&item.page).map(|(_, h)| h.as_str());
+        match read_regular_at(&pudding, &filename)? {
+            None => {
+                write_atomic_at(&pudding, &filename, item.body.as_bytes())?;
+                updates.push((item.page.clone(), filename, target_hash));
+                report.written += 1;
+            }
+            Some(current) => {
+                let current_hash = sha256_hex(&current);
+                if current_hash == target_hash {
+                    updates.push((item.page.clone(), filename, target_hash));
+                    report.unchanged += 1;
+                } else if recorded == Some(current_hash.as_str()) {
+                    write_atomic_at(&pudding, &filename, item.body.as_bytes())?;
+                    updates.push((item.page.clone(), filename, target_hash));
+                    report.written += 1;
+                } else {
+                    report.conflicts.push(filename);
+                }
+            }
+        }
+    }
+    Ok((report, updates))
+}
+
+fn commit_exports(
+    db: &Connection,
+    root: &Root,
+    updates: &[(String, String, String)],
+) -> Result<()> {
+    let tx = db.unchecked_transaction().map_err(|_| ERROR)?;
+    if status(&tx)?.map(|s| s.token) != root.token {
+        return Err(CONFLICT);
+    }
+    for (page, filename, hash) in updates {
+        tx.execute(
+            "INSERT INTO vault_exports(page,filename,hash,updated) VALUES(?,?,?,unixepoch())
+             ON CONFLICT(page) DO UPDATE SET filename=excluded.filename, hash=excluded.hash, updated=unixepoch()",
+            params![page, filename, hash],
+        )
+        .map_err(|_| ERROR)?;
+    }
+    tx.commit().map_err(|_| ERROR)
+}
+
+fn remove_exports_from_disk(
+    root: &Root,
+    existing: &HashMap<String, (String, String)>,
+) -> Result<UndoReport> {
+    let Some(pudding) = open_pudding_dir(root, false)? else {
+        return Ok(UndoReport::default());
+    };
+    pudding.lock().map_err(|_| ERROR)?;
+    let mut report = UndoReport::default();
+    for (filename, recorded_hash) in existing.values() {
+        match read_regular_at(&pudding, filename)? {
+            None => {}
+            Some(current) if sha256_hex(&current) == *recorded_hash => {
+                unlinkat(&pudding, filename, AtFlags::empty()).map_err(|_| ERROR)?;
+                report.removed += 1;
+            }
+            Some(_) => {
+                report.preserved += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn clear_exports(db: &Connection, root: &Root) -> Result<()> {
+    let tx = db.unchecked_transaction().map_err(|_| ERROR)?;
+    if status(&tx)?.map(|s| s.token) != root.token {
+        return Err(CONFLICT);
+    }
+    tx.execute("DELETE FROM vault_exports", [])
+        .map_err(|_| ERROR)?;
+    tx.commit().map_err(|_| ERROR)
+}
+
+#[tauri::command]
+pub async fn export_vault_wiki(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+    token: String,
+    pages: Vec<ExportPage>,
+) -> Result<ExportReport> {
+    let (root, existing) = with_db(&window, &storage, |db| {
+        Ok((saved(db, token)?, load_exports(db)?))
+    })?;
+    let (root, report, updates) = tauri::async_runtime::spawn_blocking(move || {
+        write_exports_to_disk(&root, &existing, &pages).map(|(r, u)| (root, r, u))
+    })
+    .await
+    .map_err(|_| ERROR)??;
+    with_db(&window, &storage, |db| commit_exports(db, &root, &updates))?;
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn undo_vault_exports(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+    token: String,
+) -> Result<UndoReport> {
+    let (root, existing) = with_db(&window, &storage, |db| {
+        Ok((saved(db, token)?, load_exports(db)?))
+    })?;
+    let (root, report) = tauri::async_runtime::spawn_blocking(move || {
+        remove_exports_from_disk(&root, &existing).map(|r| (root, r))
+    })
+    .await
+    .map_err(|_| ERROR)??;
+    with_db(&window, &storage, |db| clear_exports(db, &root))?;
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -451,5 +754,117 @@ mod tests {
         assert_eq!(current.scan().err(), Some(CONFLICT));
         assert_eq!(status(&db).unwrap().unwrap().count, 1);
         apply(&db, &current, None).unwrap();
+    }
+
+    #[test]
+    fn export_and_undo_protect_external_edits_and_stay_inside_pudding_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Vault");
+        fs::create_dir(&folder).unwrap();
+        let original = folder.join("note.md");
+        fs::write(&original, "untouched").unwrap();
+        let db = crate::storage::open(temp.path()).unwrap();
+        let root = Root::selected(folder.clone()).unwrap();
+        apply(&db, &root, Some(root.scan().unwrap())).unwrap();
+        let current = reopen(&db);
+
+        let page1 = ExportPage {
+            page: "atlas sqlite".into(),
+            title: "Atlas / SQLite".into(),
+            body: "# Atlas / SQLite\n\nv1".into(),
+        };
+        let page2 = ExportPage {
+            page: "coast".into(),
+            title: "../Coast".into(),
+            body: "# Coast\n\nv1".into(),
+        };
+        let (report, updates) =
+            write_exports_to_disk(&current, &load_exports(&db).unwrap(), &[page1.clone(), page2.clone()])
+                .unwrap();
+        assert_eq!(
+            report,
+            ExportReport {
+                written: 2,
+                unchanged: 0,
+                conflicts: vec![],
+            }
+        );
+        commit_exports(&db, &current, &updates).unwrap();
+        assert_eq!(status(&db).unwrap().unwrap().exported, 2);
+
+        // Filename sanitization keeps everything inside Vault/Pudding.
+        let p1_path = folder.join("Pudding/Atlas - SQLite.md");
+        let p2_path = folder.join("Pudding/-Coast.md");
+        assert_eq!(fs::read_to_string(&p1_path).unwrap(), "# Atlas / SQLite\n\nv1");
+        assert_eq!(fs::read_to_string(&p2_path).unwrap(), "# Coast\n\nv1");
+        assert_eq!(fs::read_to_string(&original).unwrap(), "untouched");
+
+        // Idempotent retry reports unchanged.
+        let (retry, _) =
+            write_exports_to_disk(&current, &load_exports(&db).unwrap(), &[page1.clone()]).unwrap();
+        assert_eq!(retry.unchanged, 1);
+        assert_eq!(retry.written, 0);
+
+        // Externally edit page2, update page1 cleanly: page1 updates, page2 conflicts without overwrite.
+        fs::write(&p2_path, "user manual edit in Obsidian").unwrap();
+        let page1_v2 = ExportPage {
+            body: "# Atlas / SQLite\n\nv2".into(),
+            ..page1
+        };
+        let page2_v2 = ExportPage {
+            body: "# Coast\n\nv2".into(),
+            ..page2
+        };
+        let (report2, updates2) =
+            write_exports_to_disk(&current, &load_exports(&db).unwrap(), &[page1_v2, page2_v2])
+                .unwrap();
+        assert_eq!(report2.written, 1);
+        assert_eq!(report2.conflicts, vec!["-Coast.md"]);
+        commit_exports(&db, &current, &updates2).unwrap();
+        assert_eq!(fs::read_to_string(&p1_path).unwrap(), "# Atlas / SQLite\n\nv2");
+        assert_eq!(
+            fs::read_to_string(&p2_path).unwrap(),
+            "user manual edit in Obsidian"
+        );
+
+        // Undo removes unmodified page1, preserves user-edited page2.
+        let undo = remove_exports_from_disk(&current, &load_exports(&db).unwrap()).unwrap();
+        assert_eq!(
+            undo,
+            UndoReport {
+                removed: 1,
+                preserved: 1,
+            }
+        );
+        clear_exports(&db, &current).unwrap();
+        assert!(!p1_path.exists());
+        assert_eq!(
+            fs::read_to_string(&p2_path).unwrap(),
+            "user manual edit in Obsidian"
+        );
+        assert_eq!(status(&db).unwrap().unwrap().exported, 0);
+        // Vault scan still ignores Pudding/.
+        assert_eq!(current.scan().unwrap().files.len(), 1);
+    }
+
+    #[test]
+    fn export_rejects_symlinked_pudding_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Vault");
+        let outside = temp.path().join("Outside");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, folder.join("Pudding")).unwrap();
+        let root = Root::selected(folder).unwrap();
+        let page = ExportPage {
+            page: "topic".into(),
+            title: "Topic".into(),
+            body: "# Topic".into(),
+        };
+        assert_eq!(
+            write_exports_to_disk(&root, &HashMap::new(), &[page]),
+            Err(ERROR)
+        );
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 }

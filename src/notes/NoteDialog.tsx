@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import { diffLines } from "diff";
 import { catalog, MaterialView, type Material } from "../knowledge/Materials";
+import { updateWiki } from "../knowledge/wiki";
+import { Changes } from "../shared/Changes";
 
 import { Markdown } from "../shared/Markdown";
 import { FileText, Plus, ArrowUpRight, MessageCircle } from "lucide-react";
@@ -21,36 +22,11 @@ import {
 } from "./notes";
 import { useSession } from "../chat/session";
 
-export function Changes({ before, after }: { before: string; after: string }) {
-  const { t } = useTranslation();
-  const parts = diffLines(before, after, { timeout: 80, maxEditLength: 2000 });
-  if (!parts)
-    return (
-      <>
-        <small>{t("largeDiff")}</small>
-        <pre>{before}</pre>
-      </>
-    );
-  return (
-    <pre className="changes" tabIndex={0}>
-      {parts.map((part, i) => {
-        const Tag = part.added ? "ins" : part.removed ? "del" : "span";
-        const marker = part.added ? "+ " : part.removed ? "− " : "  ";
-        return (
-          <Tag key={i}>
-            {part.value.replace(
-              /[^\n]*\n|[^\n]+$/g,
-              (line) => marker + line + (line.endsWith("\n") ? "" : "\n"),
-            )}
-          </Tag>
-        );
-      })}
-    </pre>
-  );
-}
+export { Changes };
 
 export function Notes({
   initialNote,
+  wikiModel,
   onSaving,
   source,
   close,
@@ -58,6 +34,7 @@ export function Notes({
 }: {
   source?: Citation;
   initialNote?: Note;
+  wikiModel?: string;
   onSaving: (busy: boolean) => void;
   close: () => void;
   jump: (source: Citation) => void;
@@ -74,6 +51,7 @@ export function Notes({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [wikiNotice, setWikiNotice] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [query, setQuery] = useState("");
   const linkedFile = materials.find((m) => m.id === draft?.materialId);
@@ -127,6 +105,7 @@ export function Notes({
     setBusy(true);
     onSaving(true);
     setError("");
+    setWikiNotice("");
     try {
       setDraft(await saveNote(draft));
       setSaved(true);
@@ -136,6 +115,35 @@ export function Notes({
     } finally {
       setBusy(false);
       onSaving(false);
+    }
+  }
+  async function sendToWiki() {
+    if (!draft || busy || dirty || !isTauri()) return;
+    setBusy(true);
+    setError("");
+    setWikiNotice("");
+    try {
+      const bytes = new TextEncoder().encode(draft.text);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      const rawName = (title(draft.text) || "chat-summary")
+        .replace(/[/\\:*?"<>|]/g, "-")
+        .trim()
+        .slice(0, 60);
+      const id = await invoke<string>("import_material", {
+        name: `${rawName || "chat-summary"}.md`,
+        encoded: btoa(binary),
+      });
+      if (wikiModel) {
+        void updateWiki(id, wikiModel);
+        setWikiNotice("noteSentToWiki");
+      } else {
+        setWikiNotice("noteImportedToSources");
+      }
+    } catch {
+      setError("materialError");
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -319,6 +327,7 @@ export function Notes({
                 );
               })}
               {saved && <small role="status">{t("noteSaved")}</small>}
+              {wikiNotice && <small role="status">{t(wikiNotice)}</small>}
             </>
           )}
           {materialFailed && (
@@ -351,6 +360,11 @@ export function Notes({
             <button disabled={busy} onClick={dismiss}>
               {t(dirty ? "cancel" : "close")}
             </button>
+            {draft && !dirty && isTauri() && (
+              <button disabled={busy} onClick={() => void sendToWiki()}>
+                {t("sendNoteToWiki")}
+              </button>
+            )}
             {draft &&
               dirty &&
               (error === "noteConflict" ? (

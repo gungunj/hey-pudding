@@ -30,6 +30,7 @@ import { ModelSettings } from "../agent/ModelSettings";
 import { Markdown } from "../shared/Markdown";
 
 import type { Citation, Note } from "../notes/notes";
+import { distillChat } from "../notes/distill";
 import { useDisk } from "../chat/workspace";
 import type { Source } from "../memory/memory";
 
@@ -296,6 +297,29 @@ export function MainWindow({
               <strong className="truncate">
                 {chat ? active.turns[0]?.question || t("chat") : t("home")}
               </strong>
+              {chat && !pending && active.turns.length > 0 && (
+                <button
+                  aria-label={t("distillChat")}
+                  title={t("distillChat")}
+                  onClick={() =>
+                    setNotes({
+                      initialNote: distillChat(active, memories, trip, {
+                        fallbackTitle: t("chat"),
+                        decisions: t("decision"),
+                        events: t("event"),
+                        preferences: t("preference"),
+                        trip: t("tripEvent"),
+                        openRoute: t("openRoute"),
+                        discussion: t("distillDiscussion"),
+                        replyLabel: t("replyLabel"),
+                        turnLabel: (n) => t("distillTurn", { count: n }),
+                      }),
+                    })
+                  }
+                >
+                  <FilePlus2 />
+                </button>
+              )}
               {chat &&
                 !pending &&
                 (active.turns.length > 0 || active.draft) && (
@@ -573,6 +597,7 @@ export function MainWindow({
             onSaving={onSaving}
             initialNote={notes.initialNote}
             source={notes.source}
+            wikiModel={profile.provider === "ollama" ? profile.model : ""}
             close={() => setNotes(undefined)}
             jump={jump}
           />

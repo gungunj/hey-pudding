@@ -27,6 +27,9 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
             identity TEXT NOT NULL, token TEXT NOT NULL, skipped INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS vault_files(
             source TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS vault_exports(
+            page TEXT PRIMARY KEY, filename TEXT NOT NULL, hash TEXT NOT NULL,
+            updated INTEGER NOT NULL DEFAULT(unixepoch()));
         CREATE TABLE IF NOT EXISTS wiki_revisions(
             page TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
             created INTEGER NOT NULL DEFAULT(unixepoch()), PRIMARY KEY(page,version));
