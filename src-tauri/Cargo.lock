@@ -2437,13 +2437,14 @@ dependencies = [
 
 [[package]]
 name = "pudding"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "objc2",
  "objc2-app-kit",
  "reqwest",
  "rusqlite",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
@@ -2452,6 +2453,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

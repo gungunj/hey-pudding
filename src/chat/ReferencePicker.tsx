@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { BookOpen } from "lucide-react";
 import {
   confirmedTrip,
+  memoryRef,
   readWiki,
   sameRef,
   type WikiRef,
   type Reference,
 } from "../agent/references";
+import { automaticLookup, useModel } from "../agent/models";
 import { useSession } from "./session";
 
 export function ReferencePicker({
@@ -20,12 +22,14 @@ export function ReferencePicker({
   question: string;
 }) {
   const { t } = useTranslation();
+  const auto = useModel((s) => automaticLookup(s.profile));
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [wiki, setWiki] = useState<WikiRef[]>();
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Reference[]>([]);
+  const memories = useSession((s) => s.memories);
   const trip = confirmedTrip(useSession((s) => s.trip));
   useEffect(() => {
     if (!open) {
@@ -48,6 +52,13 @@ export function ReferencePicker({
     };
   }, [open]);
   const q = query.trim().toLowerCase();
+  const records = open
+    ? memories
+        .map(memoryRef)
+        .filter((m) =>
+          (t(m.category) + " " + m.excerpt).toLowerCase().includes(q),
+        )
+    : [];
   const matches = (item: WikiRef) =>
     question.toLowerCase().includes(item.title.toLowerCase());
   const results = open
@@ -58,7 +69,15 @@ export function ReferencePicker({
   function option(ref: Reference) {
     const selected = draft.some((v) => sameRef(v, ref));
     return (
-      <label key={ref.kind === "trip" ? "trip" : ref.title}>
+      <label
+        key={
+          ref.kind === "memory"
+            ? ref.id
+            : ref.kind === "trip"
+              ? "trip"
+              : ref.title
+        }
+      >
         <input
           type="checkbox"
           checked={selected}
@@ -68,13 +87,19 @@ export function ReferencePicker({
           }}
         />
         <span>
-          {ref.kind === "trip" ? t("tripRef") : ref.title}
+          {ref.kind === "memory"
+            ? t(ref.category)
+            : ref.kind === "trip"
+              ? t("tripRef")
+              : ref.title}
           <small>
             {ref.kind === "trip"
               ? ref.start + " – " + ref.end + " · " + ref.zone
-              : ref.version
-                ? t("manualVersion") + " v" + ref.version
-                : t("aiSummary")}
+              : ref.kind === "memory"
+                ? ref.excerpt
+                : ref.version
+                  ? t("manualVersion") + " v" + ref.version
+                  : t("aiSummary")}
           </small>
           {ref.kind === "wiki" && (
             <span className="ref-excerpt">{ref.excerpt}</span>
@@ -97,7 +122,13 @@ export function ReferencePicker({
       >
         <BookOpen />
         {t(
-          !value ? "automaticRefs" : value.length ? "attachRef" : "withoutRefs",
+          !value
+            ? auto
+              ? "automaticRefs"
+              : "attachRef"
+            : value.length
+              ? "attachRef"
+              : "withoutRefs",
         )}
         {!!value?.length && " · " + value.length}
       </button>
@@ -109,17 +140,18 @@ export function ReferencePicker({
           onCancel={() => setOpen(false)}
         >
           <h2>{t("attachRef")}</h2>
-          <p>{t("refHint")}</p>
+          <p>{t(auto ? "refHint" : "manualRefHint")}</p>
           {trip && option(trip)}
           <input
             type="search"
             autoFocus
-            aria-label={t("findPage")}
-            placeholder={t("findPage")}
+            aria-label={t("searchSources")}
+            placeholder={t("searchSources")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <div className="ref-list">
+            {records.map(option)}
             {failed ? (
               <p role="alert">{t("wikiError")}</p>
             ) : !results ? (
@@ -127,18 +159,20 @@ export function ReferencePicker({
             ) : results.length ? (
               results.map(option)
             ) : (
-              <p>{t(q ? "noMatches" : "wikiEmpty")}</p>
+              !records.length && <p>{t(q ? "noMatches" : "wikiEmpty")}</p>
             )}
           </div>
           <footer>
-            <button
-              onClick={() => {
-                onChange(undefined);
-                setOpen(false);
-              }}
-            >
-              {t("automaticRefs")}
-            </button>
+            {auto && (
+              <button
+                onClick={() => {
+                  onChange(undefined);
+                  setOpen(false);
+                }}
+              >
+                {t("automaticRefs")}
+              </button>
+            )}
             <button onClick={() => setOpen(false)}>{t("cancel")}</button>
             <button
               disabled={!wiki && !failed}
@@ -148,7 +182,9 @@ export function ReferencePicker({
                   draft.filter((r) =>
                     r.kind === "trip"
                       ? sameRef(r, trip)
-                      : wiki?.some((w) => sameRef(w, r)),
+                      : r.kind === "memory"
+                        ? memories.some((m) => sameRef(memoryRef(m), r))
+                        : wiki?.some((w) => sameRef(w, r)),
                   ),
                 );
                 setOpen(false);

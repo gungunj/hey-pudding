@@ -2,15 +2,91 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, FileText, Map, X } from "lucide-react";
 import { Markdown } from "../shared/Markdown";
-import { useSession } from "./session";
-import { listNotes, title, turnLinks, type Citation, type Note } from "../notes/notes";
+import { catalog, MaterialView, type Material } from "../knowledge/Materials";
+import { useSession, type Turn } from "./session";
+import {
+  listNotes,
+  title,
+  turnLinks,
+  type Citation,
+  type Note,
+} from "../notes/notes";
+import { describe } from "../memory/records";
 import type { Source } from "../memory/memory";
+
+function TurnReferences({
+  references,
+}: {
+  references: NonNullable<Turn["references"]>;
+}) {
+  const { t } = useTranslation();
+  const [files, setFiles] = useState<Material[]>();
+  const [failed, setFailed] = useState(false);
+  const [opened, setOpened] = useState<Material>();
+  useEffect(() => {
+    if (!references.some((r) => r.kind === "wiki" && r.sources?.length)) return;
+    let live = true;
+    void catalog().then(
+      (rows) => {
+        if (live) setFiles(rows);
+      },
+      () => {
+        if (live) setFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [references]);
+  return (
+    <>
+      {references.map((r) =>
+        r.kind === "trip" ? (
+          <small key="trip">{t("tripRef")}</small>
+        ) : (
+          <div className="turn-wiki" key={"wiki:" + r.title}>
+            <strong>{r.title}</strong>
+            <small>
+              {r.version === null
+                ? t("generatedRef")
+                : t("editedRef", { version: r.version })}
+            </small>
+            {files &&
+              r.sources?.map((id) => {
+                const file = files.find((f) => f.id === id);
+                return file ? (
+                  <button key={id} onClick={() => setOpened(file)}>
+                    <FileText />
+                    <span>{file.name}</span>
+                  </button>
+                ) : (
+                  <small key={id}>{t("missingRef")}</small>
+                );
+              })}
+          </div>
+        ),
+      )}
+      {failed && <p role="alert">{t("materialError")}</p>}
+      {opened && (
+        <MaterialView
+          item={opened}
+          close={() => setOpened(undefined)}
+          manage={false}
+          linked={[]}
+          choose={() => {}}
+          removed={() => {}}
+        />
+      )}
+    </>
+  );
+}
 
 export function TurnPanel({
   point,
   close,
   jump,
   inspect,
+  openMemory,
   edit,
   editing,
 }: {
@@ -18,11 +94,12 @@ export function TurnPanel({
   close: () => void;
   jump: (s: Source) => void;
   inspect: () => void;
+  openMemory: (id: string) => void;
   edit: (n: Note) => void;
   editing: boolean;
 }) {
   const { t } = useTranslation();
-  const { chats, trip } = useSession();
+  const { chats, trip, memories } = useSession();
   const [notes, setNotes] = useState<Note[]>();
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState<string>();
@@ -64,6 +141,10 @@ export function TurnPanel({
   if (!links) return null;
   const note = links.notes.find((n) => n.id === preview);
   const { turn, original } = links;
+  const recorded = memories.filter(
+    (m) => m.source.chat === point.chat && m.source.step === point.step,
+  );
+  const cited = memories.filter((m) => turn.memoryIds?.includes(m.id));
   const body = (
     <>
       <div className="panel-heading">
@@ -89,6 +170,14 @@ export function TurnPanel({
           <>
             <blockquote>{turn.question}</blockquote>
             <h3>{t("memory")}</h3>
+            {recorded.map((m) => (
+              <button key={m.id} onClick={() => openMemory(m.id)}>
+                <span>
+                  {t(m.category)}
+                  <small>{describe(m)}</small>
+                </span>
+              </button>
+            ))}
             {links.trip ? (
               <button onClick={inspect}>
                 <Map />
@@ -101,9 +190,30 @@ export function TurnPanel({
                 </span>
               </button>
             ) : (
-              <small>{t("noLinkedTrip")}</small>
+              !recorded.length &&
+              !cited.length && <small>{t("noLinkedTrip")}</small>
             )}
             <h3>{t("turnSources")}</h3>
+            {cited.map((m) => (
+              <button key={m.id} onClick={() => jump(m.source)}>
+                <span>
+                  {t("source")} · {t(m.category)}
+                  <small>
+                    {
+                      chats.find((c) => c.id === m.source.chat)?.turns[
+                        m.source.step
+                      ]?.question
+                    }
+                  </small>
+                </span>
+              </button>
+            ))}
+            {!!turn.references?.length && (
+              <TurnReferences
+                key={point.chat + "-" + point.step}
+                references={turn.references}
+              />
+            )}
             {turn.source ? (
               original ? (
                 <button onClick={() => jump(turn.source!)}>
@@ -116,7 +226,8 @@ export function TurnPanel({
                 <small>{t("deletedSource")}</small>
               )
             ) : (
-              <small>{t("noSource")}</small>
+              !cited.length &&
+              !turn.references?.length && <small>{t("noSource")}</small>
             )}
             <h3>{t("relatedNotes")}</h3>
             {notes && !failed && (
@@ -144,7 +255,9 @@ export function TurnPanel({
       className="turn-panel"
       aria-label={t("turnContext")}
       ref={drawer}
-      onCancel={close}
+      onCancel={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
     >
       {body}
     </dialog>

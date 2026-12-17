@@ -9,6 +9,7 @@ export type Material = {
   name: string;
   kind: "text" | "png" | "jpeg" | "pdf";
   size: number;
+  vault?: boolean;
 };
 export const catalog = () => invoke<Material[]>("list_materials");
 
@@ -202,7 +203,7 @@ export function MaterialView({
         </>
       ) : (
         <footer>
-          {manage && (
+          {manage && !item.vault && (
             <button
               className="remove"
               disabled={busy}

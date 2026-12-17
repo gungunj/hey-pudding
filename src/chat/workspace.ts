@@ -3,7 +3,10 @@ import { create } from "zustand";
 import { useSession, type Chat } from "./session";
 import type { Trip } from "../memory/memory";
 
+import type { Memory } from "../memory/records";
+
 type Snapshot = {
+  memories?: Memory[];
   chats: Chat[];
   selected: number;
   nextId: number;
@@ -20,7 +23,12 @@ export const useDisk = create<{ error?: string; retry?: () => void }>(
 
 export function restore({ state, chats, revision }: Saved): Snapshot {
   if (!revision && chats.length === 0)
-    return { chats: [{ id: 0, draft: "", turns: [] }], selected: 0, nextId: 1 };
+    return {
+      memories: [],
+      chats: [{ id: 0, draft: "", turns: [] }],
+      selected: 0,
+      nextId: 1,
+    };
   const { order, selected, nextId, trip } = state;
   const byId = new Map(chats.map((c) => [c.id, c]));
   if (
@@ -32,7 +40,24 @@ export function restore({ state, chats, revision }: Saved): Snapshot {
     throw Error();
   if (trip && !byId.get(trip.source.chat)?.turns[trip.source.step])
     throw Error();
-  return { selected, nextId, trip, chats: order.map((id) => byId.get(id)!) };
+  const memories = state.memories ?? [];
+  if (
+    new Set(memories.map((m) => m.id)).size !== memories.length ||
+    memories.some(
+      (m) =>
+        !byId.get(m.source.chat)?.turns[m.source.step] ||
+        typeof m.text !== "string" ||
+        !["event", "decision", "preference"].includes(m.category),
+    )
+  )
+    throw Error();
+  return {
+    selected,
+    nextId,
+    trip,
+    memories,
+    chats: order.map((id) => byId.get(id)!),
+  };
 }
 
 export function patchFor(revision: number, previous: Chat[], next: Snapshot) {
@@ -53,7 +78,13 @@ export function patchFor(revision: number, previous: Chat[], next: Snapshot) {
   const { selected, nextId, trip } = next;
   return {
     revision,
-    state: { selected, nextId, trip, order: next.chats.map((c) => c.id) },
+    state: {
+      selected,
+      nextId,
+      trip,
+      memories: next.memories,
+      order: next.chats.map((c) => c.id),
+    },
     removed: [...saved.keys()],
     changes,
   };

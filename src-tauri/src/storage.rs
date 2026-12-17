@@ -22,6 +22,11 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
         INSERT OR IGNORE INTO workspace VALUES(1,0,'{}');
         CREATE TABLE IF NOT EXISTS materials(
             id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS vault(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), root TEXT NOT NULL,
+            identity TEXT NOT NULL, token TEXT NOT NULL, skipped INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS vault_files(
+            source TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS wiki_revisions(
             page TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
             created INTEGER NOT NULL DEFAULT(unixepoch()), PRIMARY KEY(page,version));
@@ -152,6 +157,37 @@ pub async fn save_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn memories_survive_restart_and_forgetting_keeps_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let records = json!([{"id":"0-0-0","category":"decision","source":{"chat":0,"step":0},"text":"We chose Rust"}]);
+        let patch = |revision, memories: Value, changes| Patch {
+            revision,
+            state: json!({"memories":memories,"selected":0,"order":[0],"nextId":1}),
+            changes,
+            removed: vec![],
+        };
+        let chat = Change {
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"We chose Rust","answer":"ok"})],
+        };
+        write(
+            &mut open(dir.path()).unwrap(),
+            patch(0, records.clone(), vec![chat]),
+        )
+        .unwrap();
+        let mut db = open(dir.path()).unwrap();
+        let before = read(&mut db).unwrap();
+        assert_eq!(before["state"]["memories"], records);
+        write(&mut db, patch(1, json!([]), vec![])).unwrap();
+        drop(db);
+        let after = read(&mut open(dir.path()).unwrap()).unwrap();
+        assert_eq!(after["chats"], before["chats"]);
+        assert_eq!(after["state"]["memories"], json!([]));
+    }
+
     #[test]
     fn restart_conflict_and_removal() {
         let dir = tempfile::tempdir().unwrap();

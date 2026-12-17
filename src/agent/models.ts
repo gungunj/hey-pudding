@@ -10,15 +10,25 @@ export const presets = {
   demo: { base: "", model: "" },
 };
 export type Provider = keyof typeof presets;
-export type Profile = { provider: Provider; model: string; base: string };
+export type Profile = {
+  provider: Provider;
+  model: string;
+  base: string;
+  sessionOnly?: boolean;
+  autoRefs?: boolean;
+};
+export const automaticLookup = (profile: Profile) =>
+  profile.provider === "ollama" || !!profile.autoRefs;
 export function loadProfile(provider: Provider): Profile {
   const saved = localStorage.getItem("model." + provider);
   const defaults = presets[provider];
   if (!saved) return { provider, ...defaults };
-  const { base, model } = JSON.parse(saved);
+  const { base, model, sessionOnly, autoRefs } = JSON.parse(saved);
   return {
     provider,
     model,
+    sessionOnly: sessionOnly === true,
+    autoRefs: autoRefs === true,
     base: provider === "custom" ? base : defaults.base,
   };
 }
@@ -32,6 +42,8 @@ export async function saveProfile(
     provider,
     base: base.trim().replace(/\/+$/, ""),
     model: model.trim(),
+    sessionOnly: !!profile.sessionOnly,
+    autoRefs: !!profile.autoRefs,
   };
   if (provider !== "demo")
     await invoke("configure_model", {
@@ -50,7 +62,9 @@ export type Preview = {
   id: string;
   local: boolean;
   destination: string;
-  request: object;
+  request: {
+    messages: { role: "system" | "user" | "assistant"; content: string }[];
+  };
 };
 export type Run = {
   id: string;

@@ -437,21 +437,6 @@ dialog .primary {
   color: white;
   background: var(--accent);
 }
-dialog.approval {
-  width: min(540px, 92vw);
-  overflow-wrap: anywhere;
-}
-.approval pre {
-  font-size: 12px;
-  line-height: 1.6;
-  max-height: 42vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  padding: 14px;
-  border-radius: 10px;
-  background: #faf6f1;
-  margin-bottom: 16px;
-}
 [role="alert"] {
   color: #af3c16;
   text-align: left;

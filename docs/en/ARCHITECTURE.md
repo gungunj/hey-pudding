@@ -26,8 +26,8 @@ React manages settings, previews and streaming display. The [context module](../
 
 [Pi Agent Core](../../src/agent/piRuntime.ts) runs in the WebView with a separate abort signal per turn. Its context transform uses [local retrieval](../../src/agent/retrieval.ts) to match titles, English and Chinese keywords, and prior source labels for short follow-ups. It can select a current confirmed trip and up to two Wiki excerpts. Failed Wiki reads surface a notice. A custom stream function calls Rust and keeps credentials out of Pi.
 
-1. The [Agent](../../src-tauri/src/agent/mod.rs) assembles [embedded instructions](../../src-tauri/prompts/system.md) and ordered exchanges. Automatically matched or manually selected trip and Wiki details enter as data in a user message. The client rechecks the selection after remote approval.
-2. The [harness](../../src-tauri/src/harness.rs) retains the destination and body for single-use approval. Remote previews expire after five minutes. Rust reads the Keychain after approval and disables redirects.
+1. The [Agent](../../src-tauri/src/agent/mod.rs) assembles [embedded instructions](../../src-tauri/prompts/system.md) and ordered exchanges. Automatically matched or manually selected trip and Wiki details enter as data in a user message. The client rechecks the selection before remote transmission.
+2. The [harness](../../src-tauri/src/harness.rs) retains the destination and body for single-use approval. Send authorizes the message and manual references. Remote previews for automatic matches expire after five minutes. Rust caches credentials by provider, URL and storage mode. Persistent mode reuses a key after saving or the first successful read. Temporary mode uses only memory. Redirects remain disabled.
 3. The [provider](../../src-tauri/src/providers/mod.rs) parses SSE incrementally. The UI displays text deltas and commits only nonempty replies with an explicit normal stop. Cancellation or a 120-second timeout stops reception and preserves the draft.
 
 ## Implemented local storage and trip memory
@@ -35,6 +35,10 @@ React manages settings, previews and streaming display. The [context module](../
 [Session persistence](../../src/chat/workspace.ts) coalesces changes during writes and sends changed drafts and new turns. The [Rust store](../../src-tauri/src/storage.rs) commits chats, turns and workspace state in one SQLite transaction. Stale revisions cannot overwrite newer data. A read failure starts a temporary session.
 
 [Local rules](../../src/memory/memory.ts) detect clues only in user messages and retain the chat ID and turn index. Pudding asks about dates in chat. Only a direct reply in the same chat can confirm them. The confirmed dates and time zone control the map. The desktop window reads only the map flag for this feature. Withdrawal, expiry and source deletion clear the trip. General semantic retrieval and multiple events remain proposals.
+
+## Read-only Obsidian folders
+
+The [vault module](../../src-tauri/src/vault.rs) accepts folders only from the native macOS picker. Rust retains the root path and device and directory identity. The UI receives a vault name, relative file names, counts and a revision token. Refresh opens descendants relative to their parent descriptors without following symbolic links. After scanning, one transaction verifies the revision, updates copies and withdraws invalidated contributions and dependent summaries. Disconnect invalidates stale scans. Vault source IDs include directory identity, relative path and content to isolate independent imports.
 
 ## Data flow and ownership
 

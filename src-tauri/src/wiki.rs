@@ -90,15 +90,27 @@ fn commit(db: &Connection, id: &str, model: &str, entries: &[Entry]) -> Result<(
 
 // A removed source must not survive inside another source's synthesis.
 pub(crate) fn withdraw(db: &Connection, id: &str) -> Result<()> {
-    db.execute("DELETE FROM wiki WHERE source=?", [id])
-        .map_err(|_| ERROR)?;
+    withdraw_many(db, &std::collections::HashSet::from([id.to_owned()]))
+}
+
+pub(crate) fn withdraw_many(
+    db: &Connection,
+    ids: &std::collections::HashSet<String>,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for id in ids {
+        db.execute("DELETE FROM wiki WHERE source=?", [id])
+            .map_err(|_| ERROR)?;
+    }
     for mut record in list(db)? {
         let mut changed = false;
         for entry in &mut record.entries {
             if entry
                 .overview
                 .as_ref()
-                .is_some_and(|o| o.sources.iter().any(|s| s == id))
+                .is_some_and(|o| o.sources.iter().any(|s| ids.contains(s)))
             {
                 entry.overview = None;
                 changed = true;

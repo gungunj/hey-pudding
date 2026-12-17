@@ -20,7 +20,7 @@ export function day(zone: string, now = new Date()) {
     .map((k) => parts.find((p) => p.type === k)!.value)
     .join("-");
 }
-function add(date: string, days: number) {
+export function add(date: string, days: number) {
   const instant = new Date(date + "T00:00:00Z");
   instant.setUTCDate(instant.getUTCDate() + days);
   return instant.toISOString().slice(0, 10);

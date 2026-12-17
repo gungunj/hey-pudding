@@ -69,3 +69,35 @@ it("does not add trips to unrelated questions or retrieve on opt-out", () => {
   ).toBeUndefined();
   expect(skipLookup("不要参考知识库，帮我规划行程")).toBe(true);
 });
+
+it("keeps evidence scoped to the project even on a shared page", () => {
+  const rows = ["Nova", "Atlas"].map((name) => ({
+    source: name,
+    model: "local",
+    entries: [
+      { title: "架构决策", summary: name + " 采用本地存储", quote: "private" },
+    ],
+  }));
+  const hits = rankWiki(queryFor("Atlas 项目为什么这么决定？"), rows, []);
+  expect(hits).toHaveLength(1);
+  expect(hits[0].sources).toEqual(["Atlas"]);
+  expect(hits[0].excerpt).not.toMatch(/Nova|private/);
+});
+it("ranks corroborated evidence first and retains contrary summaries", () => {
+  const rows = ["No", "Yes"].map((name) => ({
+    source: name,
+    model: "local",
+    entries: [
+      {
+        title: "Shuttle",
+        summary: name + " blue shuttle service",
+        quote: name === "Yes" ? "blue shuttle service runs" : "private",
+      },
+    ],
+  }));
+  const [hit] = rankWiki(queryFor("Is there blue shuttle service?"), rows, []);
+  expect(hit.sources).toEqual(["Yes", "No"]);
+  expect(hit.excerpt).toBe(
+    "Yes blue shuttle service\n\nNo blue shuttle service",
+  );
+});

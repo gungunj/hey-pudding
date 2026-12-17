@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   loadProfile,
@@ -7,7 +7,6 @@ import {
   useModel,
   type Provider,
 } from "./models";
-import { generate, submitModel, stop } from "./turn";
 
 export function ModelSettings({ close }: { close: () => void }) {
   const { t } = useTranslation();
@@ -85,19 +84,51 @@ export function ModelSettings({ close }: { close: () => void }) {
           {remote && (
             <>
               <label>
+                {t("keyStorage")}
+                <select
+                  value={draft.sessionOnly ? "session" : "keychain"}
+                  onChange={(e) => {
+                    setDraft({
+                      ...draft,
+                      sessionOnly: e.target.value === "session",
+                    });
+                    setNotice("");
+                  }}
+                >
+                  <option value="keychain">{t("keychain")}</option>
+                  <option value="session">{t("sessionOnly")}</option>
+                </select>
+              </label>
+              <label>
                 API Key
                 <input
                   type="password"
                   autoComplete="off"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
-                  placeholder={t("keepKey")}
+                  placeholder={t(
+                    draft.sessionOnly ? "temporaryKey" : "keepKey",
+                  )}
                 />
               </label>
-              <small>{t("keyHint")}</small>
+              <small>
+                {t(draft.sessionOnly ? "sessionKeyHint" : "keyHint")}
+              </small>
               <button className="remove" onClick={() => save(true)}>
-                {t("forgetKey")}
+                {t(draft.sessionOnly ? "clearSessionKey" : "forgetKey")}
               </button>
+              <label>
+                {t("cloudRetrieval")}
+                <select
+                  value={draft.autoRefs ? "auto" : "manual"}
+                  onChange={(e) =>
+                    setDraft({ ...draft, autoRefs: e.target.value === "auto" })
+                  }
+                >
+                  <option value="manual">{t("manualOnly")}</option>
+                  <option value="auto">{t("reviewAuto")}</option>
+                </select>
+              </label>
             </>
           )}
         </>
@@ -111,52 +142,5 @@ export function ModelSettings({ close }: { close: () => void }) {
         </button>
       </div>
     </fieldset>
-  );
-}
-
-export function Approval() {
-  const { t } = useTranslation();
-  const run = useModel((s) => s.run);
-  const preview = run?.preview;
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (preview) ref.current?.showModal();
-    else ref.current?.close();
-  }, [preview]);
-  return (
-    <dialog ref={ref} className="approval" onCancel={stop}>
-      {preview && (
-        <>
-          <h2>{t("review")}</h2>
-          <p>{preview.destination}</p>
-          {run.lookupFailed && <p role="status">{t("lookupFailed")}</p>}
-          {!!run.references.length && (
-            <p>
-              {t("attachedRefs")} ·{" "}
-              {run.references
-                .map((r) => (r.kind === "trip" ? t("tripRef") : r.title))
-                .join(" · ")}
-            </p>
-          )}
-          <pre>{JSON.stringify(preview.request, null, 2)}</pre>
-          {!!run.references.length && (
-            <button
-              onClick={() => {
-                stop();
-                void submitModel([]);
-              }}
-            >
-              {t("reviewWithout")}
-            </button>
-          )}
-          <div className="flex justify-end gap-2">
-            <button onClick={stop}>{t("cancel")}</button>
-            <button className="primary" onClick={() => generate(true)}>
-              {t("approve")}
-            </button>
-          </div>
-        </>
-      )}
-    </dialog>
   );
 }

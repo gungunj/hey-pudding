@@ -6,7 +6,12 @@ use security_framework::passwords::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+use zeroize::Zeroizing;
 const SERVICE: &str = "app.pudding.companion.model";
 pub(crate) const LOCAL: &str = "http://127.0.0.1:11434/v1";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -16,6 +21,8 @@ pub struct Profile {
     pub(crate) provider: String,
     pub(crate) base: String,
     pub(crate) model: String,
+    #[serde(default, rename = "sessionOnly")]
+    pub(crate) session_only: bool,
 }
 
 impl Profile {
@@ -62,27 +69,81 @@ fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 4096 && key.bytes().all(|c| c.is_ascii_graphic())
 }
 
+// The session-only slot must never fall back to a saved credential.
+type Secret = Zeroizing<String>;
+#[derive(Default)]
+struct Credentials(HashMap<(String, bool), Secret>);
+static KEYS: LazyLock<Mutex<Credentials>> = LazyLock::new(Mutex::default);
+
+impl Credentials {
+    fn resolve(
+        &mut self,
+        profile: &Profile,
+        read: impl FnOnce(&str) -> Result<String>,
+    ) -> Result<Secret> {
+        let slot = (profile.account(), profile.session_only);
+        if let Some(key) = self.0.get(&slot) {
+            return Ok(key.clone());
+        }
+        if profile.session_only {
+            return Err("sessionKeyMissing");
+        }
+        let key = Zeroizing::new(read(&slot.0)?);
+        if !valid_key(&key) {
+            return Err("keyError");
+        }
+        self.0.insert(slot, key.clone());
+        Ok(key)
+    }
+
+    fn update(
+        &mut self,
+        profile: &Profile,
+        key: Option<String>,
+        forget: bool,
+        persist: impl FnOnce(&str, Option<&str>) -> Result<()>,
+    ) -> Result<()> {
+        let slot = (profile.account(), profile.session_only);
+        if forget {
+            self.0.remove(&slot);
+            if !profile.session_only {
+                persist(&slot.0, None)?;
+            }
+        } else if let Some(key) = key {
+            let key = Zeroizing::new(key);
+            if !valid_key(&key) {
+                return Err("keyError");
+            }
+            if !profile.session_only {
+                persist(&slot.0, Some(&key))?;
+            }
+            self.0.insert(slot, key);
+        } else if profile.session_only && !self.0.contains_key(&slot) {
+            return Err("sessionKeyMissing");
+        }
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool) -> Result<()> {
     profile.validate()?;
     if profile.local() {
         return Ok(());
     }
-    let account = profile.account();
-    if forget {
-        return match delete_generic_password(SERVICE, &account) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == -25300 => Ok(()),
-            Err(_) => Err("keyError"),
-        };
-    }
-    if let Some(key) = key {
-        if !valid_key(&key) {
-            return Err("keyError");
-        }
-        set_generic_password(SERVICE, &account, key.as_bytes()).map_err(|_| "keyError")?;
-    }
-    Ok(())
+    KEYS.lock()
+        .map_err(|_| "keyError")?
+        .update(&profile, key, forget, |account, value| {
+            if let Some(value) = value {
+                set_generic_password(SERVICE, account, value.as_bytes()).map_err(|_| "keyError")
+            } else {
+                match delete_generic_password(SERVICE, account) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.code() == -25300 => Ok(()),
+                    Err(_) => Err("keyError"),
+                }
+            }
+        })
 }
 
 #[derive(Deserialize)]
@@ -135,17 +196,18 @@ pub async fn generate(
 
     let key = if profile.local() {
         check_local(&http, &profile.model).await?;
-        "ollama".to_owned()
+        Zeroizing::new("ollama".to_owned())
     } else {
-        let bytes = get_generic_password(SERVICE, &profile.account()).map_err(|_| "keyError")?;
-        String::from_utf8(bytes).map_err(|_| "keyError")?
+        KEYS.lock()
+            .map_err(|_| "keyError")?
+            .resolve(&profile, |account| {
+                let bytes = get_generic_password(SERVICE, account).map_err(|_| "keyError")?;
+                String::from_utf8(bytes).map_err(|_| "keyError")
+            })?
     };
-    if !valid_key(&key) {
-        return Err("keyError");
-    }
     let response = http
         .post(destination)
-        .bearer_auth(key)
+        .bearer_auth(key.as_str())
         .header("Accept", "text/event-stream")
         .json(request)
         .send()
@@ -178,8 +240,49 @@ mod tests {
             provider: "ollama".into(),
             base: LOCAL.into(),
             model: "qwen2.5:7b".into(),
+            session_only: false,
         }
     }
+    #[test]
+    fn saving_reusing_and_forgetting_are_scoped_to_the_account_and_mode() {
+        let mut cache = Credentials::default();
+        let mut p = Profile {
+            provider: "custom".into(),
+            base: "https://example.org".into(),
+            model: "sample".into(),
+            session_only: false,
+        };
+        let fail = |_: &str| -> Result<String> { panic!("unexpected Keychain read") };
+        let no_write =
+            |_: &str, _: Option<&str>| -> Result<()> { panic!("unexpected Keychain write") };
+        cache.resolve(&p, |_| Ok("stored".into())).unwrap();
+        assert_eq!(cache.resolve(&p, fail).unwrap().as_str(), "stored");
+        cache
+            .update(&p, Some("updated".into()), false, |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(cache.resolve(&p, fail).unwrap().as_str(), "updated");
+        p.session_only = true;
+        assert_eq!(cache.resolve(&p, fail).unwrap_err(), "sessionKeyMissing");
+        cache
+            .update(&p, Some("temporary".into()), false, no_write)
+            .unwrap();
+        assert_eq!(cache.resolve(&p, fail).unwrap().as_str(), "temporary");
+        cache.update(&p, None, true, no_write).unwrap();
+        assert_eq!(cache.resolve(&p, fail).unwrap_err(), "sessionKeyMissing");
+        p.session_only = false;
+        assert_eq!(cache.resolve(&p, fail).unwrap().as_str(), "updated");
+        cache
+            .update(&p, None, true, |_, value| {
+                assert!(value.is_none());
+                Ok(())
+            })
+            .unwrap();
+        assert!(cache.resolve(&p, |_| Err("keyError")).is_err());
+        cache.resolve(&p, |_| Ok("stored".into())).unwrap();
+        p.base = "https://example.com".into();
+        assert!(cache.resolve(&p, |_| Err("keyError")).is_err());
+    }
+
     #[test]
     fn reject_redirected_local_and_invalid_credentials() {
         let mut p = local();

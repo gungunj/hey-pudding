@@ -4,6 +4,7 @@ mod materials;
 mod notes;
 mod providers;
 mod storage;
+mod vault;
 mod wiki;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -135,6 +136,10 @@ fn main() {
             wiki::save_wiki_revision,
             wiki::index_wiki,
             wiki::undo_wiki,
+            vault::vault_status,
+            vault::mount_vault,
+            vault::refresh_vault,
+            vault::detach_vault,
             materials::choose_material,
             materials::import_material,
             materials::list_materials,

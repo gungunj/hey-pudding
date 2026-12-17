@@ -1,7 +1,12 @@
+import { projectName } from "../memory/records";
 import { confirmedTrip, type WikiRef } from "./references";
 import type { Turn } from "../chat/session";
 import type { Trip } from "../memory/memory";
-import { wikiTopics, type Contribution, type Revision } from "../knowledge/wiki";
+import {
+  wikiTopics,
+  type Contribution,
+  type Revision,
+} from "../knowledge/wiki";
 
 const normalize = (s: string) =>
   s.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
@@ -47,6 +52,29 @@ export function tripMatch(query: ReturnType<typeof queryFor>, trip?: Trip) {
   )
     return confirmedTrip(trip);
 }
+function passage(body: string, words: string[], limit: number) {
+  let offset = 0,
+    high = 0;
+  for (let i = 0; i < body.length; i += Math.floor(limit / 2)) {
+    const section = normalize(body.slice(i, i + limit));
+    const hits = words.filter((w) => contains(section, w)).length;
+    if (hits > high) {
+      high = hits;
+      offset = i;
+    }
+    if (high === words.length) break;
+  }
+  if (offset && /[\udc00-\udfff]/.test(body[offset])) offset--;
+  const segment = Array.from(body.slice(offset, offset + limit * 2))
+    .slice(0, limit)
+    .join("");
+  return (
+    (offset ? "…" : "") +
+    segment +
+    (offset + segment.length < body.length ? "…" : "")
+  );
+}
+
 export function rankWiki(
   query: ReturnType<typeof queryFor>,
   records: Contribution[],
@@ -55,84 +83,109 @@ export function rankWiki(
   const { q, prior } = query;
   const words = terms(q);
   const revisions = new Map(edits.map((edit) => [edit.page, edit]));
-  const matches: {
-    score: number;
-    title: string;
-    version: number | null;
-    body: string;
-    bodyHits: string[];
-  }[] = [];
-  for (const page of wikiTopics(records).values()) {
-    const title = page.key;
-    const edited = revisions.get(title);
-    const body =
-      edited?.body ??
-      [
-        page.overview?.text,
-        ...page.claims.flatMap((c) => [c.summary, c.article]),
-      ]
-        .filter(Boolean)
-        .join("\n");
-    const normalized = normalize(body);
-    const exact = title.length >= 2 && !common.has(title) && contains(q, title);
-    const titleHits = words.filter((w) => contains(title, w));
-    const bodyHits = words.filter((w) => contains(normalized, w));
-    const previous = prior?.some(
-      (r) => r.kind === "wiki" && r.title === page.title,
-    );
-    // Only explicit titles or independent matching terms can introduce a new topic.
-    const score = exact
-      ? 100 + Math.min(20, title.length)
-      : titleHits.length >= 2 ||
-          (titleHits.length && bodyHits.some((w) => !titleHits.includes(w))) ||
-          bodyHits.length >= 3
-        ? Math.min(75, titleHits.length * 10 + bodyHits.length * 3)
-        : previous
-          ? 1
-          : 0;
-    if (score && body.trim())
-      matches.push({
-        score,
-        title: page.title,
-        version: edited?.version ?? null,
-        body,
-        bodyHits,
+  const pages = [...wikiTopics(records).values()];
+  const frequency = new Map<string, number>();
+  const scope = projectName(q);
+  const candidates = pages.map((page) => {
+    const edit = revisions.get(page.key);
+    // Rank individual contributions. A quote may corroborate a hit locally,
+    // but only the summary/article or the latest edit can enter context.
+    const parts = edit
+      ? [{ body: edit.body, quote: "", source: undefined }]
+      : page.claims.map((c) => ({
+          body: [c.summary, c.article].filter(Boolean).join("\n"),
+          quote: c.quote,
+          source: c.source,
+        }));
+    const titleHits = words.filter((w) => contains(page.key, w));
+    const chunks = parts
+      .filter((p) => p.body.trim())
+      .map((part) => {
+        const body = normalize(part.body);
+        const hits = words.filter((w) => contains(body, w));
+        const quote = normalize(part.quote);
+        return {
+          ...part,
+          hits,
+          evidence: hits.filter((w) => contains(quote, w)),
+          scoped: !scope || contains(page.key, scope) || contains(body, scope),
+        };
       });
-  }
-  matches.sort((a, b) => b.score - a.score);
-  const best = matches
-    .filter((m) =>
-      m.score === 1
-        ? matches[0]?.score === 1
-        : m.score >= Math.min(80, matches[0].score * 0.6),
+    for (const w of new Set([...titleHits, ...chunks.flatMap((c) => c.hits)]))
+      frequency.set(w, (frequency.get(w) ?? 0) + 1);
+    return { page, edit, titleHits, chunks };
+  });
+  const weight = (hits: string[]) =>
+    hits.reduce(
+      (sum, w) =>
+        sum + 1 + Math.log((pages.length + 1) / (1 + (frequency.get(w) ?? 0))),
+      0,
+    );
+  const ranked = candidates
+    .flatMap(({ page, edit, titleHits, chunks }) => {
+      const exact =
+        page.key.length >= 2 && !common.has(page.key) && contains(q, page.key);
+      const previous = prior?.some(
+        (r) => r.kind === "wiki" && r.title === page.title,
+      );
+      const parts = chunks
+        .filter((c) => c.scoped)
+        .map((c) => {
+          const diverse = new Set([...titleHits, ...c.hits]).size;
+          const relevant =
+            exact || !!scope || diverse >= (titleHits.length ? 2 : 3);
+          const score = relevant
+            ? (exact ? 100 : 0) +
+              Math.min(
+                75,
+                weight(titleHits) * 8 +
+                  weight(c.hits) * 3 +
+                  weight(c.evidence) * 2,
+              ) +
+              (previous ? 4 : 0)
+            : previous
+              ? 1
+              : 0;
+          return { ...c, score };
+        })
+        .filter((c) => c.score)
+        .sort((a, b) => b.score - a.score);
+      return parts.length
+        ? [
+            {
+              title: page.title,
+              version: edit?.version ?? null,
+              score: parts[0].score,
+              parts,
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => b.score - a.score);
+  const best = ranked
+    .filter((r) =>
+      r.score === 1
+        ? ranked[0].score === 1
+        : r.score >= Math.min(80, ranked[0].score * 0.55),
     )
     .slice(0, 2);
-  return best.map(({ title, version, body, bodyHits }) => {
-    const limit = best.length === 1 ? 1350 : 660;
-    // Prefer the passage containing the most query terms, even in long edited pages.
-    let offset = 0,
-      high = 0;
-    for (let i = 0; i < body.length; i += Math.floor(limit / 2)) {
-      const section = normalize(body.slice(i, i + limit));
-      const hits = bodyHits.filter((w) => contains(section, w)).length;
-      if (hits > high) {
-        high = hits;
-        offset = i;
-      }
-      if (high === bodyHits.length) break;
-    }
-    if (offset && /[\udc00-\udfff]/.test(body[offset])) offset--;
-    const segment = Array.from(body.slice(offset, offset + limit * 2 + 2))
-      .slice(0, limit)
-      .join("");
+  return best.map(({ title, version, parts }) => {
+    const selected = parts
+      .filter(
+        (c) =>
+          c === parts[0] || (c.hits.length && c.score >= parts[0].score * 0.6),
+      )
+      .slice(0, 2);
+    const limit = Math.floor(1320 / best.length / selected.length);
+    const sources = [
+      ...new Set(selected.flatMap((c) => (c.source ? [c.source] : []))),
+    ];
     return {
       kind: "wiki",
       title,
       version,
-      excerpt:
-        (offset ? "…" : "") +
-        segment +
-        (offset + segment.length < body.length ? "…" : ""),
+      sources,
+      excerpt: selected.map((c) => passage(c.body, c.hits, limit)).join("\n\n"),
     };
   });
 }

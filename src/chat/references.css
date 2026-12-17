@@ -70,3 +70,70 @@ dialog.refs label:not(:has(:checked)) .ref-excerpt {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.approval {
+  min-width: 0;
+  width: min(100%, 480px);
+  background: var(--paper);
+  border: 1px solid #eadcc7;
+  border-radius: 15px;
+  padding: 14px 16px;
+  font-size: 13px;
+  white-space: normal;
+  line-height: 1.55;
+}
+.approval h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.approval h3 svg {
+  color: var(--accent);
+  flex: none;
+}
+.approval > p {
+  margin-top: 5px;
+  color: var(--muted);
+}
+.approval summary {
+  color: var(--accent);
+  cursor: pointer;
+  margin-top: 9px;
+}
+.approval-copy {
+  max-height: min(32vh, 260px);
+  overflow: auto;
+  margin-top: 8px;
+  background: #faf6f1;
+  padding: 12px;
+  border-radius: 9px;
+  white-space: pre-wrap;
+}
+.approval-copy > div {
+  margin-top: 10px;
+}
+.approval footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.approval button {
+  padding: 7px 11px;
+}
+.approval .strip-refs {
+  margin-right: auto;
+  padding-inline: 0;
+  color: var(--accent);
+}
+.approval .approve-once {
+  background: var(--accent);
+  color: white;
+}
+.approval .approve-once:hover {
+  background: #873e09;
+}

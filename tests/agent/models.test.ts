@@ -29,19 +29,60 @@ it("keeps credentials out of profile storage and switches providers independentl
   expect(loadProfile("deepseek").model).toBe("test-b");
   expect([...store.values()].join("")).not.toContain("fake-key");
 });
-it("requires review for remote calls and preserves drafts on cancellation", async () => {
-  await saveProfile(loadProfile("openai"), "");
-  invoke.mockResolvedValueOnce({ local: false });
+it.each(["openai", "deepseek", "custom"] as const)(
+  "sends %s chat in one action without implicit references or repeat approvals",
+  async (provider) => {
+    const profile = loadProfile(provider);
+    if (provider === "custom")
+      Object.assign(profile, {
+        base: "https://example.org/v1",
+        model: "sample",
+      });
+    await saveProfile(profile, "");
+    state().edit("我们决定 Atlas 使用蓝色");
+    state().send();
+    state().start();
+    state().edit("请为 Atlas 写一份计划");
+    invoke.mockResolvedValueOnce({ local: false }).mockResolvedValueOnce("OK");
+    await Promise.all([submitModel(), submitModel()]);
+    expect(invoke.mock.calls.map(([name]) => name)).toEqual([
+      "configure_model",
+      "prepare_turn",
+      "run_turn",
+    ]);
+    expect(invoke.mock.calls[1][1]).toMatchObject({
+      references: [],
+      history: [],
+    });
+    expect(invoke.mock.calls[2][1].approved).toBe(true);
+    expect(state().chats[0].turns[0].answer).toBe("OK");
+    expect(useModel.getState().run).toBeUndefined();
+  },
+);
+it("keeps the storage preference but never writes the temporary secret to WebView storage", async () => {
+  await saveProfile(
+    { ...loadProfile("openai"), sessionOnly: true },
+    "temporary-test-value",
+  );
+  expect(loadProfile("openai").sessionOnly).toBe(true);
+  expect(invoke.mock.calls[0][1].profile.sessionOnly).toBe(true);
+  expect([...store.values()].join("")).not.toContain("temporary-test-value");
+});
+it("cancels an optional automatic reference review and keeps the draft", async () => {
+  await saveProfile({ ...loadProfile("openai"), autoRefs: true }, "");
+  state().edit("待办：提交 Atlas 报告");
+  state().send();
+  state().start();
+  state().edit("请为 Atlas 起草简报");
+  invoke
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce({ local: false });
   await submitModel();
   expect(useModel.getState().run?.preview).toBeDefined();
-  await generate(false);
   stop();
-  expect(invoke.mock.calls.map(([name]) => name)).toEqual([
-    "configure_model",
-    "prepare_turn",
-    "cancel_turn",
-  ]);
-  expect(state().chats[0].draft).toBe("hello");
+  expect(invoke.mock.calls.map(([name]) => name)).not.toContain("run_turn");
+  expect(state().chats[0].draft).toBe("请为 Atlas 起草简报");
 });
 it("routes streams to their original chat and ignores late chunks", async () => {
   let late: (s: string) => void = () => {};
@@ -75,7 +116,7 @@ it("retains the input on timeout without adding partial history", async () => {
   expect(state().chats[0]).toMatchObject({ draft: "hello", turns: [] });
 });
 
-it("blocks a withdrawn Wiki excerpt even if a remote preview was already open", async () => {
+it("rechecks manually attached Wiki excerpts immediately before sending", async () => {
   await saveProfile(loadProfile("openai"), "");
   const ref = {
     kind: "wiki" as const,
@@ -93,12 +134,11 @@ it("blocks a withdrawn Wiki excerpt even if a remote preview was already open", 
     ])
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce({ local: false });
-  await submitModel([ref]);
+  invoke.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+  await submitModel([{ ...ref, sources: ["a"] }]);
   const request = invoke.mock.calls.find(([cmd]) => cmd === "prepare_turn")![1];
   expect(request.references).toEqual([ref]);
   expect(JSON.stringify(request)).not.toContain("private source");
-  invoke.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-  await generate(true);
   expect(invoke.mock.calls.map(([cmd]) => cmd)).not.toContain("run_turn");
   expect(useModel.getState().error?.code).toBe("referenceError");
   expect(state().chats[0].draft).toBe("hello");
@@ -171,7 +211,7 @@ it("uses the current edit only while its topic has a live source", async () => {
 });
 
 it("retrieves related sources inside Pi and only streams after remote approval", async () => {
-  await saveProfile(loadProfile("openai"), "");
+  await saveProfile({ ...loadProfile("openai"), autoRefs: true }, "");
   state().edit("按照我的行程给我规划海岸步道攻略");
   useSession.setState({
     trip: {
@@ -268,4 +308,145 @@ it("degrades to a visible ungrounded answer if the Wiki cannot be read", async (
     lookupFailed: true,
     references: [],
   });
+});
+
+it.each(["openai", "deepseek", "custom"] as const)(
+  "reviews %s without transmitting local IDs, blocks changed memory, and streams after fresh approval",
+  async (provider) => {
+    const profile = loadProfile(provider);
+    if (provider === "custom")
+      Object.assign(profile, { base: "https://example.org/v1", model: "test" });
+    await saveProfile({ ...profile, autoRefs: true }, "");
+    state().edit("待办：整理 Atlas 资料");
+    state().send();
+    state().start();
+    state().edit("帮我撰写 Atlas 简报");
+    const memory = state().memories[0];
+    invoke.mockImplementation(async (name, args) => {
+      if (name === "list_wiki" || name === "wiki_revisions") return [];
+      if (name === "prepare_turn") return { local: false, request: args };
+      if (name === "run_turn") {
+        args.channel.onmessage("Atlas");
+        return "Atlas draft";
+      }
+    });
+    await submitModel();
+    const request = useModel.getState().run?.preview?.request;
+    expect(request).toMatchObject({
+      history: [],
+      references: [{ kind: "memory", category: "event", excerpt: memory.text }],
+    });
+    expect(JSON.stringify(request)).not.toContain(memory.id);
+    state().moveEvent(memory.id, "2099-11-06");
+    await generate(true);
+    expect(useModel.getState().error?.code).toBe("referenceError");
+    expect(invoke.mock.calls.some(([name]) => name === "run_turn")).toBe(false);
+    await submitModel();
+    expect(JSON.stringify(useModel.getState().run?.preview)).toContain(
+      "2099-11-06",
+    );
+    state().forget(memory.id);
+    await generate(true);
+    expect(useModel.getState().error?.code).toBe("referenceError");
+    await submitModel([]);
+    expect(
+      invoke.mock.calls.filter(([name]) => name === "prepare_turn").at(-1)![1]
+        .references,
+    ).toEqual([]);
+    expect(
+      invoke.mock.calls.filter(([name]) => name === "run_turn"),
+    ).toHaveLength(1);
+    expect(state().chats[0].turns[0].answer).toBe("Atlas draft");
+  },
+);
+
+it("recalls locally, scopes manual memory to one model turn and keeps history clean", async () => {
+  const { memoryRef } = await import("../../src/agent/references");
+  await saveProfile(loadProfile("openai"), "");
+  state().edit("我偏好简洁的回复");
+  state().send();
+  const memory = state().memories[0];
+  state().start();
+  state().edit("我有哪些偏好？");
+  await submitModel();
+  expect(state().chats[0].turns[0]).toMatchObject({
+    local: true,
+    memoryIds: [memory.id],
+  });
+  expect(invoke.mock.calls.map(([name]) => name)).toEqual(["configure_model"]);
+  state().edit("Give me a draft");
+  invoke
+    .mockResolvedValueOnce({ local: false })
+    .mockResolvedValueOnce("brief draft");
+  await submitModel([memoryRef(memory)]);
+  expect(state().chats[0].turns[1].memoryIds).toEqual([memory.id]);
+  state().edit("我有哪些偏好？");
+  invoke
+    .mockResolvedValueOnce({ local: false })
+    .mockRejectedValueOnce("connection");
+  await submitModel([]);
+  expect(invoke.mock.calls.at(-2)![1]).toMatchObject({
+    history: [],
+    references: [],
+  });
+  stop();
+  expect(state().chats[0].draft).toBe("我有哪些偏好？");
+  expect(state().chats[0].turns).toHaveLength(2);
+});
+
+it("combines cross-chat decisions and Wiki evidence without transmitting local source IDs", async () => {
+  await saveProfile(loadProfile("ollama"), "");
+  state().edit("我们决定 Atlas 使用 SQLite");
+  state().send();
+  state().start();
+  state().edit("Atlas 项目为什么决定用 SQLite？");
+  invoke.mockImplementation(async (name) => {
+    if (name === "list_wiki")
+      return [
+        {
+          source: "local-only",
+          model: "test",
+          entries: [{ title: "Atlas", summary: "支持离线", quote: "raw" }],
+        },
+      ];
+    if (name === "wiki_revisions") return [];
+    if (name === "prepare_turn") return { local: true };
+    if (name === "run_turn") return "OK";
+  });
+  await submitModel();
+  const request = invoke.mock.calls.find(
+    ([name]) => name === "prepare_turn",
+  )![1];
+  expect(request.references.map((r: { kind: string }) => r.kind)).toEqual([
+    "memory",
+    "wiki",
+  ]);
+  expect(JSON.stringify(request)).not.toMatch(/local-only|raw/);
+  const turn = state().chats[0].turns[0];
+  expect(turn.references).toEqual([
+    { kind: "wiki", title: "Atlas", version: null, sources: ["local-only"] },
+  ]);
+  expect(turn.memoryIds).toHaveLength(1);
+});
+it("rejects a replacement with identical text during cloud review", async () => {
+  await saveProfile({ ...loadProfile("openai"), autoRefs: true }, "");
+  state().edit("介绍海岸步道");
+  let source = "first";
+  invoke.mockImplementation(async (name) => {
+    if (name === "list_wiki")
+      return [
+        {
+          source,
+          model: "test",
+          entries: [{ title: "海岸步道", summary: "灯塔", quote: "raw" }],
+        },
+      ];
+    if (name === "wiki_revisions") return [];
+    if (name === "prepare_turn") return { local: false };
+  });
+  await submitModel();
+  source = "replacement";
+  await generate(true);
+  expect(useModel.getState().error?.code).toBe("referenceError");
+  expect(invoke.mock.calls.map(([name]) => name)).not.toContain("run_turn");
 });

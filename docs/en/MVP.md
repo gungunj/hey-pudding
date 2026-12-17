@@ -16,22 +16,25 @@ Verify desktop companionship on one Mac with observation off, idle and map poses
 | Say “I was looking it up for a friend” or advance past the trip | The theme and prompts clear and stay cleared after restart. The original chat remains. |
 | Discuss a project color palette without mentioning travel | Chat works without triggering travel or a specialized interface. Timeouts preserve input. |
 
-## Second step · Core desktop Agent experience (V1 core)
+## Second step · Core local memory & living Wiki experience (V0.3–V0.5 core polish)
+
+Prioritize making trustworthy local memory, non-destructive living Wiki maintenance, and reliable multi-model chat solid enough for daily use before introducing heavy system permissions or external delegation.
 
 | Scenario | Acceptance |
 | --- | --- |
-| Independent sessions & shared memory | Collapsible “Recent chats” and New chat in the sidebar keep topics separate. Events, project context and preferences are extracted automatically with quiet inline notices; a brand-new chat recalls yesterday’s memory across sessions, and users can inspect, reschedule or forget anytime in Memory. |
-| Interactive memory associations | Memory defaults to a local association graph (including cross-event links). Selecting any node highlights its direct edges and dims unrelated nodes; forgetting disconnects its edges live while preserving independent notes and chats. The right chat panel shifts highlights smoothly by turn and lists turn citations separately. |
-| Two-layer library (read-only sources + local Wiki) | Support uploading/dropping PDFs, Markdown, screenshots and authorized external Agent sessions as **strictly read-only sources** that Pudding never modifies. Pudding auto-maintains its local Wiki (or an approved `Pudding/` folder in Obsidian) with quiet notices and one-click undo, separating facts, suggestions and concurrent conflicts. |
-| 6-state layered SVG character | Lock the base chassis and drive `working` (headphones), `writing` (notebook & pencil), `waiting` (raised hand), `trip` (map), `study` (book & glasses) and `idle` poses by priority. Reduced motion switches immediately to still poses with text labels. |
-| V1 plugin-free lightweight awareness | Observation starts off. Grant per-source macOS native access to active page titles/URLs, editor projects or error clipboards (never page bodies). Clues surface quietly in Home or the desktop companion; revoking clears queued clues immediately. |
-| Languages | Run core flows in both English and Simplified Chinese. Switching interface language preserves notes, read-only sources, memories and citations. |
+| Live cloud inference & outbound audit | Verify live streaming for OpenAI, DeepSeek and custom endpoints. Send ordinary messages and manual references in one action. When optional automatic retrieval finds sources, review the destination and contents inline, cancel or send without references. Support Keychain and session-only credentials. |
+| Independent sessions & 3 structured memory types | Collapsible “Recent chats” and New chat keep topics separate. Reliably extract **project decisions, events/tasks, and personal preferences** with quiet inline notices; a fresh chat recalls them across sessions with exact source jump-back, rescheduling and forgetting in a clear list view (forgetting preserves original chats and independent notes). |
+| Two-layer library & read-only Obsidian mount | Support dropping PDFs, Markdown and screenshots, plus mounting an approved Obsidian vault as **strictly read-only sources** that Pudding never modifies. Pudding maintains only its local Wiki (or an isolated `Pudding/` subfolder in Obsidian) with quiet notices, one-click undo, and clear separation of facts, suggestions and concurrent conflicts. |
+| Hybrid retrieval & cross-session Q&A | Answer “why did we decide X / what is still open” using chat history, memories and read-only sources with explicit citations; list turn citations and linked documents clearly in the right panel. |
+| 6-state layered SVG character & daily stability | Lock the base chassis and drive `working`, `writing`, `waiting`, `trip`, `study` and `idle` poses by priority, with static poses and text labels under reduced motion. Verify EN/ZH switching without data loss, backup/restore and a standalone macOS installer. |
 
-## Third step · External Agent delegation & background follow-up (Codex first)
+## Third step · Expand after the core loop is proven (V0.6+ deferred for evaluation)
 
-1. **Tiered permissions & inline approval**: Select a discussion excerpt or drop an error screenshot and ask an external tool (evaluating Codex first) for implementation steps or a minimal fix. Show target tool, permission scope and payload preview inline before sending; cancellation sends nothing.
-2. **Background execution & result draft**: Approved delegations run in the background (`working` pose, live indicator on the matching sidebar chat, zero focus stealing) and return a reviewable draft before writing to the local Wiki.
-3. **Graceful degradation & memory-driven light reminders**: Record launch, submission, progress and result capabilities separately; launch-only tools show “Opened” with manual import. Validate memory-driven light reminders (pre-exam review, trip checklist).
+Only invest in the following capabilities once the second-step core loop is validated in daily use:
+
+1. **Plugin-free lightweight desktop awareness (off by default)**: Per-source macOS native access to active page titles/URLs, editor projects or error clipboards (never page bodies), with immediate queue clearing on revocation. Deferred to avoid intrusive early permission prompts.
+2. **External Agent delegation & background follow-up (Codex first)**: Inline approval cards showing target tool, scope and payload preview, background execution returning reviewable drafts, and graceful “Opened” degradation for launch-only tools.
+3. **Interactive memory association graph & memory-driven reminders**: Add cross-event graph exploration and light reminders (pre-exam review, trip checklists) once list views and retrieval are already reliable.
 
 ## Deferred (V2 and later)
 

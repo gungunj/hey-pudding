@@ -87,3 +87,11 @@ dialog.turn-panel {
     padding-inline: 14px;
   }
 }
+.turn-wiki {
+  margin: 12px 0;
+  font-size: 13px;
+}
+.turn-wiki small {
+  display: block;
+  margin-top: 4px;
+}

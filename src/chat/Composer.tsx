@@ -45,7 +45,9 @@ export function Composer({
         <small role="alert">{t(error.code)}</small>
       )}
       {run && !pending && (
-        <button onClick={() => resume(run.chatId)}>{t("busy")}</button>
+        <button onClick={() => resume(run.chatId)}>
+          {t(run.preview ? "returnToReview" : "busy")}
+        </button>
       )}
       {!pending && refs && refs.length > 0 && (
         <div className="ref-chips">
@@ -55,7 +57,12 @@ export function Composer({
               title={t("removeRef")}
               onClick={() => setRefs(refs.filter((v) => v !== r))}
             >
-              {r.kind === "trip" ? t("tripRef") : r.title} ×
+              {r.kind === "memory"
+                ? t(r.category)
+                : r.kind === "trip"
+                  ? t("tripRef")
+                  : r.title}{" "}
+              ×
             </button>
           ))}
         </div>

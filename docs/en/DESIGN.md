@@ -33,7 +33,7 @@ Keep everyday conversation in a focused single column rather than forcing a perm
 
 1. **Collapsible execution trace (Tool & Memory Trace)**: Show concise steps above each reply (e.g. “Read local memory → Search read-only PDF → Auto-update local Wiki”) so users can see what the Agent actually did.
 2. **Quiet notices for automatic memory & local Wiki**: When Pudding records a memory or updates its local Wiki, attach a subtle non-blocking strip below the reply with “Inspect / Correct” (jumps to Memory) or “View doc / Undo”.
-3. **Inline approval cards (Human-in-the-loop)**: Shown only for outbound cloud calls, external Agent delegation (such as Codex) or writes to external apps (calendar/repos). Display target tool, scope and payload/diff preview; approval transitions the card in place into a background progress state and surfaces the returned draft on completion.
+3. **Inline approval cards (Human-in-the-loop)**: Shown only for automatically matched local sources sent to cloud models, external Agent delegation (such as Codex) or writes to external apps (calendar/repos). Display target tool, scope and payload/diff preview; approval transitions the card in place into a background progress state and surfaces the returned draft on completion.
 
 ### Right chat panel: live memory linkage and citations
 

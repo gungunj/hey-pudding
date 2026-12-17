@@ -6,6 +6,13 @@ import {
   type Source,
   type Trip,
 } from "../memory/memory";
+import {
+  extract,
+  describe,
+  matchMemories,
+  lookupQuestion,
+  type Memory,
+} from "../memory/records";
 import { en, zh } from "../shared/i18n";
 
 export function fixture(text: string) {
@@ -19,6 +26,7 @@ export function fixture(text: string) {
 
 export type Turn = {
   source?: Source;
+  memoryIds?: string[];
   local?: boolean;
   created?: number;
   question: string;
@@ -26,7 +34,13 @@ export type Turn = {
   model?: string;
   lookupFailed?: boolean;
   references?: (
-    { kind: "trip" } | { kind: "wiki"; title: string; version: number | null }
+    | { kind: "trip" }
+    | {
+        kind: "wiki";
+        title: string;
+        version: number | null;
+        sources?: string[];
+      }
   )[];
 };
 export type Chat = { id: number; draft: string; turns: Turn[] };
@@ -37,6 +51,9 @@ type Session = {
   selected: number;
   nextId: number;
   trip?: Trip;
+  memories: Memory[];
+  forget: (id: string) => void;
+  moveEvent: (id: string, due: string) => boolean;
   expire: () => void;
   reschedule: (start: string, end: string) => boolean;
   forgetTrip: () => void;
@@ -53,6 +70,22 @@ export const useSession = create<Session>((set, get) => ({
   chats: [blank(0)],
   selected: 0,
   nextId: 1,
+  memories: [],
+  forget: (id) =>
+    set((s) => ({ memories: s.memories.filter((m) => m.id !== id) })),
+  moveEvent: (id, due) => {
+    const { memories } = get();
+    const event = memories.find((m) => m.id === id && m.category === "event");
+    const zone =
+      event?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!event || !validDates(due, due, zone)) return false;
+    set({
+      memories: memories.map((m) =>
+        m === event ? { ...event, due, zone } : m,
+      ),
+    });
+    return true;
+  },
   expire: () => {
     const { trip } = get();
     if (trip && trip.end < day(trip.zone)) set({ trip: undefined });
@@ -72,6 +105,7 @@ export const useSession = create<Session>((set, get) => ({
         chats,
         nextId: remaining.length ? s.nextId : s.nextId + 1,
         selected: s.selected === id ? chats[0].id : s.selected,
+        memories: s.memories.filter((m) => m.source.chat !== id),
         trip: s.trip?.source.chat === id ? undefined : s.trip,
       };
     }),
@@ -79,6 +113,26 @@ export const useSession = create<Session>((set, get) => ({
     const { trip, selected, chats, complete } = get();
     const chat = chats.find((c) => c.id === selected)!;
     const question = chat.draft.trim();
+    const matches = skipLocalRecall
+      ? []
+      : matchMemories(
+          lookupQuestion(question, chat.turns.at(-1)?.question),
+          get().memories,
+          true,
+        ).slice(0, 5);
+    if (matches.length) {
+      complete(selected, {
+        question,
+        local: true,
+        memoryIds: matches.map((m) => m.id),
+        answer: matches
+          .map(
+            (m) => "- " + describe(m).replace(/([\\`*_{}[\]()<>#|])/g, "\\$1"),
+          )
+          .join("\n"),
+      });
+      return true;
+    }
     const reply = conversation(
       question,
       { chat: selected, step: chat.turns.length },
@@ -140,11 +194,28 @@ export const useSession = create<Session>((set, get) => ({
         : s.trip?.confirmed
           ? s.trip
           : undefined;
+      const additions = turn.local
+        ? []
+        : extract(turn.question, { chat: id, step: chat.turns.length });
+      const memories = [...s.memories];
+      for (const entry of additions) {
+        if (
+          !memories.some(
+            (m) =>
+              m.category === entry.category && describe(m) === describe(entry),
+          )
+        )
+          memories.unshift(entry);
+      }
       const updated = {
         ...chat,
         draft: chat.draft.trim() === turn.question ? "" : chat.draft,
         turns: [...chat.turns, { ...turn, created }],
       };
-      return { trip, chats: [updated, ...s.chats.filter((c) => c.id !== id)] };
+      return {
+        trip,
+        memories,
+        chats: [updated, ...s.chats.filter((c) => c.id !== id)],
+      };
     }),
 }));

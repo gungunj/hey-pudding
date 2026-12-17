@@ -51,6 +51,32 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_bounded_user_evidence() {
+        let memory = |kind: &str, text: &str| Reference::Memory {
+            category: kind.into(),
+            excerpt: text.into(),
+        };
+        let build = |refs| plan(vec![], "question".into(), refs);
+        let valid = build(vec![
+            memory("event", "Atlas review"),
+            memory("preference", "Short answers"),
+        ])
+        .unwrap();
+        assert!(!valid.system.contains("Atlas review"));
+        let input: Value = serde_json::from_str(&valid.context.input).unwrap();
+        assert_eq!(input["references"][0]["excerpt"], "Atlas review");
+        assert!(build(vec![memory("secret", "test")]).is_err());
+        assert!(build(vec![memory("event", "x"), memory("event", "x")]).is_err());
+        assert!(build(vec![memory("decision", &"x".repeat(1201))]).is_err());
+        assert!(build(vec![
+            memory("event", "x"),
+            memory("decision", "y"),
+            memory("preference", "z")
+        ])
+        .is_err());
+    }
+
+    #[test]
     fn rejects_duplicate_or_oversized_evidence() {
         assert!(plan(vec![], "test".into(), vec![wiki("a"), wiki("b")]).is_err());
         assert!(plan(vec![], "test".into(), vec![wiki(&"界".repeat(2001))]).is_err());

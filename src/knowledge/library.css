@@ -583,3 +583,44 @@
     display: none;
   }
 }
+
+.vault-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #f9fbfa;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.vault-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.vault-row > svg {
+  color: var(--green);
+  flex: none;
+}
+.vault-heading {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.vault-row button {
+  color: var(--green);
+  background: white;
+  border: 1px solid var(--border);
+}
+.vault-row .vault-remove {
+  color: #ad4227;
+}
+.vault-row button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.vault-panel > :not(:first-child):not(:empty) {
+  margin-top: 8px;
+}
+.vault-panel [role="status"] {
+  color: var(--green);
+}

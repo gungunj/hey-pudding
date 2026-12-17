@@ -1,0 +1,57 @@
+# Pudding development progress
+
+[简体中文](../zh-CN/PROGRESS.md) · [Overview](../../README.md) · [MVP acceptance](MVP.md) · [Product decisions](PRODUCT.md)
+
+**2026-12-17 · macOS V0.3.0 · Based on `9b5f7ce`**
+
+**V0.3 implements three local memory types. Live cloud inference remains unverified.** Existing trips and chats are preserved. English and Chinese rules read user statements from completed turns and can miss or misclassify them. No backfill, automatic conflict resolution or reminders.
+
+**V0.4’s second increment adds project review and Wiki source tracing.** The bundle still reports V0.3.0. With automatic lookup enabled, questions about rationale and open issues can combine cross-chat memories with indexed Wiki passages. Cloud lookup remains off by default.
+
+Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export format” in separate turns. In a new chat ask “Why did we choose SQLite for Project Atlas?” then “What open issues remain?” Check Turn context for user statements and linked read-only copies. A choice alone does not establish its rationale.
+
+## Current capabilities and gaps
+
+| Area | Implemented | Remaining work or verification |
+| --- | --- | --- |
+| Desktop and character | Drag, hide and restore the companion, open quick chat and Home. Enlarging quick chat past 720 px shows the sidebar. Smaller windows use a drawer. Six SVG poses exist. Trips, model runs, saving and indexing trigger pose changes | Connect study mode and verify pose priority, reduced motion and text labels |
+| Chat and models | Pi runs in the WebView. Rust assembles context and streams requests. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
+| Permissions and data | One action sends ordinary messages and manual references. Optional cloud lookup requires inline review only for matches. Keys are reused per provider and URL, with Keychain and session-only modes | The workspace database has no separate encryption and personal notes are plain text. Observation, delegation and external writes still need separate permissions |
+| Memory and links | Multiple project decisions, tasks or events and preferences coexist. Inline notices, searchable list, cross-chat recall, source links, rescheduling and forgetting. Map mode still tracks one confirmed trip | Expand language coverage. Complex graphs deferred |
+| Personal notes | Create or append Markdown from chat, preview, compare edits, search, trace sources and save a copy on conflict | Distill project knowledge across multiple turns |
+| Read-only sources | Import Markdown, TXT, PDF, PNG and JPEG as read-only copies with deduplication, text extraction and OCR. Connect a read-only Obsidian folder, refresh, index individual notes or disconnect | External Agent session imports and scoped folder writes |
+| Local Wiki | Ollama organizes topics, merges matching titles and synthesizes across sources. Browse the directory, backlinks and local topic graph, inspect edit history and undo indexing | Entries currently live in the local database. Improve separation of facts and suggestions, concurrent edit handling and Markdown folder maintenance |
+| Retrieval | Direct recall shows up to 5 entries. Automatic model context can include 1 trip, 2 memories and 2 Wiki excerpts. Manual selection, opt-out and revalidation at approval | Ranking uses project names, term rarity, titles, passage matches and local quote overlap. No vector index or full chat archive search |
+| Languages | Simplified Chinese and English interfaces | Run core flows in both languages and verify that switching preserves memories, sources, notes and citations |
+
+## Suggested development order (product-first)
+
+Version numbers are provisional. Prioritize refining the core daily-use loop—local-first, read-only sources, auditable outbound calls, and traceable/reversible memory and Wiki—before public promotion. See [MVP scope and acceptance](MVP.md) for acceptance criteria.
+
+| Stage | Goal | Focus and suggested demo |
+| --- | --- | --- |
+| V0.3 | Live cloud models + general long-term memory | Verify live streaming and outbound payload previews for OpenAI, DeepSeek and custom endpoints. Upgrade single-trip rules to **3 structured memory types (project decisions, events/tasks, personal preferences)**. Restart and recover exact sources in a new chat, with one-click jump-back, rescheduling and forgetting (prioritize list and retrieval over graph UI) |
+| V0.4 | Read-only Obsidian mount + deeper Wiki retrieval | Mount an approved Obsidian vault as strictly read-only while writing only to an isolated `Pudding/` subfolder. Improve hybrid retrieval ranking, multi-turn decision synthesis, and fact/suggestion/conflict separation while keeping undo non-destructive |
+| V0.5 | Polish and daily-driver stability | Complete all 6 SVG pose bindings, bilingual flows, keyboard access, reduced motion, backup/restore, idle CPU/memory/TTFT baselines and standalone macOS installer (`.dmg`) verification for reliable daily use |
+| V0.6+ (deferred for evaluation) | Reminders, desktop awareness and external delegation | Defer macOS desktop awareness (avoids early intrusive permission prompts), external Agent delegation (evaluating Codex first), memory-driven reminders and complex memory graphs until the core memory + Wiki loop is proven in daily use |
+
+See the [MVP plan](MVP.md) for further deferred work, including browser clipping, broader tool orchestration and multi-device sync.
+
+## Verification record
+
+2026-12-17 · V0.3.0 working tree. See the [overview](../../README.md) for launch and per-provider acceptance steps.
+
+| Batch | Verification |
+| --- | --- |
+| 1 · Persistence | Legacy and current workspace reads, year rollover, individual rescheduling and forgetting, original turns retained after reopening a temporary SQLite database |
+| 2 · List and retrieval | Browser demo search and source jumps in both languages, rescheduling and forgetting in Chinese, narrow window in English |
+| 3 · Models and approvals | Mock approval and streaming callbacks for OpenAI, DeepSeek and custom endpoints, without live cloud keys. Rescheduling or forgetting invalidates an outstanding preview |
+
+- `pnpm test` passed 63 tests. `cargo test --manifest-path src-tauri/Cargo.toml` passed 25 tests.
+- `pnpm build` passed type checks and compilation. The main JS bundle was about 636 kB, above the 500 kB warning threshold.
+- `pnpm tauri build --debug --bundles app` produced the V0.3.0 debug bundle. Full manual acceptance in the standalone app remains pending.
+- `cargo test --manifest-path src-tauri/Cargo.toml harness::tests::local_ -- --ignored --test-threads=1` passed 2 live Ollama tests covering multi-turn streaming and combined trip, project decision and Wiki references.
+- Local Wiki compilation returned `wikiModel` on the first run. A separate retry with `cargo test --manifest-path src-tauri/Cargo.toml local_wiki -- --ignored` passed in about 102 seconds. The initial cause remains unconfirmed.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` passed.
+- Temporary vault tests covered original preservation, restart, directory replacement, rollback and disconnect. Both languages used simulated folders for interface tests. The native picker has not been tested against a real vault. Of the 3 optional Ollama tests, only Wiki compilation was skipped in this run.
+- Simulated English narrow and Chinese wide windows verified read-only preview, missing sources and Escape. New generated citations store local source IDs. Edited pages show a version. Older turns do not gain inferred links. Prompt guidance on conflicting claims still needs broader evaluation.

@@ -2,93 +2,110 @@
 
 [简体中文](README.zh-CN.md)
 
-A desktop companion that changes with your day.
+**A local-first AI memory & living Markdown Wiki for macOS — auditable, reversible, and never touches your original files.**
 
-> Mention a weekend by the sea. The next morning, Pudding is studying a map. Click to pick up the route you were discussing yesterday. If plans change, just say so.
+People work on the same project across dozens of AI chats, PDFs, and screenshots. Two weeks later, recovering a decision means digging through dead threads. Pudding turns scattered chats and documents into a traceable local Wiki and cross-session memory, paired with a quiet desktop companion that reflects your current state without stealing focus.
 
-**macOS prototype · V0.2.3.** The companion, Home and quick chat support streaming model replies. Activity tracking is off. Chats, drafts and one trip memory survive a restart. We plan to open source Pudding and have yet to choose a license.
+## Core principles
+
+- **Strictly read-only sources** — Dropped PDFs, Markdown files, and screenshots are stored as deduplicated local read-only copies. Pudding only writes to its own Local Wiki and never overwrites your personal notes or original files.
+- **Send once**. Press Enter or click Send to share the message, system instructions, recent context and selected references with the current model. Cloud profiles default to manual selection. With automatic retrieval enabled, Pudding asks before sending automatically matched local material.
+- **Traceable & reversible by default** — Every Wiki entry and memory links back to its exact source message or excerpt. Review line-by-line diffs before saving notes, compare manual edits against model revisions, or **Undo indexing** for any file in one click.
+- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and [Pi Agent Core](src/agent/piRuntime.ts) in the WebView (no bundled Bun/Node server). The desktop companion floats quietly as an ambient status indicator; press `Esc` to return focus to your editor immediately.
+
+## Current status (V0.3.0 · macOS prototype)
+
+| Area | Status | Details |
+| --- | --- | --- |
+| **Local LLM Wiki & OCR** | Working | Drop Markdown, TXT, PDF, PNG, or JPEG (up to 16 MiB). Extracts text via macOS PDFKit and Vision OCR. Ollama locally proposes topics, merges pages, builds backlinks/cross-doc overviews, and supports one-click **Undo indexing**. |
+| **Chat-to-Notes & Traceability** | Working | Save any reply into local Markdown notes (`notes/`) with line-by-line diff review, source provenance, and `Cmd+K` search across notes and history. |
+| **Context Retrieval & Audit** | Working | Ollama defaults to automatic retrieval. Cloud profiles default to manual selection and offer optional automatic lookup with inline review. |
+| **Desktop Companion & Quick Chat** | Working | Floating macOS companion, menu bar controls, `Esc` to dismiss, `⌘N` new chat, `⌘,` settings. Activity tracking is **off**. |
+| **Next-Day Memory** | Local rules | Capture project decisions, tasks or events and preferences in English or Chinese. Search, recall across chats, jump to a source, reschedule or forget. Trip confirmation and map mode remain available. |
+| **Model Providers** | Partial | **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with Keychain storage and request preview, pending live verification. |
+
+> **Storage & license note:** Local SQLite (`workspace/pudding.sqlite3`) and `notes/` are currently stored unencrypted in the macOS app data directory. We plan to open source Pudding and have yet to choose a license.
 
 ## Run locally
 
-On a Mac, install Xcode Command Line Tools, stable Rust, Node.js 22.19+, and pnpm 10.
+### Prerequisites (macOS)
+
+- Xcode Command Line Tools
+- Stable Rust
+- Node.js 22.19+ and `pnpm` 10
+- [Ollama](https://ollama.com/) with a local chat model (verified with `ollama pull qwen2.5:7b`), or use the built-in **Local demo** mode without a model
+
+### Start development build
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-Build on the target Mac. [Pi Agent Core](src/agent/piRuntime.ts) manages model turns in the WebView without bundling Bun or Node.js. The [local Rust chat module](src-tauri/src/agent/mod.rs) prepares context. The [provider layer](src-tauri/src/providers/mod.rs) sends requests and parses streaming responses. No Agent server is required. Remote previews expire after five minutes. The build compiles a separate Swift document extractor.
-
-Click Pudding for quick chat or drag to move. Use the menu bar icon to open Home, hide or restore Pudding, or quit. Escape dismisses the window, ⌘N starts a chat and ⌘, opens settings. Home offers up to two recent chats. Selecting one resumes it without sending anything.
-
-## Try next-day recall
-
-1. Send “I’m thinking of going to the coast this weekend. The route is undecided.” Pudding asks about the dates in chat. Check the dates and time zone, then reply “Yes” or “No thanks”. Pudding opens a map after confirmation.
-2. Quit and reopen the app. Press ⌘N and ask “What did we leave open yesterday?” Select “Original message” to locate the source.
-3. Say “Move my trip to 2027-05-01 to 2027-05-03” or “The route is settled” to update the plan. Say “I was looking it up for a friend” or “Forget this trip” to put the map away and keep the chat. The trip expires after its last day in the confirmed time zone.
-
-Local English and Chinese rules cover one trip at a time. Suggested dates are editable. Unmatched inputs follow the normal chat path. Replies labeled “Local memory” stay out of model requests.
-
-Open Local memory in the sidebar or choose Review trip memory after confirming a trip. Select the trip to reschedule or forget it, or select the original message to return to the chat. Notes citing that message appear below it. Forgetting the trip puts away the map and keeps chats and notes.
-
-The desktop app saves drafts, completed turns and trip state to `workspace/pudding.sqlite3` in the app data directory. The database has no separate encryption. Confirm deletion from the chat header to remove that chat and its linked trip. Historical replies in other chats remain. Browser previews do not persist chats.
-
-## Save a conversation as a note
-
-In the main window, choose **Turn context** below a reply to inspect the linked trip and jump to a cited message. The panel also previews notes citing that turn or its source. These links stay local. Press Escape to dismiss the panel.
-
-Chat replies render Markdown (including GFM tables and task lists) without loading remote images or opening links directly. Choose **Add to notes** under a reply and **Create a note**. Edit the Markdown, switch to **Preview** to check formatting, and choose **Save note**. Only your selected message seeds the draft. Expand the source to check Pudding’s reply. No model request is made.
-
-In a different chat, select the same note to append a message. Switch to **Changes** to review a line-by-line diff before saving, or cancel and discard the draft. Open **Library** in the sidebar (or press `Cmd+K` / `Ctrl+K`) and choose **Personal notes** to search across saved notes and chat history, edit notes, or jump back to their original messages. Deleting a chat keeps the note and marks its source as deleted.
-
-The desktop app stores unencrypted Markdown in the app data directory under `notes/`. The final comment contains local source references. If the file has changed, keep your edits in a separate copy. Unsaved edits and browser preview notes are temporary.
-
-## Local LLM Wiki
-
-Open **Library** and choose or drop one UTF-8 Markdown or TXT file, PDF, PNG or JPEG (up to 16 MiB). The Mac stores a read-only copy, deduplicated by content. PDFKit extracts PDF text. Vision reads images and PDF pages without a text layer. Locked PDFs, PDFs over 200 pages and documents over 32 processing chunks need a shorter or readable copy.
-
-With Ollama selected, new imports are processed locally in sequence. Other providers only store the copy. Select a local model and use **Add to Wiki** for earlier files or retries. Pudding proposes topics, tries to reuse existing titles and links topics sharing a source. Matching titles share one page. Short sets of overlapping passages get a combined overview. Review the excerpts and originals before relying on model summaries or OCR.
-
-Open **Library → Wiki** to search the topic tree or browse summaries by document. Older topics without categories appear under their source name. Follow inline links, check backlinks and open the original source below the article. **Graph** shows the current topic’s connections. Edit a page in Markdown and use its history to revisit saved revisions. The generated content remains available for comparison.
-
-Wiki entries live in the local workspace database and render as Markdown. **Undo indexing** removes one file’s contributions and invalidates dependent overviews while keeping the source. Removing the copy also removes its contributions. Personal notes stay separate and are never overwritten by indexing. No source is automatically sent to a cloud model.
-
-## Model settings
-
-Click the model name in the composer or open Settings. Select a provider, enter a model ID and choose Save model. Each provider retains its last configuration. Browser previews only offer scripted replies.
-
-- **Ollama** defaults to `127.0.0.1:11434`. Start Ollama and run `ollama pull qwen2.5:7b`, or enter an installed local chat model ID. Streaming and conversational context were verified with this default model. Choose Local demo for scripted replies.
-- **OpenAI, DeepSeek and custom endpoints** require streaming Chat Completions. For custom endpoints enter the HTTPS API base such as `https://example.com/v1`, excluding `/chat/completions`. Remote inference remains unverified. Keys are stored in macOS Keychain per provider and base URL. Leave the field blank to reuse the key for that address. Remove the old key before switching custom endpoints if desired. Keep secrets out of URLs.
-- **Request scope** includes the system prompt, current input and up to six recent model exchanges from the same chat, including earlier models after switching. Review the destination and request body before each remote call. Canceling the preview sends nothing. Stopping the stream cannot guarantee billing stops. Failures and timeouts preserve the draft for retry.
-- **Auto search** matches the question to a current confirmed trip and up to two Wiki excerpts, preferring manual revisions. Short follow-ups can reuse the last turn’s sources in the same chat. Use the composer control to select sources or skip retrieval for this turn. Remote previews can be rebuilt without references. Referenced exchanges stay in local history and are excluded from automatic history replay.
-
-The optional live test requires Ollama running locally with the default model installed.
+To build a standalone `.app` bundle without a dev server:
 
 ```sh
-cargo test --manifest-path src-tauri/Cargo.toml local_stream -- --ignored
+pnpm tauri build --debug --bundles app
 ```
 
-## Check and package locally
+The debug build is output at `src-tauri/target/debug/bundle/macos/Pudding.app`.
+
+### Core workflows to try
+
+1. **Local LLM Wiki**: Open **Library** (`Cmd+K`), drop a PDF, Markdown file, or screenshot, and let Ollama extract topics with backlinks and cross-doc overviews. Click any citation to inspect the original source, edit pages with revision history, or click **Undo indexing** to revert cleanly.
+2. **Chat-to-Notes**: Under any chat reply, choose **Add to notes** to create or append to a Markdown note. Switch to **Changes** to review a line-by-line diff before saving, and use **Turn context** to jump back to cited messages.
+3. **Next-day recall**: Send *"I'm thinking of going to the coast this weekend. The route is undecided."* Confirm the dates, quit and reopen the app, press `⌘N`, and ask *"What did we leave open yesterday?"* Select **Original message** to locate the source, reschedule with a new date, or say *"Forget this trip"* to clear the memory while keeping your chat and notes.
+
+4. **Multiple memories**. Use the local demo or a configured model. Send “We decided to use SQLite for Atlas. Task: submit the report tomorrow. I prefer short replies.” Inspect the saved notices. Restart the desktop app, press `⌘N` and ask “What did we decide for Atlas?” or “What are my tasks?” Search, reschedule or forget an entry in **Local memory**. Reloading the browser demo clears its data.
+
+Local rules read user statements from completed turns. Short statements and explicit labels such as “Decision:”, “Task:” and “Preference:” work best. Rules can miss or misclassify statements. Old chats are never backfilled. Forgetting removes the memory and links while preserving original chats, historical answers and notes. Deleting a chat removes memories sourced from that chat. Event dates help retrieval and do not trigger reminders.
+
+### Read-only Obsidian vault (first V0.4 increment)
+
+In the desktop app, choose **Library → Documents → Connect folder** and select a vault or subfolder. Pudding stores its location and Markdown copies in the workspace SQLite database. Search by relative path and inspect the text. Connecting and refreshing never call a model. With Ollama selected, add individual notes to the Wiki or undo their contributions.
+
+- Connect one folder at a time. Refresh manually for additions, edits and deletions. Moving or changing a note withdraws the previous version’s Wiki contributions. Unchanged notes retain their results. A failed read preserves the last snapshot.
+- Only nonempty UTF-8 `.md` and `.markdown` files are included. Hidden entries, symbolic links, multiply linked files and `Pudding/` subfolders are skipped. Limits are 16 MiB per file, 128 MiB total and 5,000 notes. Choose a smaller subfolder if the total exceeds either limit.
+- Confirm **Disconnect** to remove the connected copies and their Wiki contributions. Originals, independent imports, personal notes and chat history remain intact. This increment maintains only the app’s local Wiki and writes nothing into Obsidian.
+
+### Cloud model acceptance after key setup
+
+In desktop settings choose OpenAI, DeepSeek or a custom endpoint. Enter an available model ID and API key. For custom providers enter the HTTPS API base without `/chat/completions`. Enter secrets only in settings. Keep them out of chat and project files.
+
+By default Pudding saves keys in macOS Keychain per provider and base URL. It reuses a saved key in memory, reading it on the first request after restart. macOS may request permission. Updating or removing a key in settings updates the cache. Choose “This session only” and enter a temporary key to avoid Keychain access. Enter it again after quitting. This leaves previously saved keys intact.
+
+For each provider, start a fresh chat and ask for a short poem. Verify that a single send starts streaming. Manually attach a synthetic memory and ask about Atlas. The selection should travel with the message. Enable “Auto search with review”, match a local source and inspect the destination and excerpts inline. Cancel to keep the draft or choose “Send without references” to send immediately without the excerpts. Direct recall can be answered locally and cannot verify cloud access.
+
+## Architecture & privacy boundaries
+
+- **No local agent daemon**: [Pi Agent Core](src/agent/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](src-tauri/src/agent/mod.rs) prepares context and the [provider layer](src-tauri/src/providers/mod.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
+- **No silent cloud uploads**: Local documents are never automatically sent to cloud models. Remote previews expire after 5 minutes; canceling sends nothing.
+- **Request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
+- **Current document limits**: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 processing chunks.
+
+<details>
+<summary>Checks & tests</summary>
 
 ```sh
 pnpm test
 cargo test --manifest-path src-tauri/Cargo.toml
 pnpm build
 cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
-pnpm tauri build --debug --bundles app
+
+# Optional live streaming test (requires local Ollama + qwen2.5:7b)
+cargo test --manifest-path src-tauri/Cargo.toml local_stream -- --ignored
 ```
 
-The debug build at `src-tauri/target/debug/bundle/macos/Pudding.app` runs without a development server.
+</details>
 
 ## Reading guide
 
 | Question | Document |
 | --- | --- |
+| What is built and what is next? | [Development progress](docs/en/PROGRESS.md) |
 | Which decisions are settled? | [Product direction](docs/en/PRODUCT.md) |
-| What should the first demo prove? | [MVP scope and acceptance](docs/en/MVP.md) |
+| What should the staged milestones prove? | [MVP scope and acceptance](docs/en/MVP.md) |
 | How does Pudding handle data, Wiki edits and delegated work? | [Architecture proposal](docs/en/ARCHITECTURE.md) |
 | How do the companion, Home and Workspace fit together? | [Interaction design](docs/en/DESIGN.md) |
 | Can I chat in Chinese while using an English interface? | [Internationalization](docs/en/I18N.md) |
 | How should coding agents work here? | [Working agreements](AGENTS.md) |
-
-Start with the product decisions, then see how the MVP picks up yesterday’s conversation.

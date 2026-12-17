@@ -14,7 +14,6 @@ import { useModel } from "../agent/models";
 import { chatTitle, type Chat } from "../chat/session";
 
 type SidebarProps = {
-  quick: boolean;
   paused: boolean;
   current: "home" | "library" | number;
   recent: Chat[];
@@ -28,7 +27,6 @@ type SidebarProps = {
 };
 
 export function Sidebar({
-  quick,
   paused,
   current,
   recent,
@@ -44,9 +42,8 @@ export function Sidebar({
   const [expanded, setExpanded] = useState(true);
   const pose = useContext(Pose);
   const run = useModel((s) => s.run);
-  if (quick) return null;
   return (
-    <aside>
+    <aside id="workspace-sidebar">
       <button className="brand" onClick={home}>
         <Character />
         <span>

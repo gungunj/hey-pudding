@@ -1,4 +1,4 @@
-// Only bytes from the user's file selection enter the library. No source paths.
+// Individual imports retain only bytes and filenames. Vault entries use relative names.
 use crate::storage::Storage;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
@@ -17,6 +17,7 @@ pub struct Material {
     name: String,
     kind: String,
     size: i64,
+    vault: bool,
 }
 
 fn insert(db: &Connection, name: &str, body: &[u8]) -> Result<String> {
@@ -49,7 +50,9 @@ fn insert(db: &Connection, name: &str, body: &[u8]) -> Result<String> {
 
 fn catalog(db: &Connection) -> Result<Vec<Material>> {
     let mut stmt = db
-        .prepare("SELECT id,name,kind,length(body) FROM materials ORDER BY rowid DESC")
+        .prepare("SELECT id,name,kind,length(body),source IS NOT NULL
+                  FROM materials LEFT JOIN vault_files ON source=id
+                  ORDER BY source IS NOT NULL, CASE WHEN source IS NOT NULL THEN name END COLLATE NOCASE, materials.rowid DESC")
         .map_err(|_| ERROR)?;
     let rows = stmt
         .query_map([], |row| {
@@ -58,6 +61,7 @@ fn catalog(db: &Connection) -> Result<Vec<Material>> {
                 name: row.get(1)?,
                 kind: row.get(2)?,
                 size: row.get(3)?,
+                vault: row.get(4)?,
             })
         })
         .map_err(|_| ERROR)?;
@@ -85,7 +89,7 @@ pub(crate) fn with_db<T>(
 
 // Wry assumes +openPanel never returns nil. Handle an unavailable macOS
 // open/save service explicitly and leave file drops available.
-fn choose_file() -> Result<Option<std::path::PathBuf>> {
+fn choose_path(directory: bool) -> Result<Option<std::path::PathBuf>> {
     use objc2::{msg_send, rc::Retained, ClassType, MainThreadMarker};
     use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
     let _main = MainThreadMarker::new().ok_or("pickerUnavailable")?;
@@ -95,7 +99,9 @@ fn choose_file() -> Result<Option<std::path::PathBuf>> {
         unsafe { msg_send![NSOpenPanel::class(), openPanel] };
     let panel = panel.ok_or("pickerUnavailable")?;
     panel.setAllowsMultipleSelection(false);
-    panel.setCanChooseDirectories(false);
+    panel.setCanChooseDirectories(directory);
+    panel.setCanChooseFiles(!directory);
+    panel.setCanCreateDirectories(false);
     let response = panel.runModal();
     if response == NSModalResponseCancel {
         return Ok(None);
@@ -126,21 +132,28 @@ fn read_selected(path: &std::path::Path) -> Result<(String, Vec<u8>)> {
     Ok((name.to_owned(), body))
 }
 
-#[tauri::command]
-pub async fn choose_material(
-    window: WebviewWindow,
-    storage: State<'_, Storage>,
-) -> Result<Option<String>> {
+pub(crate) async fn pick(
+    window: &WebviewWindow,
+    directory: bool,
+) -> Result<Option<std::path::PathBuf>> {
     if window.label() != "main" {
         return Err(ERROR);
     }
     let (send, receive) = tokio::sync::oneshot::channel();
     window
         .run_on_main_thread(move || {
-            let _ = send.send(choose_file());
+            let _ = send.send(choose_path(directory));
         })
         .map_err(|_| ERROR)?;
-    let Some(path) = receive.await.map_err(|_| ERROR)?? else {
+    receive.await.map_err(|_| ERROR)?
+}
+
+#[tauri::command]
+pub async fn choose_material(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+) -> Result<Option<String>> {
+    let Some(path) = pick(&window, false).await? else {
         return Ok(None);
     };
     let (name, body) = tauri::async_runtime::spawn_blocking(move || read_selected(&path))
@@ -173,6 +186,16 @@ pub async fn list_materials(
 
 fn remove(db: &Connection, id: &str) -> Result<()> {
     let tx = db.unchecked_transaction().map_err(|_| ERROR)?;
+    if tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM vault_files WHERE source=?)",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|_| ERROR)?
+    {
+        return Err(ERROR);
+    }
     crate::wiki::withdraw(&tx, id)?;
     tx.execute("DELETE FROM materials WHERE id=?", [id])
         .map_err(|_| ERROR)?;
@@ -228,6 +251,17 @@ pub async fn read_material(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mounted_copies_are_managed_only_by_vault_operations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::storage::open(tmp.path()).unwrap();
+        let id = insert(&db, "copy.md", b"example").unwrap();
+        db.execute("INSERT INTO vault_files VALUES(?)", [&id])
+            .unwrap();
+        assert!(catalog(&db).unwrap()[0].vault);
+        assert_eq!(remove(&db, &id), Err(ERROR));
+        assert_eq!(data(&db, &id).unwrap().1, b"example");
+    }
     #[test]
     fn selected_file_stays_unchanged() {
         let dir = tempfile::tempdir().unwrap();

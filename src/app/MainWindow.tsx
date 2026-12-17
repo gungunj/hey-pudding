@@ -5,7 +5,6 @@ import {
   Network,
   FilePlus2,
   Trash2,
-  House,
   MessageCircle,
   Settings,
   Sun,
@@ -24,9 +23,10 @@ import type { Reference } from "../agent/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { MemoryDialog } from "../memory/MemoryDialog";
 import { useModel } from "../agent/models";
-import { submitModel } from "../agent/turn";
+import { stop, submitModel } from "../agent/turn";
 import { Sidebar } from "./Sidebar";
-import { ModelSettings, Approval } from "../agent/ModelSettings";
+import { Approval } from "../chat/Approval";
+import { ModelSettings } from "../agent/ModelSettings";
 import { Markdown } from "../shared/Markdown";
 
 import type { Citation, Note } from "../notes/notes";
@@ -48,7 +48,8 @@ export function MainWindow({
   onSaving: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { chats, selected, select, start, remove, trip } = useSession();
+  const { chats, selected, select, start, remove, trip, memories } =
+    useSession();
   const libraryControls =
     useRef<import("../knowledge/Library").LibraryControls>(null);
   const [library, setLibrary] = useState(false);
@@ -64,10 +65,10 @@ export function MainWindow({
     setPoint(undefined);
     trigger.current?.focus({ preventScroll: true });
   }
-  const [memory, setMemory] = useState(false);
+  const [memory, setMemory] = useState<string>();
   function inspect() {
     setSidebar(false);
-    setMemory(true);
+    setMemory("trip");
   }
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Source>();
@@ -104,8 +105,23 @@ export function MainWindow({
     dialog.current?.showModal();
   }
   const recent = chats.filter((c) => c.turns.length || c.draft);
-  const [quick, setQuick] = useState(false);
+  const [quickSurface, setQuickSurface] = useState(false);
+  const [compact, setCompact] = useState(
+    () => matchMedia("(max-width: 720px)").matches,
+  );
+  const quick = quickSurface && compact;
   const [sidebar, setSidebar] = useState(false);
+  useEffect(() => {
+    // Keep the native entry point separate from the current window layout.
+    const media = matchMedia("(max-width: 720px)");
+    const sync = () => {
+      setCompact(media.matches);
+      if (!media.matches) setSidebar(false);
+    };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -138,7 +154,7 @@ export function MainWindow({
   useEffect(() => {
     if (!win) return;
     const listener = win.listen<boolean>("surface", ({ payload }) => {
-      setQuick(payload);
+      setQuickSurface(payload);
       const s = useSession.getState();
       if (!payload && s.chats.find((c) => c.id === s.selected)?.turns.length)
         s.start();
@@ -156,7 +172,7 @@ export function MainWindow({
   }, [t]);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [active.turns, chat, pending?.answer]);
+  }, [active.turns, chat, library, pending?.answer, pending?.preview]);
   useEffect(() => {
     if (!target || !chat || target.chat !== selected) return;
     const source = document.getElementById("turn-" + target.step);
@@ -173,7 +189,10 @@ export function MainWindow({
           e.preventDefault();
           if (!libraryControls.current?.escape()) setLibrary(false);
         } else if (point) closePanel();
-        else if (win) void win.hide();
+        else if (chat && pending?.preview) {
+          stop();
+          focus();
+        } else if (win) void win.hide();
         else setChat(false);
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -197,14 +216,18 @@ export function MainWindow({
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sidebar, start, point, library, quick]);
-  const settings = (
+  }, [sidebar, start, point, library, quick, chat, pending?.preview]);
+  const settings = (iconOnly = false) => (
     <button onClick={settingsOpen} title={t("settings")}>
       <Settings />
-      {!quick && t("settings")}
+      {!iconOnly && t("settings")}
     </button>
   );
-  const composer = (
+  const composer = pending?.preview ? (
+    chat ? null : (
+      <button onClick={() => resume(active.id)}>{t("returnToReview")}</button>
+    )
+  ) : (
     <Composer
       active={active}
       input={input}
@@ -221,14 +244,13 @@ export function MainWindow({
     >
       {sidebar && <div className="scrim" onClick={() => setSidebar(false)} />}
       <Sidebar
-        quick={quick}
         paused={paused}
         current={library ? "library" : chat ? selected : "home"}
         recent={recent}
         home={home}
         inspect={inspect}
         resume={resume}
-        settings={settings}
+        settings={settings()}
         showLibrary={() => {
           setSidebar(false);
           setLibrary(true);
@@ -256,19 +278,16 @@ export function MainWindow({
         ) : (
           <>
             <header data-tauri-drag-region>
-              {quick ? (
-                <button title={t("home")} onClick={home}>
-                  <House />
-                </button>
-              ) : (
-                <button
-                  className="drawer"
-                  aria-label={t("recent")}
-                  onClick={() => setSidebar(!sidebar)}
-                >
-                  <PanelLeft />
-                </button>
-              )}
+              <button
+                className="drawer"
+                title={t("sidebar")}
+                aria-label={t("sidebar")}
+                aria-controls="workspace-sidebar"
+                aria-expanded={sidebar}
+                onClick={() => setSidebar(!sidebar)}
+              >
+                <PanelLeft />
+              </button>
               {chat && !quick && (
                 <button title={t("home")} onClick={home}>
                   <ArrowLeft />
@@ -289,7 +308,7 @@ export function MainWindow({
                     <Trash2 />
                   </button>
                 )}
-              {quick && settings}
+              {quick && settings(true)}
             </header>
             {chat ? (
               <div className="chat-layout">
@@ -308,6 +327,38 @@ export function MainWindow({
                           <Character still />
                           <div className="reply">
                             <Markdown text={turn.answer} />
+                            {memories
+                              .filter(
+                                (m) =>
+                                  m.source.chat === active.id &&
+                                  m.source.step === i,
+                              )
+                              .map((m) => (
+                                <button
+                                  key={m.id}
+                                  className="source"
+                                  onClick={() => setMemory(m.id)}
+                                >
+                                  {t("savedMemory", {
+                                    category: t(m.category),
+                                  })}
+                                  <ChevronRight />
+                                </button>
+                              ))}
+                            {turn.memoryIds?.map((id, index) => {
+                              const m = memories.find((item) => item.id === id);
+                              return (
+                                m && (
+                                  <button
+                                    className="source"
+                                    key={id}
+                                    onClick={() => jump(m.source)}
+                                  >
+                                    {t("source")} {index + 1} · {t(m.category)}
+                                  </button>
+                                )
+                              );
+                            })}
                             {trip?.confirmed &&
                               trip.source.chat === active.id &&
                               (trip.askedAt ?? trip.source.step) + 1 === i && (
@@ -400,20 +451,40 @@ export function MainWindow({
                     {pending && (
                       <article>
                         <p>{pending.question}</p>
-                        {!!pending.references.length && (
-                          <small className="ref-trace">
-                            {t("attachedRefs")} ·{" "}
-                            {pending.references
-                              .map((r) =>
-                                r.kind === "wiki" ? r.title : t("tripRef"),
-                              )
-                              .join(" · ")}
-                          </small>
+                        {pending.preview ? (
+                          <div>
+                            <Character />
+                            <Approval
+                              key={pending.id}
+                              run={pending}
+                              onCancel={() => {
+                                stop();
+                                focus();
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            {!!pending.references.length && (
+                              <small className="ref-trace">
+                                {t("attachedRefs")} ·{" "}
+                                {pending.references
+                                  .map((r) =>
+                                    r.kind === "memory"
+                                      ? t(r.category)
+                                      : r.kind === "wiki"
+                                        ? r.title
+                                        : t("tripRef"),
+                                  )
+                                  .join(" · ")}
+                              </small>
+                            )}
+                            <div>
+                              <Character />
+                              {pending.answer || t("thinking")}
+                            </div>
+                          </>
                         )}
-                        <div>
-                          <Character />
-                          {pending.answer || t("thinking")}
-                        </div>
                       </article>
                     )}
                   </div>
@@ -426,6 +497,7 @@ export function MainWindow({
                     close={closePanel}
                     jump={jump}
                     inspect={inspect}
+                    openMemory={setMemory}
                     edit={(initialNote) => setNotes({ initialNote })}
                     editing={!!notes}
                   />
@@ -489,7 +561,8 @@ export function MainWindow({
       </main>
       {memory && (
         <MemoryDialog
-          close={() => setMemory(false)}
+          initial={memory}
+          close={() => setMemory(undefined)}
           jump={jump}
           openNote={(initialNote) => setNotes({ initialNote })}
         />
@@ -505,7 +578,6 @@ export function MainWindow({
           />
         </Suspense>
       )}
-      <Approval />
       <dialog ref={deleteDialog}>
         <h2>{t("removeChat")}</h2>
         <p>{t("deleteHint")}</p>

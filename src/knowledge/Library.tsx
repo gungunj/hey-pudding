@@ -18,6 +18,7 @@ import {
 import { listNotes, type Note } from "../notes/notes";
 import { useWiki, refreshWiki, updateWiki } from "./wiki";
 import { Wiki, type WikiControls } from "./WikiPanel";
+import { VaultPanel, useVault } from "./VaultPanel";
 import "./library.css";
 
 export type LibraryControls = { focusSearch(): void; escape(): boolean };
@@ -46,12 +47,18 @@ export default function Library({
   const [item, setItem] = useState<Material>();
   const [linked, setLinked] = useState<Note[]>([]);
   const [busy, setBusy] = useState(false);
+  const { revision: vaultRevision, busy: vaultBusy } = useVault();
   const [error, setError] = useState(false);
   const [query, setQuery] = useState("");
   const { records, pending, errors, failed, last } = useWiki();
   const wiki = useRef<WikiControls>(null);
   const documentSearch = useRef<HTMLInputElement>(null);
-  const [filter, filterFiles] = useState("");
+  const [filter, setFilter] = useState("");
+  const [visibleCount, setVisibleCount] = useState(100);
+  function filterFiles(text: string) {
+    setFilter(text);
+    setVisibleCount(100);
+  }
   const [undo, confirmUndo] = useState<Material>();
   const confirmation = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -71,9 +78,11 @@ export default function Library({
       return true;
     },
   }));
+  const needle = filter.trim().normalize().toLowerCase();
   const filtered = materials.filter((file) =>
-    file.name.toLowerCase().includes(filter.trim().toLowerCase()),
+    file.name.normalize().toLowerCase().includes(needle),
   );
+  const indexedIds = new Set(records.map((r) => r.source));
   function showSummary(id: string) {
     wiki.current?.summary(id);
   }
@@ -88,7 +97,14 @@ export default function Library({
       () => setError(true),
     );
   }
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    if (vaultRevision) {
+      setItem(undefined);
+      confirmUndo(undefined);
+      filterFiles("");
+    }
+  }, [vaultRevision]);
   function open(file: Material) {
     setItem(file);
     setLinked([]);
@@ -116,7 +132,7 @@ export default function Library({
   const importer = (compact: boolean) => (
     <ImportMaterial
       compact={compact}
-      busy={busy}
+      busy={busy || vaultBusy}
       setBusy={setBusy}
       done={(id, rows) => {
         setMaterials(rows);
@@ -231,6 +247,7 @@ export default function Library({
           <h2>
             {t("materials")} <small>{materials.length}</small>
           </h2>
+          {isTauri() && <VaultPanel disabled={busy || !!pending.length} />}
           {importer(false)}
           <input
             type="search"
@@ -243,17 +260,22 @@ export default function Library({
           />
           {filter && !filtered.length && <p role="status">{t("noMatches")}</p>}
           <small>{t("readOnlyHint")}</small>
-          {filtered.map((file) => {
-            const indexed = records.some((r) => r.source === file.id);
+          {filtered.slice(0, visibleCount).map((file) => {
+            const indexed = indexedIds.has(file.id);
             const waiting = pending.includes(file.id);
             return (
               <div key={file.id} className="lib-file">
                 <div>
-                  <button onClick={() => open(file)}>
+                  <button
+                    disabled={vaultBusy}
+                    title={file.name}
+                    onClick={() => open(file)}
+                  >
                     <FileText />
                     <span className="truncate">{file.name}</span>
                   </button>
                   <small>
+                    {file.vault && "Obsidian · "}
                     {Math.ceil(file.size / 1024)} KB · {file.id.slice(0, 6)}
                   </small>
                   {indexed && (
@@ -265,7 +287,7 @@ export default function Library({
                     </button>
                   )}
                   <button
-                    disabled={waiting || (!model && !indexed)}
+                    disabled={vaultBusy || waiting || (!model && !indexed)}
                     onClick={() =>
                       indexed
                         ? confirmUndo(file)
@@ -289,6 +311,14 @@ export default function Library({
               </div>
             );
           })}
+          {filtered.length > visibleCount && (
+            <button
+              className="lib-link"
+              onClick={() => setVisibleCount((n) => n + 100)}
+            >
+              {t("moreDocuments", { count: filtered.length - visibleCount })}
+            </button>
+          )}
         </section>
       )}
       <div className="lib-body" hidden={tab === "documents"}>

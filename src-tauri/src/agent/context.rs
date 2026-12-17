@@ -15,6 +15,10 @@ pub enum Reference {
         end: String,
         zone: String,
     },
+    Memory {
+        category: String,
+        excerpt: String,
+    },
     Wiki {
         title: String,
         excerpt: String,
@@ -36,6 +40,7 @@ pub fn build(
         return Err("inputLimit");
     }
     let mut trip = false;
+    let mut memories = Vec::new();
     let mut titles = Vec::new();
     let mut excerpt_bytes = 0;
     for source in &references {
@@ -49,6 +54,15 @@ pub fn build(
                     && zone.len() <= 128 =>
             {
                 trip = true
+            }
+            Reference::Memory { category, excerpt }
+                if matches!(category.as_str(), "decision" | "event" | "preference")
+                    && memories.len() < 2
+                    && !memories.contains(&(category, excerpt))
+                    && !excerpt.trim().is_empty()
+                    && excerpt.len() <= 1200 =>
+            {
+                memories.push((category, excerpt));
             }
             Reference::Wiki { title, excerpt, .. }
                 if titles.len() < 2

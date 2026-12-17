@@ -165,6 +165,7 @@ mod tests {
             provider: "ollama".into(),
             base: LOCAL.into(),
             model: "qwen2.5:7b".into(),
+            session_only: false,
         }
     }
     #[test]
@@ -194,6 +195,7 @@ mod tests {
                 provider: provider.into(),
                 base: base.into(),
                 model: "example".into(),
+                session_only: false,
             };
             let plan = prepare("cloud".into(), profile, vec![], "hello".into(), vec![]).unwrap();
             assert_eq!(plan.preview.destination, format!("{base}/chat/completions"));
@@ -256,6 +258,10 @@ mod tests {
     #[ignore = "requires a running local Ollama with qwen2.5:7b"]
     async fn local_references() {
         let refs = vec![
+            Reference::Memory {
+                category: "decision".into(),
+                excerpt: "我们决定使用项目编号 52687。".into(),
+            },
             Reference::Trip {
                 start: "2031-05-17".into(),
                 end: "2031-05-18".into(),
@@ -271,7 +277,7 @@ mod tests {
             "refs".into(),
             local(),
             vec![],
-            "请根据提供的行程和资料，输出行程开始日期（YYYY-MM-DD）和集合点代号。".into(),
+            "请根据提供的行程和资料，输出行程开始日期（YYYY-MM-DD）、集合点代号和项目编号。".into(),
             refs,
         )
         .unwrap();
@@ -280,7 +286,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            answer.contains("2031-05-17") && answer.contains("85462"),
+            answer.contains("2031-05-17") && answer.contains("85462") && answer.contains("52687"),
             "{answer}"
         );
     }
