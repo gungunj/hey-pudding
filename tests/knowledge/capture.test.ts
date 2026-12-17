@@ -3,9 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-const { capturePayload, extractUrlFromText } = await import(
-  "../../src/knowledge/capture"
-);
+const { capturePayload, extractUrlFromText } =
+  await import("../../src/knowledge/capture");
 
 beforeEach(() => {
   invoke.mockReset();
@@ -43,4 +42,24 @@ describe("capture", () => {
       encoded: "aGVsbG8=",
     });
   });
+});
+
+it("saves dropped files and URLs without cloud indexing by default", async () => {
+  const profile = {
+    provider: "openai" as const,
+    model: "example",
+    base: "https://api.openai.com/v1",
+  };
+  invoke
+    .mockResolvedValueOnce("f")
+    .mockResolvedValueOnce({ id: "u", name: "Guide" });
+  await capturePayload(
+    { kind: "file", name: "local.txt", encoded: "YQ==" },
+    profile,
+  );
+  await capturePayload({ kind: "url", url: "https://example.com" }, profile);
+  expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual([
+    "import_material",
+    "import_url",
+  ]);
 });

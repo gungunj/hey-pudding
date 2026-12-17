@@ -148,6 +148,7 @@ fn main() {
             wiki::wiki_revisions,
             wiki::save_wiki_revision,
             wiki::index_wiki,
+            wiki::cancel_wiki,
             wiki::undo_wiki,
             vault::vault_status,
             vault::mount_vault,

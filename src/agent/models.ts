@@ -16,6 +16,7 @@ export type Profile = {
   base: string;
   sessionOnly?: boolean;
   autoRefs?: boolean;
+  autoWiki?: boolean;
 };
 export const automaticLookup = (profile: Profile) =>
   profile.provider === "ollama" || !!profile.autoRefs;
@@ -23,12 +24,13 @@ export function loadProfile(provider: Provider): Profile {
   const saved = localStorage.getItem("model." + provider);
   const defaults = presets[provider];
   if (!saved) return { provider, ...defaults };
-  const { base, model, sessionOnly, autoRefs } = JSON.parse(saved);
+  const { base, model, sessionOnly, autoRefs, autoWiki } = JSON.parse(saved);
   return {
     provider,
     model,
     sessionOnly: sessionOnly === true,
     autoRefs: autoRefs === true,
+    autoWiki: autoWiki === true,
     base: provider === "custom" ? base : defaults.base,
   };
 }
@@ -44,6 +46,7 @@ export async function saveProfile(
     model: model.trim(),
     sessionOnly: !!profile.sessionOnly,
     autoRefs: !!profile.autoRefs,
+    autoWiki: !!profile.autoWiki,
   };
   if (provider !== "demo")
     await invoke("configure_model", {

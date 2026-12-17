@@ -61,7 +61,9 @@ export function ModelSettings({ close }: { close: () => void }) {
             {t("model")}
             <input
               value={draft.model}
-              onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+              onChange={(e) =>
+                setDraft({ ...draft, model: e.target.value, autoWiki: false })
+              }
               placeholder="model-id"
             />
           </label>
@@ -72,7 +74,7 @@ export function ModelSettings({ close }: { close: () => void }) {
                 type="url"
                 value={draft.base}
                 onChange={(e) => {
-                  setDraft({ ...draft, base: e.target.value });
+                  setDraft({ ...draft, base: e.target.value, autoWiki: false });
                   setKey("");
                 }}
                 placeholder="https://example.com/v1"
@@ -129,6 +131,21 @@ export function ModelSettings({ close }: { close: () => void }) {
                   <option value="auto">{t("reviewAuto")}</option>
                 </select>
               </label>
+              <label>
+                {t("wikiCloud")}
+                <select
+                  value={draft.autoWiki ? "auto" : "manual"}
+                  onChange={(e) =>
+                    setDraft({ ...draft, autoWiki: e.target.value === "auto" })
+                  }
+                >
+                  <option value="manual">{t("wikiManual")}</option>
+                  <option value="auto">{t("wikiAutomatic")}</option>
+                </select>
+              </label>
+              <small>
+                {t("wikiPermission", { base: draft.base, model: draft.model })}
+              </small>
             </>
           )}
         </>

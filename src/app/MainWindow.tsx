@@ -25,6 +25,7 @@ import { Composer } from "../chat/Composer";
 import type { Reference } from "../agent/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { MemoryDialog } from "../memory/MemoryDialog";
+import { automaticWiki, wikiEnabled } from "../knowledge/wikiPolicy";
 import { useModel } from "../agent/models";
 import { stop, submitModel } from "../agent/turn";
 import { Sidebar } from "./Sidebar";
@@ -39,7 +40,7 @@ import {
   readDropPayload,
   type DropPayload,
 } from "../knowledge/capture";
-import { refreshWiki } from "../knowledge/wiki";
+import { cancelWiki, refreshWiki, retireWikiJobs } from "../knowledge/wiki";
 import { useDisk } from "../chat/workspace";
 import type { Source } from "../memory/memory";
 
@@ -115,15 +116,22 @@ export function MainWindow({
     busy?: boolean;
     error?: string;
   }>();
-  const wikiModel = profile.provider === "ollama" ? profile.model : "";
-  const wikiModelRef = useRef(wikiModel);
-  wikiModelRef.current = wikiModel;
+  const wikiProfile = wikiEnabled(profile) ? profile : undefined;
+  useEffect(
+    () =>
+      useModel.subscribe((next, previous) => {
+        if (next.profile !== previous.profile) retireWikiJobs(previous.profile);
+      }),
+    [],
+  );
+  const wikiProfileRef = useRef(wikiProfile);
+  wikiProfileRef.current = wikiProfile;
   async function handleCapture(payload: DropPayload) {
     if (!native) return;
     onCapturing(true);
     setCaptureNotice({ busy: true });
     try {
-      const item = await capturePayload(payload, wikiModelRef.current);
+      const item = await capturePayload(payload, wikiProfileRef.current);
       setCaptureNotice({ id: item.id, name: item.name });
     } catch (e) {
       const error =
@@ -353,7 +361,7 @@ export function MainWindow({
           <Suspense fallback={<small>{t("library")}</small>}>
             <Library
               ref={libraryControls}
-              model={profile.provider === "ollama" ? profile.model : ""}
+              profile={wikiProfile}
               menu={() => setSidebar(!sidebar)}
               notes={() => setNotes({})}
               edit={(initialNote) => setNotes({ initialNote })}
@@ -614,6 +622,7 @@ export function MainWindow({
                         <button
                           onClick={() => {
                             const id = captureNotice.id!;
+                            cancelWiki(id);
                             setCaptureNotice(undefined);
                             void invoke("remove_material", { id }).then(() =>
                               refreshWiki(),
@@ -642,7 +651,12 @@ export function MainWindow({
                         <Inbox size={20} />
                         <div>
                           <strong>{t("trayDrop")}</strong>
-                          <small>{t("chatTrayHint")}</small>
+                          <small>
+                            {automaticWiki(wikiProfile) &&
+                            wikiProfile.provider !== "ollama"
+                              ? t("wikiAutoHint", { model: wikiProfile.model })
+                              : t("chatTrayHint")}
+                          </small>
                         </div>
                       </div>
                     </div>
@@ -693,6 +707,7 @@ export function MainWindow({
                         <button
                           onClick={() => {
                             const id = captureNotice.id!;
+                            cancelWiki(id);
                             setCaptureNotice(undefined);
                             void invoke("remove_material", { id }).then(() =>
                               refreshWiki(),
@@ -721,7 +736,12 @@ export function MainWindow({
                         <Inbox size={20} />
                         <div>
                           <strong>{t("trayDrop")}</strong>
-                          <small>{t("chatTrayHint")}</small>
+                          <small>
+                            {automaticWiki(wikiProfile) &&
+                            wikiProfile.provider !== "ollama"
+                              ? t("wikiAutoHint", { model: wikiProfile.model })
+                              : t("chatTrayHint")}
+                          </small>
                         </div>
                       </div>
                     </div>
@@ -782,7 +802,7 @@ export function MainWindow({
             onSaving={onSaving}
             initialNote={notes.initialNote}
             source={notes.source}
-            wikiModel={profile.provider === "ollama" ? profile.model : ""}
+            wikiProfile={wikiProfile}
             close={() => setNotes(undefined)}
             jump={jump}
           />

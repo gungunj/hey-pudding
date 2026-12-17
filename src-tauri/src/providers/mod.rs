@@ -1,4 +1,5 @@
 //! Provider configuration, credentials and the shared Chat Completions transport.
+pub(crate) mod completion;
 mod stream;
 use crate::agent::Plan;
 use security_framework::passwords::{
@@ -181,6 +182,18 @@ pub(crate) async fn check_local(http: &reqwest::Client, model: &str) -> Result<(
     Ok(())
 }
 
+pub(crate) fn credential(profile: &Profile) -> Result<Zeroizing<String>> {
+    if profile.local() {
+        return Ok(Zeroizing::new("ollama".to_owned()));
+    }
+    KEYS.lock()
+        .map_err(|_| "keyError")?
+        .resolve(profile, |account| {
+            let bytes = get_generic_password(SERVICE, account).map_err(|_| "keyError")?;
+            String::from_utf8(bytes).map_err(|_| "keyError")
+        })
+}
+
 pub async fn generate(
     profile: Profile,
     destination: &str,
@@ -194,17 +207,10 @@ pub async fn generate(
         .build()
         .map_err(|_| "connection")?;
 
-    let key = if profile.local() {
+    if profile.local() {
         check_local(&http, &profile.model).await?;
-        Zeroizing::new("ollama".to_owned())
-    } else {
-        KEYS.lock()
-            .map_err(|_| "keyError")?
-            .resolve(&profile, |account| {
-                let bytes = get_generic_password(SERVICE, account).map_err(|_| "keyError")?;
-                String::from_utf8(bytes).map_err(|_| "keyError")
-            })?
-    };
+    }
+    let key = credential(&profile)?;
     let response = http
         .post(destination)
         .bearer_auth(key.as_str())

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Upload, LockKeyhole, Link2 } from "lucide-react";
+import { cancelWiki } from "./wiki";
 import { type Note } from "../notes/notes";
 
 export type Material = {
@@ -231,6 +232,7 @@ export function MaterialView({
               onClick={async () => {
                 setBusy(true);
                 try {
+                  cancelWiki(item.id);
                   await invoke("remove_material", { id: item.id });
                   removed();
                 } catch {

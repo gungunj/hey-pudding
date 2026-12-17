@@ -21,12 +21,14 @@ import {
   type Note,
 } from "./notes";
 import { useSession } from "../chat/session";
+import { automaticWiki } from "../knowledge/wikiPolicy";
+import type { Profile } from "../agent/models";
 
 export { Changes };
 
 export function Notes({
   initialNote,
-  wikiModel,
+  wikiProfile,
   onSaving,
   source,
   close,
@@ -34,7 +36,7 @@ export function Notes({
 }: {
   source?: Citation;
   initialNote?: Note;
-  wikiModel?: string;
+  wikiProfile?: Profile;
   onSaving: (busy: boolean) => void;
   close: () => void;
   jump: (source: Citation) => void;
@@ -125,7 +127,8 @@ export function Notes({
     try {
       const bytes = new TextEncoder().encode(draft.text);
       let binary = "";
-      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      for (let i = 0; i < bytes.length; i++)
+        binary += String.fromCharCode(bytes[i]);
       const rawName = (title(draft.text) || "chat-summary")
         .replace(/[/\\:*?"<>|]/g, "-")
         .trim()
@@ -134,8 +137,8 @@ export function Notes({
         name: `${rawName || "chat-summary"}.md`,
         encoded: btoa(binary),
       });
-      if (wikiModel) {
-        void updateWiki(id, wikiModel);
+      if (automaticWiki(wikiProfile)) {
+        void updateWiki(id, wikiProfile);
         setWikiNotice("noteSentToWiki");
       } else {
         setWikiNotice("noteImportedToSources");
@@ -362,7 +365,13 @@ export function Notes({
             </button>
             {draft && !dirty && isTauri() && (
               <button disabled={busy} onClick={() => void sendToWiki()}>
-                {t("sendNoteToWiki")}
+                {t(
+                  !automaticWiki(wikiProfile)
+                    ? "saveSource"
+                    : wikiProfile.provider === "ollama"
+                      ? "sendNoteToWiki"
+                      : "sendCloudWiki",
+                )}
               </button>
             )}
             {draft &&

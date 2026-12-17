@@ -2,12 +2,12 @@
 // the actual quotations and source identifiers and owns all writes.
 use crate::{
     materials::{data, with_db},
-    providers::check_local,
+    providers::{completion::Completion, Profile},
     storage::Storage,
 };
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{process::Stdio, time::Duration};
 use tauri::{State, WebviewWindow};
 use tokio::io::AsyncWriteExt;
@@ -195,6 +195,25 @@ fn sections(text: &str) -> Result<Vec<Vec<String>>> {
     Ok(blocks)
 }
 
+fn extract_json_slice(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        let body = rest
+            .split_once('\n')
+            .map(|(_, after)| after)
+            .unwrap_or(rest);
+        if let Some(end) = body.rfind("```") {
+            return body[..end].trim();
+        }
+    }
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
+        if start < end {
+            return &trimmed[start..=end];
+        }
+    }
+    trimmed
+}
+
 fn parse(raw: &str, lines: &[String]) -> Result<Vec<Entry>> {
     #[derive(Deserialize)]
     struct Suggestion {
@@ -210,7 +229,9 @@ fn parse(raw: &str, lines: &[String]) -> Result<Vec<Entry>> {
     struct Output {
         topics: Vec<Suggestion>,
     }
-    let output: Output = serde_json::from_str(raw).map_err(|_| ERROR)?;
+    let output: Output = serde_json::from_str(raw)
+        .or_else(|_| serde_json::from_str(extract_json_slice(raw)))
+        .map_err(|_| ERROR)?;
     let mut entries = vec![];
     for suggestion in output.topics.into_iter().take(5) {
         let title = suggestion
@@ -255,13 +276,16 @@ fn parse(raw: &str, lines: &[String]) -> Result<Vec<Entry>> {
 // Synthesize from original passages, never from an older generated synthesis.
 // Bind the result to its exact inputs so removing a source invalidates it.
 async fn synthesize(
-    model: &str,
+    client: &mut Completion<'_>,
     source: &str,
     previous: &[Contribution],
     entries: &mut [Entry],
 ) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
-    let http = local_client()?;
+    if !client.local() || previous.is_empty() {
+        return Ok(());
+    }
+    let system = include_str!("../prompts/wiki-overview.md").trim();
     for i in 0..entries.len() {
         let title = entries[i].title.to_lowercase();
         if !seen.insert(title.clone()) {
@@ -291,38 +315,25 @@ async fn synthesize(
         if evidence.chars().count() > 4500 {
             continue;
         }
-        check_local(&http, model).await.map_err(|_| MODEL)?;
-        let reply=http.post("http://127.0.0.1:11434/api/chat").json(&json!({
-          "model":model,"stream":false,"options":{"temperature":0,"num_ctx":8192,"num_predict":600},
-          "messages":[
-            {"role":"system","content":include_str!("../prompts/wiki-overview.md").trim()},
-            {"role":"user","content":json!({"title":title,"evidence":evidence}).to_string()}
-          ]
-        })).send().await.map_err(|_|MODEL)?.error_for_status().map_err(|_|MODEL)?.json::<Value>().await.map_err(|_|ERROR)?;
-        let text = reply["message"]["content"].as_str().ok_or(ERROR)?.trim();
+        let user = json!({"title": title, "evidence": evidence}).to_string();
+        let text = client.generate(system, &user, None, 600).await?;
         if !text.is_empty() && text.chars().count() <= 2400 {
-            entries[i].overview = Some(Overview {
-                sources,
-                text: text.to_owned(),
-            });
+            entries[i].overview = Some(Overview { sources, text });
         }
     }
     Ok(())
 }
 
-fn local_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|_| MODEL)
-}
-
-async fn compile(model: &str, text: &str, mut known: Vec<String>) -> Result<Vec<Entry>> {
+async fn compile(
+    client: &mut Completion<'_>,
+    text: &str,
+    mut known: Vec<String>,
+) -> Result<Vec<Entry>> {
     let blocks = sections(text)?;
-    let http = local_client()?;
-    check_local(&http, model).await.map_err(|_| MODEL)?;
+    let base_system = include_str!("../prompts/wiki.md").trim();
+    let remote_system = format!(
+        "{base_system}\nReturn ONLY a JSON object matching: {{\"topics\":[{{\"title\":\"...\",\"category\":\"Group/Subgroup\",\"summary\":\"...\",\"article\":\"...\",\"evidence\":0}}]}}"
+    );
     let mut entries = vec![];
     for lines in blocks {
         let source = lines
@@ -331,12 +342,19 @@ async fn compile(model: &str, text: &str, mut known: Vec<String>) -> Result<Vec<
             .map(|(i, line)| format!("{i}: {line}"))
             .collect::<Vec<_>>()
             .join("\n");
+        let user = json!({
+            "existing": known.iter().take(60).collect::<Vec<_>>(),
+            "source": source
+        })
+        .to_string();
         let schema = json!({"type":"object","required":["topics"],"properties":{"topics":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","required":["title","category","summary","article","evidence"],"properties":{"title":{"type":"string"},"category":{"type":"string"},"article":{"type":"string"},"summary":{"type":"string"},"evidence":{"type":"integer","minimum":0,"maximum":lines.len()-1}}}}}});
-        let result=http.post("http://127.0.0.1:11434/api/chat").json(&json!({
- "model":model,"stream":false,"format":schema,"options":{"temperature":0,"num_ctx":8192,"num_predict":3200},
- "messages":[{"role":"system","content":include_str!("../prompts/wiki.md").trim()},{"role":"user","content":json!({"existing":known.iter().take(60).collect::<Vec<_>>(),"source":source}).to_string()}]
- })).send().await.map_err(|_|MODEL)?.error_for_status().map_err(|_|MODEL)?.json::<Value>().await.map_err(|_|ERROR)?;
-        for entry in parse(result["message"]["content"].as_str().ok_or(ERROR)?, &lines)? {
+        let system = if client.local() {
+            base_system
+        } else {
+            &remote_system
+        };
+        let raw = client.generate(system, &user, Some(schema), 3200).await?;
+        for entry in parse(&raw, &lines)? {
             if !known.contains(&entry.title) {
                 known.insert(0, entry.title.clone())
             }
@@ -346,35 +364,155 @@ async fn compile(model: &str, text: &str, mut known: Vec<String>) -> Result<Vec<
     Ok(entries)
 }
 
+// The frontend serializes jobs. A synchronous cancel can arrive before
+// the asynchronous command registers, so retain its unique attempt ID.
+enum Job {
+    Idle,
+    Cancelled(String),
+    Running(String, tokio::sync::oneshot::Sender<()>),
+}
+impl Job {
+    fn start(&mut self, token: &str) -> Result<tokio::sync::oneshot::Receiver<()>> {
+        match self {
+            Self::Cancelled(id) if id == token => return Err("wikiCancelled"),
+            Self::Running(..) => return Err(ERROR),
+            _ => {}
+        }
+        let (send, recv) = tokio::sync::oneshot::channel();
+        *self = Self::Running(token.to_owned(), send);
+        Ok(recv)
+    }
+
+    fn cancel(&mut self, token: String) {
+        if matches!(self, Self::Running(id, _) if id != &token) {
+            return;
+        }
+        if let Self::Running(_, send) = std::mem::replace(self, Self::Cancelled(token)) {
+            let _ = send.send(());
+        }
+    }
+
+    fn finish(&mut self, token: &str) -> Result<()> {
+        if !matches!(self, Self::Running(id, _) if id == token) {
+            return Err("wikiCancelled");
+        }
+        *self = Self::Idle;
+        Ok(())
+    }
+}
+static ACTIVE: std::sync::Mutex<Job> = std::sync::Mutex::new(Job::Idle);
+
+#[tauri::command]
+pub fn cancel_wiki(window: WebviewWindow, token: String) -> Result<()> {
+    if window.label() != "main" {
+        return Err(ERROR);
+    }
+    ACTIVE.lock().map_err(|_| ERROR)?.cancel(token);
+    Ok(())
+}
+
+fn context(
+    db: &Connection,
+    profile: &Profile,
+    approved_base: Option<&str>,
+) -> Result<Vec<Contribution>> {
+    if profile.local() {
+        return list(db);
+    }
+    if approved_base != Some(profile.base.as_str()) {
+        return Err(ERROR);
+    }
+    // Do not even load historical titles or excerpts for remote processing.
+    Ok(Vec::new())
+}
+
 #[tauri::command]
 pub async fn index_wiki(
     window: WebviewWindow,
     storage: State<'_, Storage>,
     id: String,
-    model: String,
+    profile: Profile,
+    approved_base: Option<String>,
+    token: String,
 ) -> Result<()> {
-    let previous = with_db(&window, &storage, list)?;
-    if previous.iter().any(|p| p.source == id) {
-        return Ok(());
-    }
-    let mut known = Vec::new();
-    for entry in previous.iter().flat_map(|p| &p.entries) {
-        if !known.contains(&entry.title) {
-            known.push(entry.title.clone())
+    profile.validate().map_err(|_| MODEL)?;
+    let input = with_db(&window, &storage, |db| {
+        if db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM wiki WHERE source=?)",
+                [&id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|_| ERROR)?
+        {
+            return Ok(None);
         }
-    }
-    let (kind, body) = with_db(&window, &storage, |db| data(db, &id))?;
-    let text = tokio::time::timeout(Duration::from_secs(180), extract(&kind, body))
-        .await
-        .map_err(|_| EMPTY)??;
-    let mut entries = compile(&model, &text, known).await?;
-    synthesize(&model, &id, &previous, &mut entries).await?;
-    with_db(&window, &storage, |db| commit(db, &id, &model, &entries))
+        let previous = context(db, &profile, approved_base.as_deref())?;
+        Ok(Some((previous, data(db, &id)?)))
+    })?;
+    let Some((previous, (kind, body))) = input else {
+        return Ok(());
+    };
+    let cancelled = ACTIVE.lock().map_err(|_| ERROR)?.start(&token)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(900);
+    let process = async {
+        let mut known = Vec::new();
+        for entry in previous.iter().flat_map(|p| &p.entries) {
+            if !known.contains(&entry.title) {
+                known.push(entry.title.clone());
+            }
+            if known.len() == 60 {
+                break;
+            }
+        }
+        let text = tokio::time::timeout(Duration::from_secs(180), extract(&kind, body))
+            .await
+            .map_err(|_| EMPTY)??;
+        let mut client = Completion::new(&profile).await?;
+        let entries = compile(&mut client, &text, known).await?;
+        Ok::<_, &'static str>((client, entries))
+    };
+    let finish = async {
+        let (mut client, mut entries) = tokio::time::timeout_at(deadline, process)
+            .await
+            .map_err(|_| "timedOut")??;
+        // Optional overviews have a separate budget. Keep completed topics if
+        // Ollama goes away or a later synthesis times out.
+        let _ = tokio::time::timeout_at(
+            deadline.min(tokio::time::Instant::now() + Duration::from_secs(120)),
+            synthesize(&mut client, &id, &previous, &mut entries),
+        )
+        .await;
+        Ok(entries)
+    };
+    let result: Result<Vec<Entry>> = tokio::select! {
+        biased;
+        _ = cancelled => return Err("wikiCancelled"),
+        result = finish => result,
+    };
+    ACTIVE.lock().map_err(|_| ERROR)?.finish(&token)?;
+    let entries = result?;
+    with_db(&window, &storage, |db| {
+        commit(db, &id, &profile.model, &entries)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancel_before_start_or_commit_never_affects_the_next_attempt() {
+        let mut job = Job::Idle;
+        job.cancel("early".into());
+        assert!(matches!(job.start("early"), Err("wikiCancelled")));
+        let mut signal = job.start("running").unwrap();
+        job.cancel("running".into());
+        assert_eq!(signal.try_recv(), Ok(()));
+        assert!(job.finish("running").is_err());
+        let _retry = job.start("retry").unwrap();
+        job.cancel("running".into());
+        assert!(job.finish("retry").is_ok());
+    }
     #[test]
     fn only_real_evidence() {
         let lines = vec!["The route is open".to_owned()];
@@ -383,6 +521,39 @@ mod tests {
         assert!(parse(&good.replace(":0", ":2"), &lines).is_err());
         assert!(sections("  ").is_err());
         assert!(sections(&"行".repeat(90000)).is_err());
+    }
+    #[test]
+    fn remote_context_requires_matching_approval_and_excludes_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::storage::open(dir.path()).unwrap();
+        db.execute(
+            "INSERT INTO materials VALUES ('x','file.md','text',X'61')",
+            [],
+        )
+        .unwrap();
+        let entries = parse(
+            r#"{"topics":[{"title":"Private","summary":"Private","evidence":0}]}"#,
+            &["secret".into()],
+        )
+        .unwrap();
+        commit(&db, "x", "local", &entries).unwrap();
+        let mut profile = Profile {
+            provider: "custom".into(),
+            base: "https://example.com/v1".into(),
+            model: "test".into(),
+            session_only: true,
+        };
+        assert!(context(&db, &profile, None).is_err());
+        assert!(context(&db, &profile, Some("https://other.example")).is_err());
+        assert!(context(&db, &profile, Some(&profile.base))
+            .unwrap()
+            .is_empty());
+        profile.provider = "ollama".into();
+        profile.base = crate::providers::LOCAL.into();
+        assert_eq!(
+            context(&db, &profile, None).unwrap()[0].entries[0].quote,
+            "secret"
+        );
     }
     #[test]
     fn persistent_idempotent_cascade() {
@@ -428,11 +599,30 @@ mod tests {
         assert!(list(&db).unwrap().is_empty());
         assert!(commit(&db, "x", "late", &entries).is_err());
     }
+    #[test]
+    fn parses_fenced_and_wrapped_json_from_cloud_models() {
+        let lines = vec!["SQLite chosen for Atlas".to_owned()];
+        let fenced = "```json\n{\"topics\":[{\"title\":\"Atlas\",\"summary\":\"Uses SQLite\",\"evidence\":0}]}\n```";
+        let parsed = parse(fenced, &lines).unwrap();
+        assert_eq!(parsed[0].title, "Atlas");
+        assert_eq!(parsed[0].quote, lines[0]);
+
+        let wrapped = "Here is the JSON:\n{\"topics\":[{\"title\":\"Atlas\",\"summary\":\"Uses SQLite\",\"evidence\":0}]}";
+        assert_eq!(parse(wrapped, &lines).unwrap()[0].title, "Atlas");
+    }
+
     #[tokio::test]
     #[ignore = "requires local Ollama"]
     async fn local_wiki() {
+        let profile = Profile {
+            provider: "ollama".into(),
+            base: crate::providers::LOCAL.into(),
+            model: "qwen2.5:7b".into(),
+            session_only: false,
+        };
+        let mut client = Completion::new(&profile).await.unwrap();
         let entries = compile(
-            "qwen2.5:7b",
+            &mut client,
             "海岸徒步：周六上午海滨步道关闭，下午两点恢复开放。\n轮渡：风大时停航。",
             vec!["海岸徒步".into()],
         )
@@ -444,7 +634,7 @@ mod tests {
         )
         .unwrap();
         synthesize(
-            "qwen2.5:7b",
+            &mut client,
             "b",
             &[Contribution {
                 source: "a".into(),

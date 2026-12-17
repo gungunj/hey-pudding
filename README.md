@@ -17,7 +17,7 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 
 | Area | Status | Details |
 | --- | --- | --- |
-| **Local LLM Wiki & OCR** | Working | Drop Markdown, TXT, PDF, PNG, or JPEG (up to 16 MiB). Extracts text via macOS PDFKit and Vision OCR. Ollama locally proposes topics, merges pages, builds backlinks/cross-doc overviews, and supports one-click **Undo indexing**. |
+| **Wiki & OCR** | Cloud verification pending | PDFKit and Vision extract text locally. Ollama indexes automatically. OpenAI, DeepSeek and custom compatible endpoints default to per-document confirmation. Topics, backlinks, citations and undo stay local. |
 | **Chat-to-Notes & Traceability** | Working | Save any reply into local Markdown notes (`notes/`) with line-by-line diff review, source provenance, and `Cmd+K` search across notes and history. |
 | **Context Retrieval & Audit** | Working | Ollama defaults to automatic retrieval. Cloud profiles default to manual selection and offer optional automatic lookup with inline review. |
 | **Desktop Companion & Quick Chat** | Working | Floating macOS companion, menu bar controls, `Esc` to dismiss, `⌘N` new chat, `⌘,` settings. Activity tracking is **off**. |
@@ -33,7 +33,7 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 - Xcode Command Line Tools
 - Stable Rust
 - Node.js 22.19+ and `pnpm` 10
-- [Ollama](https://ollama.com/) with a local chat model (verified with `ollama pull qwen2.5:7b`), or use the built-in **Local demo** mode without a model
+- Optional model setup. Install [Ollama](https://ollama.com/) and run `ollama pull qwen2.5:7b`, or configure a cloud provider in Settings. **Local demo** works without a model.
 
 ### Start development build
 
@@ -52,7 +52,7 @@ The debug build is output at `src-tauri/target/debug/bundle/macos/Pudding.app`.
 
 ### Core workflows to try
 
-1. **Local LLM Wiki**: Open **Library** (`Cmd+K`), drop a PDF, Markdown file, or screenshot, and let Ollama extract topics with backlinks and cross-doc overviews. Click any citation to inspect the original source, edit pages with revision history, or click **Undo indexing** to revert cleanly.
+1. **Capture and index**. Open **Library → Documents** and drop a sample PDF, Markdown file or screenshot. Ollama indexes automatically. For a cloud model, choose **Add to Wiki** and check the file, model and destination before sending. Inspect the original via a citation or choose **Undo indexing** to remove the contribution.
 2. **Chat-to-Notes**: Under any chat reply, choose **Add to notes** to create or append to a Markdown note. Switch to **Changes** to review a line-by-line diff before saving, and use **Turn context** to jump back to cited messages.
 3. **Next-day recall**: Send *"I'm thinking of going to the coast this weekend. The route is undecided."* Confirm the dates, quit and reopen the app, press `⌘N`, and ask *"What did we leave open yesterday?"* Select **Original message** to locate the source, reschedule with a new date, or say *"Forget this trip"* to clear the memory while keeping your chat and notes.
 
@@ -60,9 +60,16 @@ The debug build is output at `src-tauri/target/debug/bundle/macos/Pudding.app`.
 
 Local rules read user statements from completed turns. Short statements and explicit labels such as “Decision:”, “Task:” and “Preference:” work best. Rules can miss or misclassify statements. Old chats are never backfilled. Forgetting removes the memory and links while preserving original chats, historical answers and notes. Deleting a chat removes memories sourced from that chat. Event dates help retrieval and do not trigger reminders.
 
+### Wiki indexing and cloud permissions
+
+- **Local processing**. Ollama automatically indexes individual files, archived web pages and notes added to Sources. It can use earlier titles and excerpts to write cross-document overviews. If an overview fails or times out, completed topics are preserved.
+- **Confirm each document (default for cloud models)**. Imports first create read-only copies. For notes, choose **Save to Sources**, then **Documents → Add to Wiki**. Canceling the confirmation sends nothing. Each request includes indexing instructions, text extracted from this document and any topics generated from earlier chunks of the same document. Historical titles, excerpts and cross-document overviews stay local. Pudding merges matching titles on the Mac.
+- **Optional automatic indexing**. In **Settings → Cloud Wiki indexing**, select **Automatically send new imports** and save. Future file imports, archived web pages and notes you add to Sources go directly to the configured model. Charges may apply. Editing the model ID or custom base URL resets this choice. Connecting or refreshing a vault never triggers indexing.
+- **Cancel and retry**. Each document has a limit of 32 chunks and 15 minutes, including up to 2 minutes for local overviews. In **Documents**, cancel queued or running jobs and retry failures. Canceling or undoing cannot retract content already sent to a provider. Archiving a URL still contacts the original website.
+
 ### Read-only Obsidian vault (first V0.4 increment)
 
-In the desktop app, choose **Library → Documents → Connect folder** and select a vault or subfolder. Pudding stores its location and Markdown copies in the workspace SQLite database. Search by relative path and inspect the text. Connecting and refreshing never call a model. With Ollama selected, add individual notes to the Wiki or undo their contributions.
+In the desktop app, choose **Library → Documents → Connect folder** and select a vault or subfolder. Pudding stores its location and Markdown copies in the workspace SQLite database. Search by relative path and inspect the text. Connecting and refreshing never call a model. Add individual notes to the Wiki or undo their contributions.
 
 - Connect one folder at a time. Refresh manually for additions, edits and deletions. Moving or changing a note withdraws the previous version’s Wiki contributions. Unchanged notes retain their results. A failed read preserves the last snapshot.
 - Only nonempty UTF-8 `.md` and `.markdown` files are included. Hidden entries, symbolic links, multiply linked files and `Pudding/` subfolders are skipped. Limits are 16 MiB per file, 128 MiB total and 5,000 notes. Choose a smaller subfolder if the total exceeds either limit.
@@ -79,8 +86,8 @@ For each provider, start a fresh chat and ask for a short poem. Verify that a si
 ## Architecture & privacy boundaries
 
 - **No local agent daemon**: [Pi Agent Core](src/agent/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](src-tauri/src/agent/mod.rs) prepares context and the [provider layer](src-tauri/src/providers/mod.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
-- **No silent cloud uploads**: Local documents are never automatically sent to cloud models. Remote previews expire after 5 minutes; canceling sends nothing.
-- **Request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
+- **Cloud permissions**. Automatic chat retrieval and cloud Wiki indexing have separate controls. Chat previews expire after 5 minutes. Canceling the preview sends nothing. Wiki indexing defaults to per-document confirmation.
+- **Chat request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
 - **Current document limits**: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 processing chunks.
 
 <details>
@@ -94,6 +101,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 
 # Optional live streaming test (requires local Ollama + qwen2.5:7b)
 cargo test --manifest-path src-tauri/Cargo.toml local_stream -- --ignored
+cargo test --manifest-path src-tauri/Cargo.toml local_wiki -- --ignored
 ```
 
 </details>

@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
+import { automaticWiki, retireWikiProfile, wikiEnabled } from "./wikiPolicy";
+import type { Profile } from "../agent/models";
 
 export type Revision = {
   page: string;
@@ -67,7 +69,8 @@ export function formatWikiMarkdown(
       lines.push("## Overview", "", page.overview.text.trim(), "");
     }
     for (const claim of page.claims) {
-      const sourceName = files.get(claim.source)?.name ?? claim.source.slice(0, 8);
+      const sourceName =
+        files.get(claim.source)?.name ?? claim.source.slice(0, 8);
       lines.push(`### ${sourceName}`, "", claim.summary.trim(), "");
       if (claim.article?.trim()) {
         lines.push(claim.article.trim(), "");
@@ -77,7 +80,8 @@ export function formatWikiMarkdown(
   if (page.claims.length) {
     lines.push("## Sources & Excerpts", "");
     for (const claim of page.claims) {
-      const sourceName = files.get(claim.source)?.name ?? claim.source.slice(0, 8);
+      const sourceName =
+        files.get(claim.source)?.name ?? claim.source.slice(0, 8);
       lines.push(
         `- **${sourceName}**: ${claim.summary.trim()}`,
         `  > ${claim.quote.replaceAll("\n", "\n  > ")}`,
@@ -208,31 +212,96 @@ export async function refreshWiki() {
 }
 // Serialize ingestion so each document sees the topics from its predecessor.
 let queue = Promise.resolve();
-export function updateWiki(id: string, model: string, undo = false) {
+const jobs = new Map<
+  string,
+  { token: string; profile: Profile; cancelled: boolean; running: boolean }
+>();
+
+export function cancelWiki(id: string) {
+  const job = jobs.get(id);
+  if (!job || job.cancelled) return;
+  job.cancelled = true;
+  if (job.running)
+    void invoke("cancel_wiki", { token: job.token }).catch(() => {
+      job.cancelled = false;
+      useWiki.setState((s) => ({ errors: { ...s.errors, [id]: "wikiError" } }));
+    });
+  else {
+    jobs.delete(id);
+    useWiki.setState((s) => ({ pending: s.pending.filter((p) => p !== id) }));
+  }
+}
+
+export function retireWikiJobs(profile: Profile) {
+  retireWikiProfile(profile);
+  for (const [id, job] of jobs) {
+    if (job.profile === profile && profile.provider !== "ollama")
+      cancelWiki(id);
+  }
+}
+
+export function updateWiki(
+  id: string,
+  profile?: Profile,
+  action: "auto" | "confirmed" | "undo" = "auto",
+) {
+  const undo = action === "undo";
   const state = useWiki.getState();
   if (
     state.pending.includes(id) ||
-    (!undo && state.records.some((r) => r.source === id))
+    (!undo && state.records.some((r) => r.source === id)) ||
+    (!undo && !wikiEnabled(profile)) ||
+    (action === "auto" && !automaticWiki(profile))
   )
     return;
   useWiki.setState({
     pending: [...state.pending, id],
     errors: { ...state.errors, [id]: "" },
   });
+  const job =
+    !undo && profile
+      ? {
+          token: crypto.randomUUID(),
+          profile,
+          cancelled: false,
+          running: false,
+        }
+      : undefined;
+  if (job) jobs.set(id, job);
   queue = queue.then(async () => {
+    if (job?.cancelled) return;
     try {
       if (undo) await invoke("undo_wiki", { id });
-      else await invoke("index_wiki", { id, model });
+      else if (job) {
+        job.running = true;
+        await invoke("index_wiki", {
+          id,
+          profile,
+          token: job.token,
+          approvedBase:
+            job.profile.provider === "ollama" ? null : job.profile.base,
+        });
+        jobs.delete(id);
+      }
       await refreshWiki();
       useWiki.setState({ last: undo ? undefined : id });
     } catch (error) {
+      if (error === "wikiCancelled") return;
       const message =
         typeof error === "string" &&
-        ["wikiModel", "wikiLong", "wikiUnreadable"].includes(error)
+        [
+          "wikiModel",
+          "timedOut",
+          "wikiLong",
+          "wikiUnreadable",
+          "sessionKeyMissing",
+          "keyError",
+        ].includes(error)
           ? error
           : "wikiError";
       useWiki.setState((s) => ({ errors: { ...s.errors, [id]: message } }));
     } finally {
+      jobs.delete(id);
       useWiki.setState((s) => ({ pending: s.pending.filter((p) => p !== id) }));
     }
   });

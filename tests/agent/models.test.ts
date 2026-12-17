@@ -450,3 +450,12 @@ it("rejects a replacement with identical text during cloud review", async () => 
   expect(useModel.getState().error?.code).toBe("referenceError");
   expect(invoke.mock.calls.map(([name]) => name)).not.toContain("run_turn");
 });
+
+it("saves cloud indexing separately from chat retrieval and other providers", async () => {
+  await saveProfile({ ...loadProfile("openai"), autoWiki: true }, "");
+  expect(loadProfile("openai").autoWiki).toBe(true);
+  expect(loadProfile("openai").autoRefs).toBe(false);
+  expect(loadProfile("deepseek").autoWiki).toBeFalsy();
+  await saveProfile({ ...loadProfile("openai"), autoWiki: false }, "");
+  expect(loadProfile("openai").autoWiki).toBe(false);
+});

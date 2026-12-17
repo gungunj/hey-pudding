@@ -16,7 +16,9 @@ import {
   type Material,
 } from "./Materials";
 import { listNotes, type Note } from "../notes/notes";
-import { useWiki, refreshWiki, updateWiki } from "./wiki";
+import type { Profile } from "../agent/models";
+import { automaticWiki } from "./wikiPolicy";
+import { cancelWiki, useWiki, refreshWiki, updateWiki } from "./wiki";
 import { Wiki, type WikiControls } from "./WikiPanel";
 import { VaultPanel, useVault } from "./VaultPanel";
 import "./library.css";
@@ -24,17 +26,18 @@ import "./library.css";
 export type LibraryControls = { focusSearch(): void; escape(): boolean };
 export default function Library({
   ref,
-  model,
+  profile,
   menu,
   notes,
   edit,
 }: {
   ref?: React.Ref<LibraryControls>;
-  model: string;
+  profile?: Profile;
   menu: () => void;
   notes: () => void;
   edit: (note: Note) => void;
 }) {
+  const activeModel = profile?.model?.trim() ?? "";
   const { t } = useTranslation();
   const [view, setView] = useState<"wiki" | "graph">("wiki");
   const [showDocuments, setShowDocuments] = useState(false);
@@ -59,11 +62,12 @@ export default function Library({
     setFilter(text);
     setVisibleCount(100);
   }
+  const [outbound, setOutbound] = useState<Material>();
   const [undo, confirmUndo] = useState<Material>();
   const confirmation = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (undo) confirmation.current?.showModal();
-  }, [undo]);
+    if (undo || outbound) confirmation.current?.showModal();
+  }, [undo, outbound]);
   useImperativeHandle(ref, () => ({
     focusSearch() {
       if (tab === "documents") {
@@ -137,13 +141,40 @@ export default function Library({
       done={(id, rows) => {
         setMaterials(rows);
         filterFiles("");
-        if (model) void updateWiki(id, model);
+        if (automaticWiki(profile)) void updateWiki(id, profile);
         else setTab("documents");
       }}
     />
   );
   return (
     <div className="library">
+      {outbound && profile && (
+        <dialog
+          className="notes lib-confirm"
+          ref={confirmation}
+          aria-labelledby="wiki-review"
+          onCancel={() => setOutbound(undefined)}
+        >
+          <h2 id="wiki-review">{t("wikiCloud")}</h2>
+          <p>{outbound.name}</p>
+          <p>
+            {t("wikiConfirm", { base: profile.base, model: profile.model })}
+          </p>
+          <footer>
+            <button onClick={() => setOutbound(undefined)}>
+              {t("cancel")}
+            </button>
+            <button
+              onClick={() => {
+                void updateWiki(outbound.id, profile, "confirmed");
+                setOutbound(undefined);
+              }}
+            >
+              {t("sendCloudWiki")}
+            </button>
+          </footer>
+        </dialog>
+      )}
       {undo && (
         <dialog
           aria-label={t("wikiUndo")}
@@ -159,7 +190,7 @@ export default function Library({
             </button>
             <button
               onClick={() => {
-                void updateWiki(undo.id, model, true);
+                void updateWiki(undo.id, profile, "undo");
                 confirmUndo(undefined);
               }}
             >
@@ -201,7 +232,12 @@ export default function Library({
         {pending.length ? (
           <span role="status">
             <LoaderCircle size={14} />
-            {t("wikiWorking")} · {current?.name}
+            {t("wikiWorking")} · {current?.name} ({pending.length})
+            {!indexedIds.has(pending[0]) && (
+              <button onClick={() => cancelWiki(pending[0])}>
+                {t("cancel")}
+              </button>
+            )}
           </span>
         ) : failed || error ? (
           <button role="alert" onClick={load}>
@@ -236,8 +272,12 @@ export default function Library({
               {t("wikiUndo")}
             </button>
           </span>
-        ) : model ? (
-          t("wikiIntro", { model })
+        ) : activeModel && !automaticWiki(profile) ? (
+          t("wikiManualHint")
+        ) : activeModel ? (
+          t(profile?.provider === "ollama" ? "wikiIntro" : "wikiAutoHint", {
+            model: activeModel,
+          })
         ) : (
           t("wikiOffline")
         )}
@@ -303,16 +343,26 @@ export default function Library({
                     </button>
                   )}
                   <button
-                    disabled={vaultBusy || waiting || (!model && !indexed)}
+                    disabled={
+                      vaultBusy ||
+                      (waiting && indexed) ||
+                      (!waiting && !activeModel && !indexed)
+                    }
                     onClick={() =>
-                      indexed
-                        ? confirmUndo(file)
-                        : void updateWiki(file.id, model)
+                      waiting
+                        ? cancelWiki(file.id)
+                        : indexed
+                          ? confirmUndo(file)
+                          : profile?.provider === "ollama"
+                            ? void updateWiki(file.id, profile)
+                            : setOutbound(file)
                     }
                   >
                     {t(
                       waiting
-                        ? "wikiQueued"
+                        ? indexed
+                          ? "wikiQueued"
+                          : "cancel"
                         : indexed
                           ? "wikiUndo"
                           : errors[file.id]

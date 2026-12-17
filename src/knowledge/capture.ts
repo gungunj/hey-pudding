@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { automaticWiki } from "./wikiPolicy";
+import type { Profile } from "../agent/models";
 import { updateWiki } from "./wiki";
 
 export type DropPayload =
@@ -58,7 +60,7 @@ export async function readDropPayload(
 
 export async function capturePayload(
   payload: DropPayload,
-  wikiModel?: string,
+  wikiProfile?: Profile,
 ): Promise<CapturedItem> {
   let result: CapturedItem;
   if (payload.kind === "url") {
@@ -70,6 +72,8 @@ export async function capturePayload(
     });
     result = { id, name: payload.name };
   }
-  if (wikiModel) void updateWiki(result.id, wikiModel);
+  if (automaticWiki(wikiProfile)) {
+    void updateWiki(result.id, wikiProfile);
+  }
   return result;
 }
