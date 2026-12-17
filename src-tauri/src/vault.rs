@@ -800,8 +800,12 @@ mod tests {
         assert_eq!(fs::read_to_string(&original).unwrap(), "untouched");
 
         // Idempotent retry reports unchanged.
-        let (retry, _) =
-            write_exports_to_disk(&current, &load_exports(&db).unwrap(), &[page1.clone()]).unwrap();
+        let (retry, _) = write_exports_to_disk(
+            &current,
+            &load_exports(&db).unwrap(),
+            std::slice::from_ref(&page1),
+        )
+        .unwrap();
         assert_eq!(retry.unchanged, 1);
         assert_eq!(retry.written, 0);
 
