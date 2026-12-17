@@ -5,3 +5,7 @@ src-tauri/gen/
 .DS_Store
 .env*
 src-tauri/binaries/
+
+# Local design drafts and visual review notes
+/docs-local/
+/design-qa.md
