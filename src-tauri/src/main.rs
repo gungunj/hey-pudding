@@ -72,6 +72,19 @@ fn open_surface(app: AppHandle, quick: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn forward_pet_drop(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    if window.label() != "pet" {
+        return Err("forbidden".into());
+    }
+    let main = app.get_webview_window("main").ok_or("missing main")?;
+    main.emit("pet-drop", payload).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn configure_menu(app: AppHandle, labels: [String; 5]) -> Result<(), String> {
     let build = || -> tauri::Result<()> {
         let menu = Menu::new(&app)?;
@@ -144,6 +157,7 @@ fn main() {
             vault::undo_vault_exports,
             materials::choose_material,
             materials::import_material,
+            materials::import_url,
             materials::list_materials,
             materials::read_material,
             materials::remove_material,
@@ -151,6 +165,7 @@ fn main() {
             notes::save_note,
             storage::save_workspace,
             open_surface,
+            forward_pet_drop,
             configure_menu,
             providers::configure_model,
             harness::prepare_turn,

@@ -4,12 +4,22 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::{net::IpAddr, time::Duration};
 use tauri::{State, WebviewWindow};
 
 const ERROR: &str = "materialError";
 const INVALID: &str = "materialInvalid";
+const URL_INVALID: &str = "urlInvalid";
+const URL_FETCH: &str = "urlFetchError";
 const LIMIT: usize = 16 * 1024 * 1024;
+const WEB_LIMIT: usize = 2 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Serialize)]
+pub struct ImportedUrl {
+    id: String,
+    name: String,
+}
 
 #[derive(Serialize)]
 pub struct Material {
@@ -176,6 +186,258 @@ pub async fn import_material(
     with_db(&window, &storage, |db| insert(db, &name, &bytes))
 }
 
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || (a == 100 && (64..=127).contains(&b))
+                || a == 0)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+fn validate_public_url(raw: &str) -> Result<reqwest::Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err(URL_INVALID);
+    }
+    let url = reqwest::Url::parse(trimmed).map_err(|_| URL_INVALID)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(URL_INVALID);
+    }
+    let host = url.host_str().ok_or(URL_INVALID)?.to_ascii_lowercase();
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return Err(URL_INVALID);
+    }
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err(URL_INVALID);
+        }
+    }
+    Ok(url)
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+}
+
+fn strip_tag_block(html: &str, tag: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0;
+    while let Some(start) = lower[cursor..].find(&open) {
+        let abs_start = cursor + start;
+        out.push_str(&html[cursor..abs_start]);
+        if let Some(end) = lower[abs_start..].find(&close) {
+            cursor = abs_start + end + close.len();
+        } else {
+            cursor = html.len();
+            break;
+        }
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
+fn extract_html_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let open_end = lower[start..].find('>')? + start + 1;
+    let close = lower[open_end..].find("</title>")? + open_end;
+    let cleaned = decode_entities(&html[open_end..close])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn html_to_text(html: &str) -> String {
+    let mut cleaned = html.to_owned();
+    for tag in ["script", "style", "noscript", "svg", "nav", "footer"] {
+        cleaned = strip_tag_block(&cleaned, tag);
+    }
+    let mut out = String::with_capacity(cleaned.len() / 2);
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in cleaned.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+        } else if ch == '>' && in_tag {
+            in_tag = false;
+            let name = tag_buf
+                .trim_start_matches('/')
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                name.as_str(),
+                "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "article" | "section" | "blockquote" | "pre"
+            ) {
+                out.push('\n');
+            }
+        } else if in_tag {
+            tag_buf.push(ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    let decoded = decode_entities(&out);
+    let mut lines = Vec::new();
+    for line in decoded.lines() {
+        let compact = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !compact.is_empty() {
+            lines.push(compact);
+        }
+    }
+    lines.join("\n\n")
+}
+
+fn sanitize_web_filename(title: &str, fallback_host: &str) -> String {
+    let mut stem = String::new();
+    for ch in title.chars() {
+        let bad = matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || ch.is_control();
+        stem.push(if bad { '-' } else { ch });
+        if stem.chars().count() >= 64 {
+            break;
+        }
+    }
+    let clean = stem.trim().trim_matches('.');
+    let base = if clean.is_empty() {
+        fallback_host
+    } else {
+        clean
+    };
+    format!("{base}.md")
+}
+
+fn extract_web_document(
+    url: &reqwest::Url,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(String, Vec<u8>)> {
+    if body.is_empty() || body.len() > WEB_LIMIT || body.contains(&0) {
+        return Err(URL_FETCH);
+    }
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let is_html = mime.is_empty() || mime == "text/html" || mime == "application/xhtml+xml";
+    let is_text = mime == "text/plain" || mime == "text/markdown";
+    if !is_html && !is_text {
+        return Err(URL_FETCH);
+    }
+    let raw = String::from_utf8_lossy(body);
+    let host = url.host_str().unwrap_or("web-page");
+    let (title, content) = if is_html {
+        (
+            extract_html_title(&raw).unwrap_or_else(|| host.to_owned()),
+            html_to_text(&raw),
+        )
+    } else {
+        (host.to_owned(), raw.trim().to_owned())
+    };
+    if content.trim().is_empty() {
+        return Err(URL_FETCH);
+    }
+    let truncated: String = content.chars().take(60_000).collect();
+    let markdown = format!("# {title}\n\nSource URL: {url}\n\n{truncated}\n");
+    let filename = sanitize_web_filename(&title, host);
+    Ok((filename, markdown.into_bytes()))
+}
+
+#[tauri::command]
+pub async fn import_url(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+    url: String,
+) -> Result<ImportedUrl> {
+    if window.label() != "main" {
+        return Err(ERROR);
+    }
+    let parsed = validate_public_url(&url)?;
+    let host = parsed.host_str().ok_or(URL_INVALID)?;
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addrs: Vec<_> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| URL_FETCH)?
+        .collect();
+    if addrs.is_empty() || addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+        return Err(URL_INVALID);
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .user_agent("Pudding/0.3 (Local Reader)")
+        .build()
+        .map_err(|_| URL_FETCH)?;
+    let mut response = client
+        .get(parsed.clone())
+        .send()
+        .await
+        .map_err(|_| URL_FETCH)?
+        .error_for_status()
+        .map_err(|_| URL_FETCH)?;
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| URL_FETCH)? {
+        if body.len() + chunk.len() > WEB_LIMIT {
+            return Err(URL_FETCH);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let (name, bytes) = extract_web_document(&parsed, &content_type, &body)?;
+    let id = with_db(&window, &storage, |db| insert(db, &name, &bytes))?;
+    Ok(ImportedUrl { id, name })
+}
+
 #[tauri::command]
 pub async fn list_materials(
     window: WebviewWindow,
@@ -301,5 +563,32 @@ mod tests {
         assert_eq!(insert(&db, "bad.svg", b"<svg/>"), Err(INVALID));
         assert!(insert(&db, "test.png", b"\x89PNG\r\n\x1a\nexample").is_ok());
         assert!(insert(&db, "test.pdf", b"%PDF-1.7").is_ok());
+    }
+    #[test]
+    fn url_validation_blocks_private_and_local_targets() {
+        assert!(validate_public_url("https://example.com/article").is_ok());
+        assert!(validate_public_url("http://127.0.0.1:8080/secret").is_err());
+        assert!(validate_public_url("http://localhost:11434/api").is_err());
+        assert!(validate_public_url("http://169.254.169.254/latest").is_err());
+        assert!(validate_public_url("http://10.0.0.1/admin").is_err());
+        assert!(validate_public_url("file:///etc/passwd").is_err());
+        assert!(validate_public_url("https://user:pass@example.com").is_err());
+        assert!(!is_public_ip("192.168.1.1".parse().unwrap()));
+        assert!(!is_public_ip("::1".parse().unwrap()));
+        assert!(is_public_ip("93.184.216.34".parse().unwrap()));
+    }
+    #[test]
+    fn html_extraction_preserves_title_source_url_and_strips_scripts() {
+        let url = validate_public_url("https://example.com/post").unwrap();
+        let html = br#"<html><head><title>Atlas &amp; SQLite</title><style>body{color:red}</style></head>
+        <body><nav>Menu</nav><article><h1>Heading</h1><p>Local first works.</p><script>alert(1)</script></article></body></html>"#;
+        let (name, bytes) = extract_web_document(&url, "text/html; charset=utf-8", html).unwrap();
+        assert_eq!(name, "Atlas & SQLite.md");
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("# Atlas & SQLite"));
+        assert!(text.contains("Source URL: https://example.com/post"));
+        assert!(text.contains("Local first works."));
+        assert!(!text.contains("alert(1)"));
+        assert!(!text.contains("color:red"));
     }
 }

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, Upload, LockKeyhole } from "lucide-react";
+import { FileText, Upload, LockKeyhole, Link2 } from "lucide-react";
 import { type Note } from "../notes/notes";
 
 export type Material = {
@@ -37,6 +37,26 @@ export function ImportMaterial({
 
   const [error, setError] = useState("");
   const [over, setOver] = useState(false);
+  const [url, setUrl] = useState("");
+  async function addUrl() {
+    const trimmed = url.trim();
+    if (busy || !trimmed) return;
+    setBusy(true);
+    setError("");
+    try {
+      const item = await invoke<{ id: string; name: string }>("import_url", {
+        url: trimmed,
+      });
+      setUrl("");
+      done(item.id, await catalog());
+    } catch (e) {
+      setError(
+        e === "urlInvalid" || e === "urlFetchError" ? e : "materialError",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function add(files?: FileList) {
     if (busy) return;
     const file = files?.[0];
@@ -95,6 +115,28 @@ export function ImportMaterial({
           {!compact && <small>{t("fileFormats")}</small>}
         </span>
       </button>
+      {!compact && (
+        <form
+          className="url-capture"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addUrl();
+          }}
+        >
+          <Link2 size={15} />
+          <input
+            type="url"
+            value={url}
+            disabled={busy}
+            aria-label={t("captureUrl")}
+            placeholder={t("urlPlaceholder")}
+            onChange={(e) => setUrl(e.target.value)}
+          />
+          <button type="submit" disabled={busy || !url.trim()}>
+            {t("captureUrl")}
+          </button>
+        </form>
+      )}
       {error && <p role="alert">{t(error)}</p>}
     </>
   );

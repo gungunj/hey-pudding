@@ -1,0 +1,90 @@
+name: Release macOS
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build macOS DMG & publish Release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify frontend tests
+        run: pnpm test
+
+      - name: Verify Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build macOS DMG
+        run: pnpm tauri build --bundles dmg
+
+      - name: Determine release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            NAME="Pudding ${TAG}"
+            PRERELEASE="false"
+          else
+            TAG="latest"
+            NAME="Pudding Latest (main)"
+            PRERELEASE="true"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f latest "${GITHUB_SHA}"
+            git push -f origin latest
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "name=${NAME}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.name }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          make_latest: ${{ steps.meta.outputs.prerelease == 'false' }}
+          body: |
+            ### macOS Installation (Apple Silicon)
+
+            1. Download the `.dmg` file below and drag **Pudding.app** into `/Applications`.
+            2. Because this open-source build is currently ad-hoc signed (not Apple notarized), if macOS Gatekeeper blocks the first launch, run:
+               ```bash
+               xattr -cr /Applications/Pudding.app
+               ```
+               and open Pudding again.
+          files: |
+            src-tauri/target/release/bundle/dmg/*.dmg

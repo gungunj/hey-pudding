@@ -19,5 +19,5 @@ export const statusLabel = {
   working: "thinking",
   waiting: "awaiting",
   writing: "writingNote",
-  study: "online",
+  study: "studying",
 } as const;

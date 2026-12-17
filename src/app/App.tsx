@@ -14,7 +14,8 @@ function readPose(): PuddingState {
   return value === "trip" ||
     value === "writing" ||
     value === "working" ||
-    value === "waiting"
+    value === "waiting" ||
+    value === "study"
     ? value
     : "idle";
 }
@@ -23,6 +24,7 @@ export function App() {
   const [petPose, setPetPose] = useState(readPose);
   const indexing = useWiki((s) => s.pending.length > 0);
   const [saving, setSaving] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const activity = useModel((s) =>
     s.run?.preview ? "waiting" : s.run ? "working" : undefined,
   );
@@ -55,9 +57,11 @@ export function App() {
       ? petPose
       : activity === "working"
         ? "working"
-        : saving || indexing
-          ? "writing"
-          : (activity ?? (confirmed ? "trip" : "idle"));
+        : capturing || indexing
+          ? "study"
+          : saving
+            ? "writing"
+            : (activity ?? (confirmed ? "trip" : "idle"));
   useEffect(() => {
     if (native && !pet) localStorage.setItem("pose", pose);
   }, [pose]);
@@ -69,6 +73,7 @@ export function App() {
         ) : (
           <MainWindow
             onSaving={setSaving}
+            onCapturing={setCapturing}
             paused={paused}
             toggle={() => {
               localStorage.setItem("paused", String(!paused));

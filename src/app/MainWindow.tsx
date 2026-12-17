@@ -13,6 +13,9 @@ import {
   ChevronRight,
   ArrowLeft,
   PanelLeft,
+  Inbox,
+  Undo2,
+  X,
 } from "lucide-react";
 import i18n from "../shared/i18n";
 import { useSession, chatTitle } from "../chat/session";
@@ -31,6 +34,12 @@ import { Markdown } from "../shared/Markdown";
 
 import type { Citation, Note } from "../notes/notes";
 import { distillChat } from "../notes/distill";
+import {
+  capturePayload,
+  readDropPayload,
+  type DropPayload,
+} from "../knowledge/capture";
+import { refreshWiki } from "../knowledge/wiki";
 import { useDisk } from "../chat/workspace";
 import type { Source } from "../memory/memory";
 
@@ -43,10 +52,12 @@ export function MainWindow({
   paused,
   toggle,
   onSaving,
+  onCapturing,
 }: {
   paused: boolean;
   toggle: () => void;
   onSaving: (busy: boolean) => void;
+  onCapturing: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
   const { chats, selected, select, start, remove, trip, memories } =
@@ -96,6 +107,44 @@ export function MainWindow({
   const { profile, run } = useModel();
   const [refs, setRefs] = useState<Reference[]>();
   useEffect(() => setRefs(undefined), [selected, profile]);
+  const [trayOver, setTrayOver] = useState(false);
+  const dragDepth = useRef(0);
+  const [captureNotice, setCaptureNotice] = useState<{
+    id?: string;
+    name?: string;
+    busy?: boolean;
+    error?: string;
+  }>();
+  const wikiModel = profile.provider === "ollama" ? profile.model : "";
+  const wikiModelRef = useRef(wikiModel);
+  wikiModelRef.current = wikiModel;
+  async function handleCapture(payload: DropPayload) {
+    if (!native) return;
+    onCapturing(true);
+    setCaptureNotice({ busy: true });
+    try {
+      const item = await capturePayload(payload, wikiModelRef.current);
+      setCaptureNotice({ id: item.id, name: item.name });
+    } catch (e) {
+      const error =
+        typeof e === "string" &&
+        ["urlInvalid", "urlFetchError", "materialInvalid"].includes(e)
+          ? e
+          : "materialError";
+      setCaptureNotice({ error });
+    } finally {
+      onCapturing(false);
+    }
+  }
+  useEffect(() => {
+    if (!win) return;
+    const listener = win.listen<DropPayload>("pet-drop", ({ payload }) => {
+      void handleCapture(payload);
+    });
+    return () => {
+      void listener.then((off) => off());
+    };
+  }, []);
   const pending = run?.chatId === active.id ? run : undefined;
   const [showSettings, setShowSettings] = useState(false);
   const [capabilities, setCapabilities] = useState(false);
@@ -265,7 +314,41 @@ export function MainWindow({
           navigate(true);
         }}
       />
-      <main>
+      <main
+        className={trayOver ? "main-drop-over" : undefined}
+        onDragEnter={(e) => {
+          if (library || !native) return;
+          e.preventDefault();
+          dragDepth.current += 1;
+          setTrayOver(true);
+        }}
+        onDragOver={(e) => {
+          if (library || !native) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(e) => {
+          if (library || !native) return;
+          e.preventDefault();
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (dragDepth.current === 0) setTrayOver(false);
+        }}
+        onDrop={(e) => {
+          if (library || !native) return;
+          e.preventDefault();
+          dragDepth.current = 0;
+          setTrayOver(false);
+          void readDropPayload(e.dataTransfer)
+            .then((payload) => {
+              if (payload) void handleCapture(payload);
+            })
+            .catch((err) =>
+              setCaptureNotice({
+                error: err === "materialInvalid" ? err : "materialError",
+              }),
+            );
+        }}
+      >
         {library ? (
           <Suspense fallback={<small>{t("library")}</small>}>
             <Library
@@ -512,7 +595,58 @@ export function MainWindow({
                       </article>
                     )}
                   </div>
+                  {captureNotice && (
+                    <div
+                      className="capture-bar"
+                      role={captureNotice.error ? "alert" : "status"}
+                    >
+                      <Inbox size={15} />
+                      <span className="truncate">
+                        {captureNotice.busy
+                          ? t("capturingSource")
+                          : captureNotice.error
+                            ? t(captureNotice.error)
+                            : t("capturedSource", {
+                                name: captureNotice.name,
+                              })}
+                      </span>
+                      {captureNotice.id && (
+                        <button
+                          onClick={() => {
+                            const id = captureNotice.id!;
+                            setCaptureNotice(undefined);
+                            void invoke("remove_material", { id }).then(() =>
+                              refreshWiki(),
+                            );
+                          }}
+                        >
+                          <Undo2 size={14} />
+                          {t("undoCapture")}
+                        </button>
+                      )}
+                      {!captureNotice.busy && (
+                        <button
+                          aria-label={t("close")}
+                          onClick={() => setCaptureNotice(undefined)}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {composer}
+                  {trayOver && (
+                    <div className="chat-tray" aria-live="polite">
+                      <Character still />
+                      <div className="chat-tray-dish">
+                        <Inbox size={20} />
+                        <div>
+                          <strong>{t("trayDrop")}</strong>
+                          <small>{t("chatTrayHint")}</small>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </section>
                 {point && !quick && point.chat === selected && (
                   <TurnPanel
@@ -540,7 +674,58 @@ export function MainWindow({
                       <ChevronRight />
                     </button>
                   )}
+                  {captureNotice && (
+                    <div
+                      className="capture-bar"
+                      role={captureNotice.error ? "alert" : "status"}
+                    >
+                      <Inbox size={15} />
+                      <span className="truncate">
+                        {captureNotice.busy
+                          ? t("capturingSource")
+                          : captureNotice.error
+                            ? t(captureNotice.error)
+                            : t("capturedSource", {
+                                name: captureNotice.name,
+                              })}
+                      </span>
+                      {captureNotice.id && (
+                        <button
+                          onClick={() => {
+                            const id = captureNotice.id!;
+                            setCaptureNotice(undefined);
+                            void invoke("remove_material", { id }).then(() =>
+                              refreshWiki(),
+                            );
+                          }}
+                        >
+                          <Undo2 size={14} />
+                          {t("undoCapture")}
+                        </button>
+                      )}
+                      {!captureNotice.busy && (
+                        <button
+                          aria-label={t("close")}
+                          onClick={() => setCaptureNotice(undefined)}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {composer}
+                  {trayOver && (
+                    <div className="chat-tray" aria-live="polite">
+                      <Character still />
+                      <div className="chat-tray-dish">
+                        <Inbox size={20} />
+                        <div>
+                          <strong>{t("trayDrop")}</strong>
+                          <small>{t("chatTrayHint")}</small>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="actions">
                     {(
                       [

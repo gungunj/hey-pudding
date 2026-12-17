@@ -15,8 +15,9 @@
       {
         "label": "pet",
         "title": "Pudding",
-        "width": 146,
-        "height": 132,
+        "width": 236,
+        "height": 144,
+        "dragDropEnabled": false,
         "transparent": true,
         "decorations": false,
         "shadow": false,
