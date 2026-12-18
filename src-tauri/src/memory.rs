@@ -18,20 +18,20 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
             if tx.query_row("SELECT revision FROM workspace", [], |r| r.get::<_, i64>(0))? != 0 {
                 return Err(INVALID);
             }
-            tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute_batch(include_str!("memory/migrations/001_schema.sql"))?;
         }
         1..=3 => (),
         v if v == crate::storage::CURRENT_SCHEMA_VERSION => return tx.commit(),
         _ => return Err(INVALID),
     }
     if version < 2 {
-        tx.execute_batch(include_str!("service.sql"))?;
+        tx.execute_batch(include_str!("memory/migrations/002_service.sql"))?;
     }
     if version < 3 {
-        tx.execute_batch(include_str!("chunks.sql"))?;
+        tx.execute_batch(include_str!("memory/migrations/003_chunks.sql"))?;
         chunks::backfill(&tx)?;
     }
-    tx.execute_batch(include_str!("mcp.sql"))?;
+    tx.execute_batch(include_str!("memory/migrations/004_mcp.sql"))?;
     tx.commit()
 }
 

@@ -5,10 +5,9 @@ use crate::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
-pub(crate) mod mcp;
 mod origin;
-mod query;
-mod write;
+pub(crate) mod query;
+pub(crate) mod write;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Error {
@@ -27,18 +26,18 @@ impl From<rusqlite::Error> for Error {
         }
     }
 }
-fn err(code: &'static str) -> Error {
+pub(crate) fn err(code: &'static str) -> Error {
     Error {
         code,
         retryable: code == "busy",
         current_version: None,
     }
 }
-type R<T> = Result<T, Error>;
-fn invalid() -> Error {
+pub(crate) type R<T> = Result<T, Error>;
+pub(crate) fn invalid() -> Error {
     err("invalidInput")
 }
-fn unavailable() -> Error {
+pub(crate) fn unavailable() -> Error {
     err("unavailable")
 }
 fn conflict(v: i64) -> Error {
@@ -47,7 +46,7 @@ fn conflict(v: i64) -> Error {
         ..err("versionConflict")
     }
 }
-fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
+pub(crate) fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
     v[k].as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
@@ -56,16 +55,16 @@ fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
 fn num(v: &V, k: &str) -> R<i64> {
     v[k].as_i64().filter(|n| *n >= 0).ok_or_else(invalid)
 }
-fn decode(s: String) -> R<V> {
+pub(crate) fn decode(s: String) -> R<V> {
     serde_json::from_str(&s).map_err(|_| err("storageError"))
 }
-fn digest(v: &V) -> String {
+pub(crate) fn digest(v: &V) -> String {
     format!("{:x}", Sha256::digest(v.to_string()))
 }
-fn uid(db: &Connection) -> R<String> {
+pub(crate) fn uid(db: &Connection) -> R<String> {
     Ok(db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?)
 }
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     Utc::now().timestamp_millis()
 }
 fn scope(db: &Connection, id: &str) -> R<V> {
@@ -104,7 +103,7 @@ pub async fn memory_request(
 }
 
 #[cfg(test)]
-fn execute(db: &mut Connection, r: &V) -> R<V> {
+pub(crate) fn execute(db: &mut Connection, r: &V) -> R<V> {
     execute_bound(db, r, false)
 }
 fn execute_bound(db: &mut Connection, r: &V, desktop: bool) -> R<V> {
@@ -178,7 +177,7 @@ fn dispatch(db: &Connection, r: &V) -> R<V> {
     }
     match action {
         "mcp_status" | "mcp_install" | "mcp_grant" | "mcp_revoke" | "mcp_share" => {
-            mcp::manage(db, r, &space)
+            crate::mcp::manage(db, r, &space)
         }
         "fetch" => query::fetch(db, r, &space),
         "inspect" => query::inspect(db, r, s),

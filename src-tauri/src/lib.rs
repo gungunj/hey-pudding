@@ -1,13 +1,12 @@
 mod agent;
 mod backup;
 mod harness;
-mod materials;
+mod knowledge;
+mod mcp;
 mod memory;
 mod notes;
 mod providers;
 mod storage;
-mod vault;
-mod wiki;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
@@ -165,25 +164,25 @@ pub fn run() {
             backup::restore_backup,
             backup::delete_backup,
             memory::service::memory_request,
-            wiki::list_wiki,
-            wiki::wiki_revisions,
-            wiki::save_wiki_revision,
-            wiki::index_wiki,
-            wiki::index_attachment,
-            wiki::cancel_wiki,
-            wiki::undo_wiki,
-            vault::vault_status,
-            vault::mount_vault,
-            vault::refresh_vault,
-            vault::detach_vault,
-            vault::export_vault_wiki,
-            vault::undo_vault_exports,
-            materials::choose_material,
-            materials::import_material,
-            materials::import_url,
-            materials::list_materials,
-            materials::read_material,
-            materials::remove_material,
+            knowledge::wiki::list_wiki,
+            knowledge::wiki::wiki_revisions,
+            knowledge::wiki::save_wiki_revision,
+            knowledge::wiki::index_wiki,
+            knowledge::wiki::index_attachment,
+            knowledge::wiki::cancel_wiki,
+            knowledge::wiki::undo_wiki,
+            knowledge::vault::vault_status,
+            knowledge::vault::mount_vault,
+            knowledge::vault::refresh_vault,
+            knowledge::vault::detach_vault,
+            knowledge::vault::export_vault_wiki,
+            knowledge::vault::undo_vault_exports,
+            knowledge::materials::choose_material,
+            knowledge::materials::import_material,
+            knowledge::materials::import_url,
+            knowledge::materials::list_materials,
+            knowledge::materials::read_material,
+            knowledge::materials::remove_material,
             notes::list_notes,
             notes::save_note,
             storage::save_workspace,
@@ -200,5 +199,5 @@ pub fn run() {
 }
 
 pub fn serve_mcp() {
-    memory::service::mcp::serve();
+    mcp::serve();
 }

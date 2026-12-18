@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn record(db: &Connection, s: &str, id: &str) -> R<V> {
+pub(crate) fn record(db: &Connection, s: &str, id: &str) -> R<V> {
     let mut v=decode(db.query_row("SELECT json_object('id',m.id,'scope_id',scope_id,'kind',kind,'semantic_key',semantic_key,
  'title',title,'body',body,'assertion_type',assertion_type,'confirmation',confirmation,'status',status,
  'visibility',visibility,'version',version,'supersedes_id',supersedes_id,'reason',reason,'first_seen_at',first_seen_at,

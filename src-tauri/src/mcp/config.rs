@@ -1,8 +1,9 @@
 //! Explicit desktop action. Neither paths nor executable names are supplied
 //! by the caller. Keep TOML comments, reject collisions and concurrent edits.
-use super::*;
+use serde_json::{json, Value as V};
 use std::{
     fs,
+    io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt},
 };
 

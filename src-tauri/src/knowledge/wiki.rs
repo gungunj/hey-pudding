@@ -1,7 +1,7 @@
 // The model can propose summaries and evidence indices only. Pudding supplies
 // the actual quotations and source identifiers and owns all writes.
+use super::materials::data;
 use crate::{
-    materials::data,
     providers::{completion::Completion, Profile},
     storage::Storage,
 };
@@ -337,7 +337,7 @@ async fn synthesize(
     if !client.local() || previous.is_empty() {
         return Ok(());
     }
-    let system = include_str!("../prompts/wiki-overview.md").trim();
+    let system = include_str!("../../prompts/wiki-overview.md").trim();
     for i in 0..entries.len() {
         let title = entries[i].title.to_lowercase();
         if !seen.insert(title.clone()) {
@@ -382,7 +382,7 @@ async fn compile(
     mut known: Vec<String>,
 ) -> Result<Vec<Entry>> {
     let blocks = sections(text)?;
-    let base_system = include_str!("../prompts/wiki.md").trim();
+    let base_system = include_str!("../../prompts/wiki.md").trim();
     let remote_system = format!(
         "{base_system}\nReturn ONLY a JSON object matching: {{\"topics\":[{{\"title\":\"...\",\"category\":\"Group/Subgroup\",\"summary\":\"...\",\"article\":\"...\",\"evidence\":0}}]}}"
     );

@@ -469,7 +469,7 @@ fn remove(db: &Connection, id: &str) -> Result<()> {
     {
         return Err(ERROR);
     }
-    crate::wiki::withdraw(&tx, id)?;
+    super::wiki::withdraw(&tx, id)?;
     tx.execute("DELETE FROM materials WHERE id=?", [id])
         .map_err(|_| ERROR)?;
     tx.commit().map_err(|_| ERROR)

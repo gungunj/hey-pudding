@@ -1,5 +1,6 @@
 //! One explicitly selected read-only vault. Paths never come from the WebView.
-use crate::{materials::pick, storage::Storage};
+use super::materials::pick;
+use crate::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension};
 use rustix::{
     fs::{mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags},
@@ -283,7 +284,7 @@ fn apply(db: &Connection, root: &Root, snapshot: Option<Snapshot>) -> Result<()>
                 .map_err(|_| ERROR)?;
         }
     }
-    crate::wiki::withdraw_many(&tx, &old)?;
+    super::wiki::withdraw_many(&tx, &old)?;
     for id in old {
         tx.execute("DELETE FROM materials WHERE id=?", [id])
             .map_err(|_| ERROR)?;
@@ -702,7 +703,7 @@ mod tests {
         fs::write(&file, "new content").unwrap();
         fs::write(folder.join("extra.md"), "extra").unwrap();
         apply(&db, &current, Some(current.scan().unwrap())).unwrap();
-        assert!(crate::materials::data(&db, &id).is_err());
+        assert!(crate::knowledge::materials::data(&db, &id).is_err());
         assert_eq!(status(&db).unwrap().unwrap().count, 2);
         let remaining: String = db
             .query_row("SELECT entries FROM wiki WHERE source='manual'", [], |r| {
@@ -716,7 +717,7 @@ mod tests {
         assert_eq!(apply(&db, &current, Some(late)), Err(CONFLICT));
         assert!(status(&db).unwrap().is_none());
         assert_eq!(
-            crate::materials::data(&db, "manual").unwrap().1,
+            crate::knowledge::materials::data(&db, "manual").unwrap().1,
             b"original"
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), "new content");
@@ -745,10 +746,13 @@ mod tests {
         );
         assert_eq!(reopen(&db).token, current.token);
         assert_eq!(status(&db).unwrap().unwrap().count, 1);
-        assert_eq!(crate::materials::data(&db, &old_id).unwrap().1, b"original");
+        assert_eq!(
+            crate::knowledge::materials::data(&db, &old_id).unwrap().1,
+            b"original"
+        );
         db.execute_batch("DROP TRIGGER fail_remove").unwrap();
         apply(&db, &current, Some(current.scan().unwrap())).unwrap();
-        assert!(crate::materials::data(&db, &old_id).is_err());
+        assert!(crate::knowledge::materials::data(&db, &old_id).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "updated");
     }
 
