@@ -2,8 +2,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 vi.stubGlobal("localStorage", { getItem: () => null });
 vi.stubGlobal("navigator", { language: "en" });
-const { useSession, fixture } = await import("../../src/chat/session");
-const { en, zh } = await import("../../src/shared/i18n");
+const { useSession, fixture } = await import("@desktop/chat/session");
+const { en, zh } = await import("@desktop/shared/i18n");
 const state = useSession.getState;
 beforeEach(() => {
   useSession.setState(useSession.getInitialState());
@@ -38,4 +38,23 @@ it("ignores blank messages and reuses a blank chat", () => {
   state().send();
   expect(state().chats).toHaveLength(1);
   expect(state().chats[0].turns).toHaveLength(0);
+});
+
+it("keeps deletion in the active project even when another project was used more recently", () => {
+  state().edit("personal draft");
+  state().start("atlas");
+  const first = state().selected;
+  state().edit("project draft");
+  state().start("other");
+  state().edit("other draft");
+  state().select(first);
+  state().remove(first);
+  const replacement = state().chats.find((c) => c.id === state().selected);
+  expect(replacement).toMatchObject({ scope: "atlas", draft: "", turns: [] });
+  expect(state().nextId).toBeGreaterThan(replacement!.id);
+  expect(state().chats.map((c) => c.draft)).toEqual([
+    "",
+    "other draft",
+    "personal draft",
+  ]);
 });

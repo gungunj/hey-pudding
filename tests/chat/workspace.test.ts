@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.stubGlobal("localStorage", { getItem: () => null });
-const { initialize, useDisk } = await import("../../src/chat/workspace");
-const { useSession } = await import("../../src/chat/session");
+const { initialize, useDisk } = await import("@desktop/chat/workspace");
+const { useSession } = await import("@desktop/chat/session");
 it("serializes saves, retries a failed append and never persists an incomplete reply", async () => {
   invoke.mockResolvedValueOnce({ revision: 0, state: {}, chats: [] });
   await initialize();
@@ -34,4 +34,71 @@ it("serializes saves, retries a failed append and never persists an incomplete r
     turns: [{ question: "two" }],
   });
   expect(useDisk.getState().error).toBeUndefined();
+});
+
+it("keeps scope changes separate while a draft save is pending, including a retry", async () => {
+  vi.resetModules();
+  const { initialize, useDisk } = await import("@desktop/chat/workspace");
+  const { useSession } = await import("@desktop/chat/session");
+  const chat = { id: 0, scope: "personal", draft: "private", turns: [] };
+  const memory = { id: "m", version: 1, category: "decision", text: "SQLite" };
+  invoke.mockReset().mockResolvedValueOnce({
+    revision: 5,
+    state: { selected: 0, order: [0], nextId: 1, memories: [memory] },
+    chats: [chat],
+  });
+  await initialize();
+  const session = useSession.getState();
+  invoke.mockResolvedValueOnce(undefined).mockRejectedValueOnce("storageError");
+  session.edit("draft");
+  session.start("atlas");
+  session.select(0);
+  await vi.waitFor(() => expect(useDisk.getState().error).toBe("storageError"));
+  await useDisk.getState().retry?.();
+  const patches = invoke.mock.calls.slice(1).map(([, args]) => args.patch);
+  expect(patches.flatMap((p) => p.memory)).toEqual([]);
+  expect(patches.map((p) => p.state.selected)).toEqual([0, 1, 1, 0]);
+  expect(patches.map((p) => p.revision)).toEqual([5, 6, 6, 7]);
+});
+
+it("reloads the active project immediately if typing interrupts a projection", async () => {
+  vi.resetModules();
+  const { initialize, useProjection } =
+    await import("@desktop/chat/workspace");
+  const { useSession } = await import("@desktop/chat/session");
+  vi.stubGlobal("window", { addEventListener: vi.fn(), setInterval: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  let release!: (value: unknown) => void;
+  const project = { scope: { id: "atlas" }, snapshot_seq: 2, memories: [] };
+  try {
+    invoke
+      .mockReset()
+      .mockResolvedValueOnce({ revision: 0, state: {}, chats: [] })
+      .mockResolvedValueOnce({
+        scope: { id: "personal" },
+        snapshot_seq: 0,
+        memories: [],
+      })
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(project);
+    await initialize();
+    const session = useSession.getState();
+    session.start("atlas");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    session.edit("draft");
+    release({ ...project, snapshot_seq: 1 });
+    await vi.waitFor(() =>
+      expect(useProjection.getState().current).toEqual(project),
+    );
+    expect(useSession.getState().chats[0].draft).toBe("draft");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

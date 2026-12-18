@@ -2,10 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const { syncVault, exportVaultWiki, undoVaultExports, useVault } = await import(
-  "../../src/knowledge/VaultPanel"
+  "@desktop/knowledge/VaultPanel"
 );
 const { useWiki, formatWikiMarkdown, wikiPages } = await import(
-  "../../src/knowledge/wiki"
+  "@desktop/knowledge/wiki"
 );
 const vault = { name: "Sketches", count: 2, skipped: 0, token: "v1" };
 beforeEach(() => {

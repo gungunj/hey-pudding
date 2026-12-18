@@ -1,8 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { extract, matchMemories } from "../../src/memory/records";
+import { extract, matchMemories } from "@agent-runtime/memory/records";
 vi.stubGlobal("localStorage", { getItem: () => null });
-const { useSession } = await import("../../src/chat/session");
-const { restore, patchFor } = await import("../../src/chat/workspace");
+const { useSession } = await import("@desktop/chat/session");
+const { restore, patchFor } = await import("@desktop/chat/workspace");
 const state = useSession.getState;
 const source = { chat: 0, step: 0 };
 beforeEach(() => useSession.setState(useSession.getInitialState(), true));
@@ -52,9 +52,13 @@ it("recalls scoped evidence after restart, reschedules independently and forgets
   expect(state().moveEvent(event.id, "2099-02-30")).toBe(false);
   expect(state().moveEvent(event.id, "2099-03-01")).toBe(true);
   const restart = () => {
-    const patch = patchFor(0, [], state());
+    const patch = patchFor(0, useSession.getInitialState(), state());
     const saved = JSON.parse(
-      JSON.stringify({ state: patch.state, chats: state().chats, revision: 1 }),
+      JSON.stringify({
+        state: { ...patch.state, memories: state().memories },
+        chats: state().chats,
+        revision: 1,
+      }),
     );
     useSession.setState(useSession.getInitialState(), true);
     useSession.setState(restore(saved));
@@ -150,4 +154,55 @@ it("limits a generic follow-up to the last explicitly named project", () => {
   expect(turn.answer).toContain("Atlas");
   expect(turn.answer).not.toContain("Nova");
   expect(turn.question).toBe("那还有哪些未决问题？");
+});
+
+it("sends only memory changes since the last successful save", () => {
+  const initial = state();
+  initial.edit("我们决定采用 SQLite。待办：交付");
+  state().send();
+  const captured = state();
+  const first = patchFor(0, initial, captured);
+  expect(first.state).not.toHaveProperty("memories");
+  expect(first.state).not.toHaveProperty("trip");
+  expect(first.memory).toMatchObject([
+    { action: "store", id: "0-0-0", category: "decision" },
+    { action: "store", id: "0-0-1", category: "event" },
+  ]);
+  state().edit("草稿");
+  expect(patchFor(1, captured, state()).memory).toEqual([]);
+  state().moveEvent("0-0-1", "2099-03-01");
+  state().forget("0-0-0");
+  expect(patchFor(1, captured, state()).memory).toEqual([
+    {
+      action: "move",
+      expectedVersion: 1,
+      id: "0-0-1",
+      due: "2099-03-01",
+      zone: expect.any(String),
+    },
+    { action: "forget", expectedVersion: 1, id: "0-0-0" },
+  ]);
+  // Coalescing while another save is in flight must not replay a forgotten item.
+  expect(patchFor(0, initial, state()).memory).toMatchObject([
+    { action: "store", id: "0-0-1", due: "2099-03-01" },
+  ]);
+});
+
+it("switches to an isolated project without forgetting or copying another space", () => {
+  state().edit("我们决定使用 SQLite");
+  state().send();
+  state().edit("未发送的内容");
+  const previous = state();
+  state().start("atlas");
+  const switched = state();
+  expect(switched.memories).toEqual([]);
+  expect(switched.trip).toBeUndefined();
+  expect(patchFor(2, previous, switched).memory).toEqual([]);
+  expect(patchFor(2, previous, switched).changes[0].scope).toBe("atlas");
+  state().edit("What did we decide?");
+  expect(state().respondLocally()).toBe(false);
+  state().start("personal");
+  expect(state().chats.find((c) => c.id === previous.selected)?.draft).toBe(
+    "未发送的内容",
+  );
 });

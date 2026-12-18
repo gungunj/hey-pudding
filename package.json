@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri",
+    "tauri": "sh -c 'cd apps/desktop/native && exec ../../../node_modules/.bin/tauri \"$@\"' --",
     "test": "vitest run"
   },
   "dependencies": {

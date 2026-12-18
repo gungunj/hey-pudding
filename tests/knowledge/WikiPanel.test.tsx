@@ -1,14 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { Wiki } from "../../src/knowledge/WikiPanel";
-import type { Contribution } from "../../src/knowledge/wiki";
+import { Wiki } from "@desktop/knowledge/WikiPanel";
+import type { Contribution } from "@desktop/knowledge/wiki";
 const state: {
   records: Contribution[];
   pending: string[];
   errors: Record<string, string>;
 } = { records: [], pending: [], errors: {} };
-vi.mock("../../src/knowledge/wiki", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/knowledge/wiki")>()),
+vi.mock("@desktop/knowledge/wiki", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@desktop/knowledge/wiki")>()),
   useWiki: () => state,
 }));
 vi.mock("react-i18next", () => ({

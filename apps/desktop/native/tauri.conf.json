@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pudding",
+  "version": "0.3.0",
+  "identifier": "app.pudding.companion",
+  "build": {
+    "beforeDevCommand": "cargo build -p pudding-mcp && pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../../../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "pet",
+        "title": "Pudding",
+        "width": 236,
+        "height": 144,
+        "dragDropEnabled": false,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "visibleOnAllWorkspaces": true
+      },
+      {
+        "label": "main",
+        "dragDropEnabled": false,
+        "title": "Pudding",
+        "width": 940,
+        "height": 680,
+        "minWidth": 360,
+        "minHeight": 440,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "externalBin": ["binaries/pudding-extract"],
+    "icon": ["icons/icon.png", "icons/icon.icns"]
+  }
+}

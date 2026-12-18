@@ -6,39 +6,45 @@
 
 ## 客户端源码目录
 
-[main.tsx](../../src/main.tsx) 启动目标窗口。前端测试统一放在仓库根目录的 [tests](../../tests) 下，按 `src` 的功能目录分组。运行 `pnpm test` 可执行全部前端测试，运行 `pnpm test tests/agent` 可单独检查 Agent。[styles.css](../../src/app/styles.css) 统一维护公共样式和功能样式的加载顺序。
+[main.tsx](../../apps/desktop/web/main.tsx) 启动目标窗口。前端测试统一放在仓库根目录的 [tests](../../tests) 下，按 `src` 的功能目录分组。运行 `pnpm test` 可执行全部前端测试，运行 `pnpm test tests/agent` 可单独检查 Agent。[styles.css](../../apps/desktop/web/app/styles.css) 统一维护公共样式和功能样式的加载顺序。
 
 | 目录 | 职责 |
 | --- | --- |
-| [app](../../src/app) | 窗口组合、导航与全局样式 |
-| [agent](../../src/agent) | Pi 运行时、模型设置、回合调度与本地检索 |
-| [chat](../../src/chat) | 输入框、引用选择、会话状态与持久化 |
-| [knowledge](../../src/knowledge) | 资料导入、Wiki 索引、阅读与修订 |
-| [memory](../../src/memory) | 行程识别、确认与查看 |
-| [notes](../../src/notes) | 笔记编辑、修改对比与来源关联 |
-| [companion](../../src/companion) | 桌宠交互、姿态与图形资源 |
-| [shared](../../src/shared) | Markdown 渲染、翻译与桌面窗口接口 |
-| [prototype](../../src/prototype) | 仅开发环境可用的设计预览 |
+| [app](../../apps/desktop/web/app) | 窗口组合、导航与全局样式 |
+| [agent](../../packages/agent-runtime) | Pi 运行时、模型设置、回合调度与本地检索 |
+| [chat](../../apps/desktop/web/chat) | 输入框、引用选择、会话状态与持久化 |
+| [knowledge](../../apps/desktop/web/knowledge) | 资料导入、Wiki 索引、阅读与修订 |
+| [memory](../../apps/desktop/web/memory) | 行程识别、确认与查看 |
+| [notes](../../apps/desktop/web/notes) | 笔记编辑、修改对比与来源关联 |
+| [companion](../../apps/desktop/web/companion) | 桌宠交互、姿态与图形资源 |
+| [shared](../../apps/desktop/web/shared) | Markdown 渲染、翻译与桌面窗口接口 |
+| [prototype](../../apps/desktop/web/prototype) | 仅开发环境可用的设计预览 |
 
 ## 已实现的对话路径
 
-React 管理设置、发送预览与流式展示。[上下文模块](../../src-tauri/src/agent/context.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。当前仅支持文本，每轮只允许一次模型请求。模型没有工具执行、活动感知或直接写入记忆的权限。
+React 管理设置、发送预览与流式展示。[上下文模块](../../crates/agent-core/src/context/budget.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。当前仅支持文本，每轮只允许一次模型请求。模型没有工具执行、活动感知或直接写入记忆的权限。
 
-[Pi Agent Core](../../src/agent/piRuntime.ts) 在 WebView 内运行，每轮使用独立的取消信号。在上下文转换阶段，[本地检索](../../src/agent/retrieval.ts) 根据标题、中英文关键词、短追问和上一轮来源匹配资料。只允许已确认、未过期的行程和最多两篇 Wiki 摘录。读取 Wiki 失败时标记本轮未附加词条。Pi 通过自定义流接口调用 Rust，不持有模型密钥。
+[Pi Agent Core](../../packages/agent-runtime/pi/piRuntime.ts) 在 WebView 内运行，每轮使用独立的取消信号。在上下文转换阶段，[本地检索](../../packages/agent-runtime/context/retrieval.ts) 根据标题、中英文关键词、短追问和上一轮来源匹配资料。只允许已确认、未过期的行程和最多两篇 Wiki 摘录。读取 Wiki 失败时标记本轮未附加词条。Pi 通过自定义流接口调用 Rust，不持有模型密钥。
 
-1. [Agent](../../src-tauri/src/agent/mod.rs) 组合[编译时嵌入的提示词](../../src-tauri/prompts/system.md)和历史问答。自动匹配或用户指定的行程与 Wiki 摘录作为用户消息中的数据传入，云端发送前再次核对引用是否有效。
-2. [执行控制器](../../src-tauri/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。按服务商、地址和存储模式缓存密钥。持久模式在保存或首次成功读取后复用，临时模式只使用内存。发送时禁止重定向。
-3. [模型适配层](../../src-tauri/src/providers/mod.rs) 增量解析 SSE，界面仅显示文本增量。只有明确正常结束的非空回复才会写入会话。取消或超过 120 秒会停止接收并保留草稿。
+1. [Agent](../../crates/agent-core/src/context.rs) 组合[编译时嵌入的提示词](../../crates/agent-core/prompts/system.md)和历史问答。自动匹配或用户指定的行程与 Wiki 摘录作为用户消息中的数据传入，云端发送前再次核对引用是否有效。
+2. [执行控制器](../../apps/desktop/native/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。按服务商、地址和存储模式缓存密钥。持久模式在保存或首次成功读取后复用，临时模式只使用内存。发送时禁止重定向。
+3. [模型适配层](../../apps/desktop/native/src/providers.rs) 增量解析 SSE，界面仅显示文本增量。只有明确正常结束的非空回复才会写入会话。取消或超过 120 秒会停止接收并保留草稿。
 
 ## 已实现的本地存储与出行记忆
 
-[会话保存](../../src/chat/workspace.ts) 合并正在写入期间的变更，只传输有变动的草稿和新增对话轮次。[Rust 存储层](../../src-tauri/src/storage.rs) 在同一 SQLite 事务中写入会话、轮次和工作区状态。版本冲突时拒绝覆盖。如果读取失败，当前窗口以临时会话启动。
+[会话保存](../../apps/desktop/web/chat/workspace.ts) 合并写入期间的变更，发送改动的草稿、新增轮次和记忆操作。[Rust 存储层](../../crates/agent-core/src/storage.rs) 在同一 SQLite 事务内写入这些变更。版本冲突时拒绝覆盖。读取失败时，当前窗口以临时会话启动。
 
-[本地规则](../../src/memory/memory.ts) 仅从用户原话识别出行线索，保留会话 ID 和轮次序号。布丁在对话里询问日期，只接受原会话中紧接着的确认。切换话题不会触发确认。已确认的日期与时区决定是否展示地图。桌面窗口只读取地图开关。撤回和过期清除行程，删除来源也会清除行程。通用语义检索和多事件管理仍是提案。
+[M1.1 本地记忆服务](../../crates/agent-core/src/memory/service.rs) 使用独立的 `workspace-m1/pudding.sqlite3`。桌面主窗口通过 `memory_request` 调用记忆与授权操作。空间管理、检索、查看、变更同步、记录、确认、拒绝、纠正、改期、撤销、遗忘共用同一事务边界。会话绑定空间。前端仅保存新增轮次的规则提取结果和显式修改，工作区快照不接受记忆数组。操作号支持重试，版本号用于检测并发修改。检索使用 FTS5 和有界短词匹配，单页最多 5 条、8 KiB。聊天规则识别意图和日期，Rust 核对空间、状态、证据和版本。
+
+[证据与来源](../../crates/agent-core/src/memory/service/origin.rs) 关联原消息、资料片段、Wiki 修订或用户操作。移除来源会清理证据，最后一份消失时撤回结论。纠正会保留前一版本，遗忘会清除正文、事件数据、索引和可恢复差异。原始会话与独立笔记保留。[模型发送检查](../../crates/agent-core/src/memory/service/outbound.rs) 在预览与发送时复核依赖。项目不自动拼入其他空间的 Wiki。
+
+[M1.2 原文索引](../../crates/agent-core/src/memory/chunks.rs) 按字符位置分块并通过 FTS5 检索。[M2 本地 MCP 服务](../../apps/mcp-server/src/main.rs) 通过 stdio 处理请求。桌面端管理授权和逐项共享，数据库只保存令牌摘要。每次调用重新解析当前工作区，在同一 SQLite 事务内校验授权和数据版本。外部建议经记忆服务写入待审核记录，标明客户端和操作号。
+
+[本地规则](../../packages/agent-runtime/memory/memory.ts) 仅从用户原话识别出行线索，保留会话 ID 和轮次序号。布丁在对话里询问日期，只接受原会话中紧接着的确认。切换话题不会触发确认。已确认的日期与时区决定是否展示地图。桌面窗口只读取地图开关。撤回和过期清除行程，删除来源也会清除行程。通用语义检索和多事件管理仍是提案。
 
 ## Obsidian 只读目录
 
-[挂载模块](../../src-tauri/src/vault.rs) 只接受 macOS 系统选择器返回的目录。Rust 记录根路径、设备和目录标识，前端只收到库名、相对文件名、数量和版本令牌。刷新时逐级打开目录，禁止跟随符号链接。后台扫描完成后，单个事务校验版本、更新副本并撤下已失效的 Wiki 贡献及相关综述。解除挂载使旧扫描失效。挂载副本的标识包含目录、相对文件名和内容，与手动导入的副本分开管理。
+[挂载模块](../../apps/desktop/native/src/knowledge/vault.rs) 只接受 macOS 系统选择器返回的目录。Rust 记录根路径、设备和目录标识，前端只收到库名、相对文件名、数量和版本令牌。刷新时逐级打开目录，禁止跟随符号链接。后台扫描完成后，单个事务校验版本、更新副本并撤下已失效的 Wiki 贡献及相关综述。解除挂载使旧扫描失效。挂载副本的标识包含目录、相对文件名和内容，与手动导入的副本分开管理。
 
 ## 数据流与职责
 

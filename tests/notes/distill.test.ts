@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { distillChat } from "../../src/notes/distill";
-import type { Chat } from "../../src/chat/session";
-import type { Memory } from "../../src/memory/records";
+import { distillChat } from "@desktop/notes/distill";
+import type { Chat } from "@desktop/chat/session";
+import type { Memory } from "@agent-runtime/memory/records";
 
 const labels = {
   fallbackTitle: "Quick chat",

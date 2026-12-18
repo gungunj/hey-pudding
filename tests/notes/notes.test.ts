@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { Markdown } from "../../src/shared/Markdown";
-import { Changes } from "../../src/notes/NoteDialog";
+import { Markdown } from "@desktop/shared/Markdown";
+import { Changes } from "@desktop/notes/NoteDialog";
 import {
   append,
   decode,
@@ -13,10 +13,10 @@ import {
   searchLibrary,
   turnLinks,
   type Note,
-} from "../../src/notes/notes";
+} from "@desktop/notes/notes";
 
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
-vi.mock("../../src/chat/session", () => ({ useSession: () => [] }));
+vi.mock("@desktop/chat/session", () => ({ useSession: () => [] }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));

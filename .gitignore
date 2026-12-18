@@ -1,7 +1,14 @@
 node_modules/
 dist/
+target/
 src-tauri/target/
 src-tauri/gen/
+apps/desktop/native/gen/
 .DS_Store
 .env*
 src-tauri/binaries/
+apps/desktop/native/binaries/
+
+# Local design drafts and visual review notes
+/docs-local/
+/design-qa.md
