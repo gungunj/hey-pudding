@@ -1,0 +1,75 @@
+import { Inbox, Undo2, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type { Profile } from "@agent-runtime/pi/models";
+import { Character } from "../companion/Character";
+import { automaticWiki } from "../knowledge/wikiPolicy";
+
+export type CaptureNotice = {
+  busy?: boolean;
+  name?: string;
+  id?: string;
+  error?: string;
+};
+
+export function CaptureBar({
+  notice,
+  onUndo,
+  onDismiss,
+}: {
+  notice?: CaptureNotice;
+  onUndo: (id: string) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!notice) return null;
+  return (
+    <div className="capture-bar" role={notice.error ? "alert" : "status"}>
+      <Inbox size={15} />
+      <span className="truncate">
+        {notice.busy
+          ? t("capturingSource")
+          : notice.error
+            ? t(notice.error)
+            : t("capturedSource", { name: notice.name })}
+      </span>
+      {notice.id && (
+        <button onClick={() => onUndo(notice.id!)}>
+          <Undo2 size={14} />
+          {t("undoCapture")}
+        </button>
+      )}
+      {!notice.busy && (
+        <button aria-label={t("close")} onClick={onDismiss}>
+          <X size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function CaptureTray({
+  visible,
+  wikiProfile,
+}: {
+  visible: boolean;
+  wikiProfile?: Profile;
+}) {
+  const { t } = useTranslation();
+  if (!visible) return null;
+  return (
+    <div className="chat-tray" aria-live="polite">
+      <Character still />
+      <div className="chat-tray-dish">
+        <Inbox size={20} />
+        <div>
+          <strong>{t("trayDrop")}</strong>
+          <small>
+            {automaticWiki(wikiProfile) && wikiProfile.provider !== "ollama"
+              ? t("wikiAutoHint", { model: wikiProfile.model })
+              : t("chatTrayHint")}
+          </small>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,8 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { extract, matchMemories } from "../../src/memory/records";
+import { extract, matchMemories } from "@agent-runtime/memory/records";
 vi.stubGlobal("localStorage", { getItem: () => null });
-const { useSession } = await import("../../src/chat/session");
-const { restore, patchFor } = await import("../../src/chat/workspace");
+const { useSession } = await import("@desktop/chat/session");
+const { restore, patchFor } = await import("@desktop/chat/workspace");
 const state = useSession.getState;
 const source = { chat: 0, step: 0 };
 beforeEach(() => useSession.setState(useSession.getInitialState(), true));

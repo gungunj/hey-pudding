@@ -2,8 +2,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 vi.stubGlobal("localStorage", { getItem: () => null });
 vi.stubGlobal("navigator", { language: "en" });
-const { useSession, fixture } = await import("../../src/chat/session");
-const { en, zh } = await import("../../src/shared/i18n");
+const { useSession, fixture } = await import("@desktop/chat/session");
+const { en, zh } = await import("@desktop/shared/i18n");
 const state = useSession.getState;
 beforeEach(() => {
   useSession.setState(useSession.getInitialState());

@@ -11,9 +11,9 @@ vi.stubGlobal("localStorage", {
   setItem: (key: string, value: string) => store.set(key, value),
 });
 const { useModel, saveProfile, loadProfile } =
-  await import("../../src/agent/models");
-const { submitModel, stop, generate } = await import("../../src/agent/turn");
-const { useSession } = await import("../../src/chat/session");
+  await import("@agent-runtime/pi/models");
+const { submitModel, stop, generate } = await import("@agent-runtime/pi/turn");
+const { useSession } = await import("@desktop/chat/session");
 const state = useSession.getState;
 beforeEach(() => {
   store.clear();
@@ -195,7 +195,7 @@ it("rejects unconfirmed and expired trips before preparing the request", async (
 });
 
 it("uses the current edit only while its topic has a live source", async () => {
-  const { excerpts } = await import("../../src/agent/references");
+  const { excerpts } = await import("@agent-runtime/context/references");
   const records = [
     {
       source: "a",
@@ -361,7 +361,7 @@ it.each(["openai", "deepseek", "custom"] as const)(
 );
 
 it("recalls locally, scopes manual memory to one model turn and keeps history clean", async () => {
-  const { memoryRef } = await import("../../src/agent/references");
+  const { memoryRef } = await import("@agent-runtime/context/references");
   await saveProfile(loadProfile("openai"), "");
   state().edit("我偏好简洁的回复");
   state().send();

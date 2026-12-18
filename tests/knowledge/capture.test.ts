@@ -4,7 +4,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const { capturePayload, extractUrlFromText } =
-  await import("../../src/knowledge/capture");
+  await import("@desktop/knowledge/capture");
 
 beforeEach(() => {
   invoke.mockReset();

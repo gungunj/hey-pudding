@@ -8,7 +8,11 @@
     "skipLibCheck": true,
     "types": ["vite/client"],
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    "paths": {
+      "@agent-runtime/*": ["./packages/agent-runtime/*"],
+      "@desktop/*": ["./apps/desktop/web/*"]
+    }
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["apps/desktop/web", "packages", "tests", "vite.config.ts"]
 }

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clue, day, intent, validDates } from "../../src/memory/memory";
+import { clue, day, intent, validDates } from "@agent-runtime/memory/memory";
 vi.stubGlobal("localStorage", { getItem: () => null });
-const { useSession } = await import("../../src/chat/session");
-const { patchFor, restore } = await import("../../src/chat/workspace");
+const { useSession } = await import("@desktop/chat/session");
+const { patchFor, restore } = await import("@desktop/chat/workspace");
 const state = useSession.getState;
 const source = { chat: 0, step: 0 };
 const start = new Date("2026-12-15T10:00:00Z");

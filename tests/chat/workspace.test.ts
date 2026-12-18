@@ -2,8 +2,8 @@ import { expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.stubGlobal("localStorage", { getItem: () => null });
-const { initialize, useDisk } = await import("../../src/chat/workspace");
-const { useSession } = await import("../../src/chat/session");
+const { initialize, useDisk } = await import("@desktop/chat/workspace");
+const { useSession } = await import("@desktop/chat/session");
 it("serializes saves, retries a failed append and never persists an incomplete reply", async () => {
   invoke.mockResolvedValueOnce({ revision: 0, state: {}, chats: [] });
   await initialize();
@@ -38,8 +38,8 @@ it("serializes saves, retries a failed append and never persists an incomplete r
 
 it("keeps scope changes separate while a draft save is pending, including a retry", async () => {
   vi.resetModules();
-  const { initialize, useDisk } = await import("../../src/chat/workspace");
-  const { useSession } = await import("../../src/chat/session");
+  const { initialize, useDisk } = await import("@desktop/chat/workspace");
+  const { useSession } = await import("@desktop/chat/session");
   const chat = { id: 0, scope: "personal", draft: "private", turns: [] };
   const memory = { id: "m", version: 1, category: "decision", text: "SQLite" };
   invoke.mockReset().mockResolvedValueOnce({
@@ -64,8 +64,8 @@ it("keeps scope changes separate while a draft save is pending, including a retr
 it("reloads the active project immediately if typing interrupts a projection", async () => {
   vi.resetModules();
   const { initialize, useProjection } =
-    await import("../../src/chat/workspace");
-  const { useSession } = await import("../../src/chat/session");
+    await import("@desktop/chat/workspace");
+  const { useSession } = await import("@desktop/chat/session");
   vi.stubGlobal("window", { addEventListener: vi.fn(), setInterval: vi.fn() });
   vi.stubGlobal("document", { addEventListener: vi.fn() });
   let release!: (value: unknown) => void;

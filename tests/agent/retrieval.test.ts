@@ -4,7 +4,7 @@ import {
   rankWiki,
   tripMatch,
   skipLookup,
-} from "../../src/agent/retrieval";
+} from "@agent-runtime/context/retrieval";
 const records = [
   {
     source: "a",

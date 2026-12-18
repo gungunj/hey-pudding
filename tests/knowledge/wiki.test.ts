@@ -5,7 +5,7 @@ import {
   useWiki,
   cancelWiki,
   retireWikiJobs,
-} from "../../src/knowledge/wiki";
+} from "@desktop/knowledge/wiki";
 import { invoke } from "@tauri-apps/api/core";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const entry = (title: string, summary: string) => ({

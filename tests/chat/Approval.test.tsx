@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { it, expect, vi } from "vitest";
-import { Approval } from "../../src/chat/Approval";
+import { Approval } from "@desktop/chat/Approval";
 
-vi.mock("../../src/agent/turn", () => ({
+vi.mock("@agent-runtime/pi/turn", () => ({
   generate: vi.fn(),
   stop: vi.fn(),
   submitModel: vi.fn(),
