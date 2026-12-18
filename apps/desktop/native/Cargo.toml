@@ -8,7 +8,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-agent-core = { path = "../crates/agent-core" }
+agent-core = { path = "../../../crates/agent-core" }
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
@@ -28,7 +28,3 @@ chrono = "0.4"
 [[bin]]
 name = "pudding"
 path = "src/main.rs"
-
-[[bin]]
-name = "pudding-mcp"
-path = "src/bin/pudding-mcp.rs"

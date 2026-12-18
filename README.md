@@ -11,7 +11,7 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 - **Strictly read-only sources** — Dropped PDFs, Markdown files, and screenshots are stored as deduplicated local read-only copies. Pudding only writes to its own Local Wiki and never overwrites your personal notes or original files.
 - **Send once**. Press Enter or click Send to share the message, system instructions, recent context and selected references with the current model. Cloud profiles default to manual selection. With automatic retrieval enabled, Pudding asks before sending automatically matched local material.
 - **Traceable & reversible by default** — Every Wiki entry and memory links back to its exact source message or excerpt. Review line-by-line diffs before saving notes, compare manual edits against model revisions, or **Undo indexing** for any file in one click.
-- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and [Pi Agent Core](src/agent/piRuntime.ts) in the WebView (no bundled Bun/Node server). The desktop companion floats quietly as an ambient status indicator; press `Esc` to return focus to your editor immediately.
+- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and [Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts) in the WebView (no bundled Bun/Node server). The desktop companion floats quietly as an ambient status indicator; press `Esc` to return focus to your editor immediately.
 
 ## Current status (V0.3.0 · macOS prototype)
 
@@ -56,7 +56,7 @@ To build a standalone `.app` bundle without a dev server:
 pnpm tauri build --debug --bundles app
 ```
 
-The debug build is output at `src-tauri/target/debug/bundle/macos/Pudding.app`.
+The debug build is output at `target/debug/bundle/macos/Pudding.app`.
 
 ### Core workflows to try
 
@@ -78,7 +78,7 @@ Local rules read user statements from completed turns. Short statements and expl
 
 ### Local MCP server
 
-The macOS app bundles `pudding-mcp`. For a standalone development build, run `cargo build --manifest-path src-tauri/Cargo.toml --bin pudding-mcp`. Start the desktop app once to upgrade the workspace. No network listener is needed.
+The macOS app bundles `pudding-mcp`. For a standalone development build, run `cargo build -p pudding-mcp`. Start the desktop app once to upgrade the workspace. No network listener is needed.
 
 1. In **Memory**, select a project. In **Settings → Local MCP connections**, choose Codex, Claude Code or Cursor. Grant read access, permission to submit suggestions, or both. A new project shares nothing by default.
 2. Choose **Authorize and generate configuration**, then **Write client configuration** or **Copy configuration**. Restart the client. The generated entry contains a plaintext bearer token in `PUDDING_MCP_TOKEN`. Anyone with it has the connection's permissions. Keep it out of repositories. The client label identifies the grant, not a verified executable.
@@ -111,7 +111,7 @@ For each provider, start a fresh chat and ask for a short poem. Verify that a si
 
 ## Architecture & privacy boundaries
 
-- **No local agent daemon**: [Pi Agent Core](src/agent/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](src-tauri/src/agent.rs) prepares context and the [provider layer](src-tauri/src/providers.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
+- **No local agent daemon**: [Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](crates/agent-core/src/context.rs) prepares context and the [provider layer](apps/desktop/native/src/providers.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
 - **Cloud permissions**. Automatic chat retrieval and cloud Wiki indexing have separate controls. Chat previews expire after 5 minutes. Canceling the preview sends nothing. Wiki indexing defaults to per-document confirmation.
 - **Chat request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
 - **Current document limits**: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 processing chunks.
@@ -121,13 +121,13 @@ For each provider, start a fresh chat and ask for a short poem. Verify that a si
 
 ```sh
 pnpm test
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --workspace
 pnpm build
-cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+cargo clippy --workspace -- -D warnings
 
 # Optional live streaming test (requires local Ollama + qwen2.5:7b)
-cargo test --manifest-path src-tauri/Cargo.toml local_stream -- --ignored
-cargo test --manifest-path src-tauri/Cargo.toml local_wiki -- --ignored
+cargo test -p pudding local_stream -- --ignored
+cargo test -p pudding local_wiki -- --ignored
 ```
 
 </details>

@@ -1,7 +1,6 @@
 mod backup;
 mod harness;
 mod knowledge;
-mod mcp;
 mod notes;
 mod providers;
 mod storage;
@@ -194,8 +193,4 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Could not start Pudding");
-}
-
-pub fn serve_mcp() {
-    mcp::serve();
 }

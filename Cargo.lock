@@ -2503,6 +2503,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pudding-mcp"
+version = "0.3.0"
+dependencies = [
+ "agent-core",
+ "rusqlite",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.39.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

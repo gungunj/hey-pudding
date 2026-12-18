@@ -33,8 +33,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -43,7 +41,7 @@ jobs:
         run: pnpm test
 
       - name: Verify Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --workspace
 
       - name: Build macOS DMG
         run: pnpm tauri build --bundles dmg
@@ -87,4 +85,4 @@ jobs:
                ```
                and open Pudding again.
           files: |
-            src-tauri/target/release/bundle/dmg/*.dmg
+            target/release/bundle/dmg/*.dmg

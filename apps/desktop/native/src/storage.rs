@@ -8,9 +8,7 @@ use serde_json::Value;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
-pub(crate) use agent_core::storage::{
-    configure_connection, is_hex_id, open, read, write, CURRENT_SCHEMA_VERSION,
-};
+pub(crate) use agent_core::storage::{is_hex_id, open, read, write};
 #[cfg(test)]
 pub(crate) use agent_core::storage::initialize;
 

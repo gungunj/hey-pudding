@@ -11,7 +11,7 @@
 - **原文件严格只读**：拖入的 PDF、Markdown、截图仅在本机保存去重后的只读副本。Pudding 只维护独立的 Local Wiki，绝不覆盖你的原文件和个人笔记。
 - **发送一次即可**。按回车或点击发送，当前模型会收到消息、系统说明、近期上下文和手选引用。云端默认仅手动引用，开启自动检索后，布丁会在发送自动匹配的本地资料前请你确认。
 - **每条记忆和 Wiki 都有出处、可撤销**：一键跳回原对话或原文摘录；保存笔记支持逐行 diff 对比；对比人工修订与模型版本，或一键「撤销整理」移除某份资料的全部贡献。
-- **轻量原生 macOS 体验**：基于 Tauri + Rust + SQLite + [Pi Agent Core](src/agent/piRuntime.ts)（WebView 内运行，无需 Bun/Node 后台常驻）。桌面布丁作为轻量状态指示器，按 `Esc` 立即退回编辑器。
+- **轻量原生 macOS 体验**：基于 Tauri + Rust + SQLite + [Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts)（WebView 内运行，无需 Bun/Node 后台常驻）。桌面布丁作为轻量状态指示器，按 `Esc` 立即退回编辑器。
 
 ## 当前进度（V0.3.0 · macOS 原型）
 
@@ -56,7 +56,7 @@ pnpm tauri dev
 pnpm tauri build --debug --bundles app
 ```
 
-调试版输出位于 `src-tauri/target/debug/bundle/macos/Pudding.app`。
+调试版输出位于 `target/debug/bundle/macos/Pudding.app`。
 
 ### 核心流程体验
 
@@ -78,7 +78,7 @@ pnpm tauri build --debug --bundles app
 
 ### 本地 MCP 服务
 
-macOS 应用内置 `pudding-mcp`。单独编译开发版可运行 `cargo build --manifest-path src-tauri/Cargo.toml --bin pudding-mcp`。首次使用先启动桌面应用升级工作区，无需监听网络端口。
+macOS 应用内置 `pudding-mcp`。单独编译开发版可运行 `cargo build -p pudding-mcp`。首次使用先启动桌面应用升级工作区，无需监听网络端口。
 
 1. 在「记忆」中选中一个项目，打开「设置 → 本地 MCP 连接」，选择 Codex、Claude Code 或 Cursor。读取内容和提交建议分别授权。新项目默认不共享任何条目。
 2. 点击「授权并生成配置」，选择「写入客户端配置」或「复制配置」，然后重启客户端。配置通过 `PUDDING_MCP_TOKEN` 保存明文令牌，持有者可使用该连接的权限。请勿提交到代码仓库。客户端名称是授权标签，无法验证实际运行的程序身份。
@@ -111,7 +111,7 @@ macOS 应用内置 `pudding-mcp`。单独编译开发版可运行 `cargo build -
 
 ## 架构与隐私边界
 
-- **无本地 Agent 常驻服务**：[Pi Agent Core](src/agent/piRuntime.ts) 在 WebView 内管理对话回合，[本地 Rust 对话模块](src-tauri/src/agent.rs) 组装上下文，[模型适配层](src-tauri/src/providers.rs) 直接读取钥匙串并处理流式请求。文档提取由独立 Swift 工具完成。
+- **无本地 Agent 常驻服务**：[Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts) 在 WebView 内管理对话回合，[本地 Rust 对话模块](crates/agent-core/src/context.rs) 组装上下文，[模型适配层](apps/desktop/native/src/providers.rs) 直接读取钥匙串并处理流式请求。文档提取由独立 Swift 工具完成。
 - **云端外发**。聊天自动检索与 Wiki 自动整理分别授权。聊天的云端预览保留 5 分钟，取消预览不会发送。Wiki 默认逐篇确认。
 - **聊天发送范围**：包含系统提示、当前输入、同一会话最近最多 6 轮真实对话，以及可选的一条行程、最多 2 条记忆和 2 篇 Wiki 摘录。去掉引用不会清除同一会话的普通历史消息。
 - **当前文档限制**：UTF-8 Markdown、TXT、PDF、PNG、JPEG，单文件上限 16 MiB；未加密 PDF，上限 200 页与 32 个处理分段。
@@ -121,13 +121,13 @@ macOS 应用内置 `pudding-mcp`。单独编译开发版可运行 `cargo build -
 
 ```sh
 pnpm test
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --workspace
 pnpm build
-cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+cargo clippy --workspace -- -D warnings
 
 # 可选真实模型流式测试（需本机运行 Ollama 并安装 qwen2.5:7b）
-cargo test --manifest-path src-tauri/Cargo.toml local_stream -- --ignored
-cargo test --manifest-path src-tauri/Cargo.toml local_wiki -- --ignored
+cargo test -p pudding local_stream -- --ignored
+cargo test -p pudding local_wiki -- --ignored
 ```
 
 </details>

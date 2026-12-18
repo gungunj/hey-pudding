@@ -1,10 +1,14 @@
 //! Standalone JSON-RPC stdio server for external MCP clients.
-use super::{access, list_json, DOCUMENT, ELIGIBLE};
+use agent_core::mcp::{access, list_json, DOCUMENT, ELIGIBLE};
 use agent_core::memory::service::{decode, invalid, query, string, unavailable, write, R};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value as V};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+
+fn main() {
+    serve();
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HandshakeState {
@@ -162,7 +166,7 @@ fn tools(read: bool, suggest: bool) -> V {
 }
 
 fn open(root: &Path) -> R<Connection> {
-    let paths = crate::backup::Paths::new(root.to_owned());
+    let paths = agent_core::paths::Paths::new(root.to_owned());
     let path = paths
         .active()
         .map_err(|_| unavailable())?
@@ -171,9 +175,9 @@ fn open(root: &Path) -> R<Connection> {
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    crate::storage::configure_connection(&db)?;
+    agent_core::storage::configure_connection(&db)?;
     if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
-        != crate::storage::CURRENT_SCHEMA_VERSION
+        != agent_core::storage::CURRENT_SCHEMA_VERSION
     {
         return Err(unavailable());
     }
@@ -273,7 +277,7 @@ pub fn serve() {
                     &req,
                     &mut state,
                     || {
-                        if !crate::storage::is_hex_id(&token, 64) {
+                        if !agent_core::storage::is_hex_id(&token, 64) {
                             return Err(unavailable());
                         }
                         open(&root)
@@ -320,7 +324,7 @@ mod tests {
 
     #[test]
     fn mcp_protocol_lists_only_the_granted_tools() {
-        let mut db = crate::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let mut db = agent_core::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
         let s = project(&mut db);
         let g = grant(&mut db, &s, false, true);
         let token = g["token"].as_str().unwrap();
@@ -343,7 +347,7 @@ mod tests {
 
     #[test]
     fn mcp_two_grants_review_undo_and_revoke() {
-        let mut db = crate::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let mut db = agent_core::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
         let s = project(&mut db);
         let a = grant(&mut db, &s, false, true);
         let b = grant(&mut db, &s, true, false);
@@ -417,7 +421,7 @@ mod tests {
 
     #[test]
     fn mcp_documents_require_explicit_sharing_and_current_access() {
-        let mut db = crate::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let mut db = agent_core::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
         let s = project(&mut db);
         let b = grant(&mut db, &s, true, false);
         let reader = b["token"].as_str().unwrap();
