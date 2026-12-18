@@ -205,7 +205,7 @@ async fn searchable_text(
             {
                 return Err(ERROR);
             }
-            crate::memory::chunks::library(&tx, id, &text, kind == "pdf").map_err(|_| ERROR)?;
+            agent_core::memory::chunks::library(&tx, id, &text, kind == "pdf").map_err(|_| ERROR)?;
             tx.commit().map_err(|_| ERROR)
         })?;
     }

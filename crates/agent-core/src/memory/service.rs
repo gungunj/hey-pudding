@@ -1,13 +1,12 @@
 //! The webview chooses an operation, never its identity or authority.
 pub mod outbound;
 use super::{date, Utc};
-use crate::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
 mod origin;
-pub(crate) mod query;
-pub(crate) mod write;
+pub mod query;
+pub mod write;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Error {
@@ -26,18 +25,18 @@ impl From<rusqlite::Error> for Error {
         }
     }
 }
-pub(crate) fn err(code: &'static str) -> Error {
+pub fn err(code: &'static str) -> Error {
     Error {
         code,
         retryable: code == "busy",
         current_version: None,
     }
 }
-pub(crate) type R<T> = Result<T, Error>;
-pub(crate) fn invalid() -> Error {
+pub type R<T> = Result<T, Error>;
+pub fn invalid() -> Error {
     err("invalidInput")
 }
-pub(crate) fn unavailable() -> Error {
+pub fn unavailable() -> Error {
     err("unavailable")
 }
 fn conflict(v: i64) -> Error {
@@ -46,7 +45,7 @@ fn conflict(v: i64) -> Error {
         ..err("versionConflict")
     }
 }
-pub(crate) fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
+pub fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
     v[k].as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
@@ -55,16 +54,16 @@ pub(crate) fn string<'a>(v: &'a V, k: &str) -> R<&'a str> {
 fn num(v: &V, k: &str) -> R<i64> {
     v[k].as_i64().filter(|n| *n >= 0).ok_or_else(invalid)
 }
-pub(crate) fn decode(s: String) -> R<V> {
+pub fn decode(s: String) -> R<V> {
     serde_json::from_str(&s).map_err(|_| err("storageError"))
 }
-pub(crate) fn digest(v: &V) -> String {
+pub fn digest(v: &V) -> String {
     format!("{:x}", Sha256::digest(v.to_string()))
 }
-pub(crate) fn uid(db: &Connection) -> R<String> {
+pub fn uid(db: &Connection) -> R<String> {
     Ok(db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?)
 }
-pub(crate) fn now() -> i64 {
+pub fn now() -> i64 {
     Utc::now().timestamp_millis()
 }
 fn scope(db: &Connection, id: &str) -> R<V> {
@@ -82,28 +81,11 @@ pub fn sequence(db: &Connection, s: &str) -> rusqlite::Result<i64> {
     )
 }
 
-#[tauri::command]
-pub async fn memory_request(
-    window: tauri::WebviewWindow,
-    storage: tauri::State<'_, Storage>,
-    request: V,
-) -> R<V> {
-    let result = storage.with_db_mut(
-        &window,
-        unavailable,
-        || err("storageError"),
-        unavailable,
-        |db| execute_bound(db, &request, true),
-    )?;
-    if result.get("seq").is_some() {
-        use tauri::Emitter;
-        let _ = window.emit("memory-changed", result["seq"].clone());
-    }
-    Ok(result)
+pub fn execute_desktop(db: &mut Connection, r: &V) -> R<V> {
+    execute_bound(db, r, true)
 }
 
-#[cfg(test)]
-pub(crate) fn execute(db: &mut Connection, r: &V) -> R<V> {
+pub fn execute(db: &mut Connection, r: &V) -> R<V> {
     execute_bound(db, r, false)
 }
 fn execute_bound(db: &mut Connection, r: &V, desktop: bool) -> R<V> {
@@ -129,12 +111,12 @@ fn execute_bound(db: &mut Connection, r: &V, desktop: bool) -> R<V> {
             return Err(unavailable());
         }
     }
-    let data = dispatch(&tx, r)?;
+    let data = dispatch(&tx, r, desktop)?;
     tx.commit()?;
     Ok(data)
 }
 
-fn dispatch(db: &Connection, r: &V) -> R<V> {
+fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
     let action = string(r, "action")?;
     if !r.is_object()
         || r.to_string().len() > 65536
@@ -177,7 +159,7 @@ fn dispatch(db: &Connection, r: &V) -> R<V> {
     }
     match action {
         "mcp_status" | "mcp_install" | "mcp_grant" | "mcp_revoke" | "mcp_share" => {
-            crate::mcp::manage(db, r, &space)
+            crate::mcp::manage(db, r, &space, desktop)
         }
         "fetch" => query::fetch(db, r, &space),
         "inspect" => query::inspect(db, r, s),

@@ -1,5 +1,5 @@
 //! Desktop personal memory. All changes share the transaction of their source turns.
-pub(crate) mod chunks;
+pub mod chunks;
 pub mod service;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;

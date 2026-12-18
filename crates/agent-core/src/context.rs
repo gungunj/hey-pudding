@@ -1,8 +1,8 @@
 //! A single text-only turn. No tool execution or access to other sessions.
-mod context;
+mod budget;
 mod prompt;
 
-pub use context::{Context, Reference, Turn};
+pub use budget::{Context, Reference, Turn};
 pub struct Plan {
     pub system: String,
     pub context: Context,
@@ -14,7 +14,7 @@ pub fn plan(
     references: Vec<Reference>,
 ) -> Result<Plan, &'static str> {
     let system = prompt::system(!references.is_empty());
-    let context = context::build(history, question, references)?;
+    let context = budget::build(history, question, references)?;
     Ok(Plan { system, context })
 }
 

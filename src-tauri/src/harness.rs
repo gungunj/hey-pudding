@@ -1,9 +1,13 @@
 //! Keep approvals bound to one immutable request, with cancellation and timeout.
 use crate::{
-    agent::{self, Reference, Turn},
     providers::{self, Profile},
+    storage::Storage,
 };
-use crate::{memory::service::outbound, storage::Storage};
+use agent_core::{
+    context as agent,
+    context::{Reference, Turn},
+    memory::service::outbound,
+};
 use serde::Serialize;
 use serde_json::Value;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -183,7 +187,7 @@ async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::Turn;
+    use agent_core::context::Turn;
     use crate::providers::LOCAL;
     fn local() -> Profile {
         Profile {

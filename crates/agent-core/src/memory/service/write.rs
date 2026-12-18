@@ -406,7 +406,7 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
     Ok((ids, result, inverse))
 }
 
-pub(crate) fn run(
+pub fn run(
     db: &Connection,
     r: &V,
     scope_id: &str,

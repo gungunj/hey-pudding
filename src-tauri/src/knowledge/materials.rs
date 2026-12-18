@@ -58,7 +58,7 @@ fn insert(db: &Connection, name: &str, body: &[u8]) -> Result<String> {
     )
     .map_err(|_| ERROR)?;
     if kind == "text" {
-        crate::memory::chunks::library(
+        agent_core::memory::chunks::library(
             &tx,
             &id,
             std::str::from_utf8(body).map_err(|_| INVALID)?,

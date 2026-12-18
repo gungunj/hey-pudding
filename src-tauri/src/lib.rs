@@ -1,9 +1,7 @@
-mod agent;
 mod backup;
 mod harness;
 mod knowledge;
 mod mcp;
-mod memory;
 mod notes;
 mod providers;
 mod storage;
@@ -163,7 +161,7 @@ pub fn run() {
             backup::create_backup,
             backup::restore_backup,
             backup::delete_backup,
-            memory::service::memory_request,
+            storage::memory_request,
             knowledge::wiki::list_wiki,
             knowledge::wiki::wiki_revisions,
             knowledge::wiki::save_wiki_revision,

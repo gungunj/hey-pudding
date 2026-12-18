@@ -1,6 +1,6 @@
 //! Local identifiers stay in the host. Only checked excerpts go to the provider.
 use super::*;
-use crate::agent::{Reference, Turn};
+use crate::context::{Reference, Turn};
 
 pub struct Guard {
     chat: i64,

@@ -4,7 +4,7 @@ use crate::memory::service::{digest, err, invalid, now, string, uid, unavailable
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
 
-pub(crate) fn manage(db: &Connection, r: &V, space: &V) -> R<V> {
+pub fn manage(db: &Connection, r: &V, space: &V, require_binary: bool) -> R<V> {
     let s = string(space, "id")?;
     if space["kind"] != "project" || space["visibility"] == "local_only" {
         return Err(unavailable());
@@ -47,7 +47,7 @@ pub(crate) fn manage(db: &Connection, r: &V, space: &V) -> R<V> {
             let exe = std::env::current_exe()
                 .map_err(|_| unavailable())?
                 .with_file_name("pudding-mcp");
-            if !cfg!(test) && !exe.is_file() {
+            if require_binary && !exe.is_file() {
                 return Err(err("mcpMissing"));
             }
             let token = format!("{}{}", uid(db)?, uid(db)?);

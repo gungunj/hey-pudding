@@ -1,6 +1,6 @@
 //! Standalone JSON-RPC stdio server for external MCP clients.
 use super::{access, list_json, DOCUMENT, ELIGIBLE};
-use crate::memory::service::{decode, invalid, query, string, unavailable, write, R};
+use agent_core::memory::service::{decode, invalid, query, string, unavailable, write, R};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value as V};
 use std::io::{self, BufRead, Write};
@@ -297,7 +297,7 @@ pub fn serve() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::service::execute;
+    use agent_core::memory::service::execute;
 
     fn project(db: &mut Connection) -> String {
         execute(
@@ -426,7 +426,7 @@ mod tests {
             [b"%PDF-1"],
         )
         .unwrap();
-        crate::memory::chunks::library(&db, "doc", "cover\x0cAtlas SQLite", true).unwrap();
+        agent_core::memory::chunks::library(&db, "doc", "cover\x0cAtlas SQLite", true).unwrap();
         db.execute(
             "INSERT INTO wiki VALUES('doc','demo',?)",
             [

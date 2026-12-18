@@ -8,9 +8,9 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+agent-core = { path = "../crates/agent-core" }
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 serde_json = "1"
-toml = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
 tokio = { version = "1", features = ["macros", "time", "sync", "process", "io-util"] }
 serde = { version = "1", features = ["derive"] }
@@ -23,9 +23,7 @@ base64 = "0.22"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSOpenPanel", "NSSavePanel", "NSApplication", "NSWindow", "NSPanel", "NSResponder", "NSView", "std"] }
 rustix = { version = "1", features = ["fs"] }
-
 chrono = "0.4"
-chrono-tz = "0.10"
 
 [[bin]]
 name = "pudding"

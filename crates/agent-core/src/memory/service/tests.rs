@@ -179,7 +179,7 @@ fn permissions_conflicts_review_and_paging() {
 
 #[test]
 fn host_rechecks_scope_dependencies_and_revoke_before_send() {
-    use crate::agent::Reference;
+    use crate::context::Reference;
     let dir = tempfile::tempdir().unwrap();
     let mut db = open(dir.path()).unwrap();
     db.execute_batch(

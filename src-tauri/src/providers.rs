@@ -1,7 +1,7 @@
 //! Provider configuration, credentials and the shared Chat Completions transport.
 pub(crate) mod completion;
 mod stream;
-use crate::agent::Plan;
+use agent_core::context::Plan;
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
