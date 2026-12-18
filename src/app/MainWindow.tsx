@@ -10,6 +10,7 @@ import {
   Sun,
   Lightbulb,
   Map,
+  ChevronDown,
   ChevronRight,
   ArrowLeft,
   PanelLeft,
@@ -24,12 +25,15 @@ import { native, win, openSurface } from "../shared/desktop";
 import { Composer } from "../chat/Composer";
 import type { Reference } from "../agent/references";
 import { TurnPanel } from "../chat/TurnPanel";
-import { MemoryDialog } from "../memory/MemoryDialog";
+import { Review } from "../memory/Review";
+import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { automaticWiki, wikiEnabled } from "../knowledge/wikiPolicy";
 import { useModel } from "../agent/models";
 import { stop, submitModel } from "../agent/turn";
 import { Sidebar } from "./Sidebar";
 import { Approval } from "../chat/Approval";
+import { McpSettings } from "./McpSettings";
+import { BackupSettings } from "./BackupSettings";
 import { ModelSettings } from "../agent/ModelSettings";
 import { Markdown } from "../shared/Markdown";
 
@@ -41,9 +45,11 @@ import {
   type DropPayload,
 } from "../knowledge/capture";
 import { cancelWiki, refreshWiki, retireWikiJobs } from "../knowledge/wiki";
-import { useDisk } from "../chat/workspace";
+import { useDisk, useProjection } from "../chat/workspace";
 import type { Source } from "../memory/memory";
+import { describe, type Memory } from "../memory/records";
 
+const MemoryDialog = native ? Review : PreviewMemory;
 const Library = lazy(() => import("../knowledge/Library"));
 const Notes = lazy(async () => ({
   default: (await import("../notes/NoteDialog")).Notes,
@@ -61,13 +67,15 @@ export function MainWindow({
   onCapturing: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { chats, selected, select, start, remove, trip, memories } =
+  const { chats, selected, select, start, remove, trip, memories, forget } =
     useSession();
   const libraryControls =
     useRef<import("../knowledge/Library").LibraryControls>(null);
   const [library, setLibrary] = useState(false);
   const [chat, setChat] = useState(false);
   const disk = useDisk();
+  const prefs = useProjection((s) => s.preferences);
+  const space = useProjection((s) => s.current?.scope);
   const [notes, setNotes] = useState<{
     source?: Citation;
     initialNote?: Note;
@@ -78,15 +86,20 @@ export function MainWindow({
     setPoint(undefined);
     trigger.current?.focus({ preventScroll: true });
   }
-  const [memory, setMemory] = useState<string>();
-  function inspect() {
+  const [memory, setMemory] = useState<{ id: string; edit?: boolean }>();
+  function openMemory(id: string, edit = false) {
+    setLibrary(false);
     setSidebar(false);
-    setMemory("trip");
+    setMemory({ id, edit });
+  }
+  function inspect() {
+    openMemory("trip");
   }
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState<Source>();
   function jump(source: Source) {
     setLibrary(false);
+    setMemory(undefined);
     setPoint(undefined);
     select(source.chat);
     setChat(true);
@@ -162,7 +175,11 @@ export function MainWindow({
     setShowSettings(true);
     dialog.current?.showModal();
   }
-  const recent = chats.filter((c) => c.turns.length || c.draft);
+  const recent = chats.filter(
+    (c) =>
+      (c.scope ?? "personal") === (active.scope ?? "personal") &&
+      (c.turns.length || c.draft),
+  );
   const [quickSurface, setQuickSurface] = useState(false);
   const [compact, setCompact] = useState(
     () => matchMedia("(max-width: 720px)").matches,
@@ -186,6 +203,7 @@ export function MainWindow({
   const focus = () => requestAnimationFrame(() => input.current?.focus());
   function navigate(toChat: boolean) {
     setLibrary(false);
+    setMemory(undefined);
     setPoint(undefined);
     setChat(toChat);
     setSidebar(false);
@@ -246,7 +264,8 @@ export function MainWindow({
         else if (library) {
           e.preventDefault();
           if (!libraryControls.current?.escape()) setLibrary(false);
-        } else if (point) closePanel();
+        } else if (memory) setMemory(undefined);
+        else if (point) closePanel();
         else if (chat && pending?.preview) {
           stop();
           focus();
@@ -258,6 +277,7 @@ export function MainWindow({
         setSidebar(false);
         if (quick) setNotes({});
         else {
+          setMemory(undefined);
           setLibrary(true);
           libraryControls.current?.focusSearch();
         }
@@ -274,7 +294,7 @@ export function MainWindow({
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sidebar, start, point, library, quick, chat, pending?.preview]);
+  }, [sidebar, start, point, library, memory, quick, chat, pending?.preview]);
   const settings = (iconOnly = false) => (
     <button onClick={settingsOpen} title={t("settings")}>
       <Settings />
@@ -303,7 +323,9 @@ export function MainWindow({
       {sidebar && <div className="scrim" onClick={() => setSidebar(false)} />}
       <Sidebar
         paused={paused}
-        current={library ? "library" : chat ? selected : "home"}
+        current={
+          library ? "library" : memory ? "memory" : chat ? selected : "home"
+        }
         recent={recent}
         home={home}
         inspect={inspect}
@@ -311,6 +333,7 @@ export function MainWindow({
         settings={settings()}
         showLibrary={() => {
           setSidebar(false);
+          setMemory(undefined);
           setLibrary(true);
         }}
         showCapabilities={() => {
@@ -325,24 +348,24 @@ export function MainWindow({
       <main
         className={trayOver ? "main-drop-over" : undefined}
         onDragEnter={(e) => {
-          if (library || !native) return;
+          if (library || memory || !native) return;
           e.preventDefault();
           dragDepth.current += 1;
           setTrayOver(true);
         }}
         onDragOver={(e) => {
-          if (library || !native) return;
+          if (library || memory || !native) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
         }}
         onDragLeave={(e) => {
-          if (library || !native) return;
+          if (library || memory || !native) return;
           e.preventDefault();
           dragDepth.current = Math.max(0, dragDepth.current - 1);
           if (dragDepth.current === 0) setTrayOver(false);
         }}
         onDrop={(e) => {
-          if (library || !native) return;
+          if (library || memory || !native) return;
           e.preventDefault();
           dragDepth.current = 0;
           setTrayOver(false);
@@ -367,6 +390,15 @@ export function MainWindow({
               edit={(initialNote) => setNotes({ initialNote })}
             />
           </Suspense>
+        ) : memory ? (
+          <MemoryDialog
+            initial={memory.id}
+            autoEdit={memory.edit}
+            menu={() => setSidebar(!sidebar)}
+            close={() => setMemory(undefined)}
+            jump={jump}
+            openNote={(initialNote) => setNotes({ initialNote })}
+          />
         ) : (
           <>
             <header data-tauri-drag-region>
@@ -386,6 +418,11 @@ export function MainWindow({
                 </button>
               )}
               <strong className="truncate">
+                {space && space.id !== "personal"
+                  ? (space.id === "global" && space.label === "Global"
+                      ? t("globalSpace")
+                      : space.label) + " · "
+                  : ""}
                 {chat ? active.turns[0]?.question || t("chat") : t("home")}
               </strong>
               {chat && !pending && active.turns.length > 0 && (
@@ -445,35 +482,55 @@ export function MainWindow({
                             {memories
                               .filter(
                                 (m) =>
-                                  m.source.chat === active.id &&
-                                  m.source.step === i,
+                                  m.source?.chat === active.id &&
+                                  m.source!.step === i,
                               )
                               .map((m) => (
-                                <button
-                                  key={m.id}
-                                  className="source"
-                                  onClick={() => setMemory(m.id)}
-                                >
-                                  {t("savedMemory", {
-                                    category: t(m.category),
-                                  })}
-                                  <ChevronRight />
-                                </button>
-                              ))}
-                            {turn.memoryIds?.map((id, index) => {
-                              const m = memories.find((item) => item.id === id);
-                              return (
-                                m && (
+                                <div key={m.id} className="memory-notice">
                                   <button
-                                    className="source"
-                                    key={id}
-                                    onClick={() => jump(m.source)}
+                                    className="memory-notice-main"
+                                    onClick={() => openMemory(m.id)}
                                   >
-                                    {t("source")} {index + 1} · {t(m.category)}
+                                    <span className="memory-notice-tag">
+                                      {t("savedMemory", {
+                                        category: t(m.category),
+                                      })}
+                                    </span>
+                                    <span className="truncate">
+                                      {describe(m)}
+                                    </span>
                                   </button>
-                                )
-                              );
-                            })}
+                                  <div className="memory-notice-actions">
+                                    <button
+                                      className="memory-notice-act"
+                                      onClick={() => openMemory(m.id, true)}
+                                    >
+                                      {t("changeClaim")}
+                                    </button>
+                                    <button
+                                      className="memory-notice-act"
+                                      disabled={!!disk.error}
+                                      onClick={() => forget(m.id)}
+                                    >
+                                      {t("undoCapture")}
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            {!!turn.memoryIds?.length && (
+                              <RecallStrip
+                                items={turn.memoryIds
+                                  .map(
+                                    (id) =>
+                                      memories.find((item) => item.id === id) ??
+                                      prefs?.find((item) => item.id === id),
+                                  )
+                                  .filter((m): m is Memory => !!m)}
+                                chats={chats}
+                                onInspect={(id) => openMemory(id)}
+                                onJump={jump}
+                              />
+                            )}
                             {trip?.confirmed &&
                               trip.source.chat === active.id &&
                               (trip.askedAt ?? trip.source.step) + 1 === i && (
@@ -669,7 +726,7 @@ export function MainWindow({
                     close={closePanel}
                     jump={jump}
                     inspect={inspect}
-                    openMemory={setMemory}
+                    openMemory={(id) => openMemory(id)}
                     edit={(initialNote) => setNotes({ initialNote })}
                     editing={!!notes}
                   />
@@ -788,14 +845,6 @@ export function MainWindow({
           </>
         )}
       </main>
-      {memory && (
-        <MemoryDialog
-          initial={memory}
-          close={() => setMemory(undefined)}
-          jump={jump}
-          openNote={(initialNote) => setNotes({ initialNote })}
-        />
-      )}
       {notes && (
         <Suspense fallback={null}>
           <Notes
@@ -850,6 +899,12 @@ export function MainWindow({
               {t("pause")}
               <input type="checkbox" checked={paused} onChange={toggle} />
             </label>
+            {native && showSettings && (
+              <>
+                <McpSettings key={space?.id} space={space} />
+                <BackupSettings blocked={!!run || !!captureNotice?.busy} />
+              </>
+            )}
           </>
         )}
         {native ? (
@@ -862,6 +917,71 @@ export function MainWindow({
           </form>
         )}
       </dialog>
+    </div>
+  );
+}
+
+function RecallStrip({
+  items,
+  chats,
+  onInspect,
+  onJump,
+}: {
+  items: Memory[];
+  chats: ReturnType<typeof useSession.getState>["chats"];
+  onInspect: (id: string) => void;
+  onJump: (source: Source) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const first = items[0];
+  return (
+    <div className="recall-strip">
+      <button
+        className="recall-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span className="truncate">
+          {items.length === 1
+            ? t("recalledOne", {
+                category: t(first.category),
+                text: describe(first),
+              })
+            : t("recalledMany", { count: items.length })}
+        </span>
+      </button>
+      {open && (
+        <div className="recall-list">
+          {items.map((m) => {
+            const quote =
+              m.source &&
+              chats.find((c) => c.id === m.source!.chat)?.turns[m.source!.step]
+                ?.question;
+            return (
+              <div className="recall-card" key={m.id}>
+                <div className="recall-card-head">
+                  <small>{t(m.category)}</small>
+                  <div className="recall-card-actions">
+                    <button onClick={() => onInspect(m.id)}>
+                      {t("inspectMemory")}
+                    </button>
+                    {m.source && (
+                      <button onClick={() => onJump(m.source!)}>
+                        {t("jumpToChat")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <p>{describe(m)}</p>
+                {quote && <small className="recall-quote">{quote}</small>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

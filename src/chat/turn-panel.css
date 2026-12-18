@@ -95,3 +95,53 @@ dialog.turn-panel {
   display: block;
   margin-top: 4px;
 }
+.panel-memory-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: white;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.panel-memory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.panel-memory-head small {
+  color: var(--accent);
+  font-weight: 500;
+}
+.panel-memory-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.panel-memory-links button {
+  margin-top: 0;
+  width: auto;
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.panel-memory-links button:hover {
+  background: #f5f2ec;
+  color: #1f1b16;
+}
+.panel-memory-card p {
+  margin: 0;
+  line-height: 1.45;
+}
+.panel-memory-quote {
+  display: block;
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid #e0ccb3;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}

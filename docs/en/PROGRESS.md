@@ -4,7 +4,7 @@
 
 **2026-12-17 · macOS V0.3.0 · Based on `9b5f7ce`**
 
-**V0.3 implements three local memory types. Live cloud inference remains unverified.** Existing trips and chats are preserved. English and Chinese rules read user statements from completed turns and can miss or misclassify them. No backfill, automatic conflict resolution or reminders.
+**V0.3 implements three local memory types. Live cloud inference remains unverified.** The development build starts a separate workspace without importing previous trips or chats. English and Chinese rules read user statements from completed turns and can miss or misclassify them. No backfill, automatic conflict resolution or reminders.
 
 **V0.4’s third increment adds scoped `Pudding/` Markdown writes, multi-turn chat distillation, and Wiki conflict diff recovery.** The bundle still reports V0.3.0. With an Obsidian vault mounted, users can explicitly sync local Wiki pages into the isolated `Pudding/` subfolder without touching external originals; externally edited files are skipped on conflict, and unmodified exports can be undone in one click. Chats can be distilled across turns into structured notes (preserving provenance and separating facts from replies) and queued into the local Wiki. Concurrent Wiki edits now show a line diff against the latest version for safe rebasing.
 
@@ -17,7 +17,7 @@ Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export fo
 | Desktop and character | Drag, hide and restore the companion, open quick chat and Home. Enlarging quick chat past 720 px shows the sidebar. Smaller windows use a drawer. Six SVG poses exist. Trips, model runs, saving and indexing trigger pose changes | Connect study mode and verify pose priority, reduced motion and text labels |
 | Chat and models | Pi runs in the WebView. Rust assembles context and streams requests. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
 | Permissions and data | One action sends ordinary messages and manual references. Optional cloud lookup requires inline review only for matches. Keys are reused per provider and URL, with Keychain and session-only modes | The workspace database has no separate encryption and personal notes are plain text. Observation, delegation and external writes still need separate permissions |
-| Memory and links | Multiple project decisions, tasks or events and preferences coexist. Inline notices, searchable list, cross-chat recall, source links, rescheduling and forgetting. Map mode still tracks one confirmed trip | Expand language coverage. Complex graphs deferred |
+| Memory and links | M1.1 supports scoped decisions, events and preferences, multiple citations, confirmation, rejection, correction, rescheduling, undo and forgetting. One trip per space | Expand language coverage. Complex graphs deferred |
 | Personal notes | Create, append or distill multi-turn chats (separating recorded decisions/events from replies) into Markdown, preview, compare edits, search, trace sources, save a copy on conflict and add saved notes to the local Wiki | Longer cross-session project synthesis via local models |
 | Read-only sources | Import Markdown, TXT, PDF, PNG and JPEG as read-only copies with deduplication, text extraction and OCR. Connect a read-only Obsidian folder, refresh, index individual notes, write Wiki exports into an isolated `Pudding/` subfolder with conflict/undo protection, or disconnect | External Agent session imports |
 | Local Wiki | Ollama organizes topics, merges matching titles and synthesizes across sources. Browse the directory, backlinks and local topic graph, inspect edit history, resolve concurrent edit conflicts with line diffs, undo indexing and export `[[wikilinks]]` Markdown to `Pudding/` | Index stays in local SQLite; `Pudding/` sync is explicit rather than two-way live watch |
@@ -38,6 +38,14 @@ Version numbers are provisional. Prioritize refining the core daily-use loop—l
 See the [MVP plan](MVP.md) for further deferred work, including browser clipping, broader tool orchestration and multi-device sync.
 
 ## Verification record
+
+**2026-12-18 · M2** · The macOS debug bundle contains a standalone stdio server. Project grants, item sharing, suggestions, undo and client configuration are implemented. The Python MCP SDK verified the handshake and rejection without authorization. Actual configuration writes and end-to-end calls in Codex, Claude Code and Cursor remain unverified.
+
+**2026-12-18 · M1.2** · Desktop Memory groups matching memories and original passages. SQLite schema 3 backfills existing text sources and linked Wiki revisions. The local index uses FTS5 trigram search, a bounded scan for short queries and Unicode character offsets. The desktop can extract text from PDFs and images without a model. Automatic chat context is unchanged. Real PDF page alignment, OCR accuracy and large-library performance still need desktop evaluation.
+
+**M1.1 project isolation** · Deleting the current chat keeps the user in the same space. Frontend tests cover switching away and back during a draft save, retrying a failed save without forgetting memories, and typing during a memory refresh. A temporary SQLite test checks that personal memories, original turns and drafts survive project chat deletion and restart. These scenarios still need desktop UI verification.
+
+### Earlier checks
 
 2026-12-17 · V0.3.0 working tree. See the [overview](../../README.md) for launch and per-provider acceptance steps.
 

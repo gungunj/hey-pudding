@@ -32,7 +32,13 @@ React manages settings, previews and streaming display. The [context module](../
 
 ## Implemented local storage and trip memory
 
-[Session persistence](../../src/chat/workspace.ts) coalesces changes during writes and sends changed drafts and new turns. The [Rust store](../../src-tauri/src/storage.rs) commits chats, turns and workspace state in one SQLite transaction. Stale revisions cannot overwrite newer data. A read failure starts a temporary session.
+[Session persistence](../../src/chat/workspace.ts) coalesces changes during writes and sends changed drafts, new turns and memory operations. The [Rust store](../../src-tauri/src/storage.rs) commits them in one SQLite transaction. Stale revisions cannot overwrite newer data. A read failure starts a temporary session.
+
+The [M1.1 local memory service](../../src-tauri/src/memory/service.rs) uses a separate `workspace-m1/pudding.sqlite3`. The main desktop window uses `memory_request` for scope management, fetch, inspection, change sync, store, confirmation, rejection, correction, rescheduling, undo and forgetting. Chats belong to a scope. The frontend sends extractions from new turns and explicit changes. Workspace snapshots cannot overwrite memory arrays. Operation IDs protect retries and versions detect concurrent edits. FTS5 and bounded short-term matching return up to five hits and 8 KiB per page. Chat rules parse intent and dates. Rust checks scope, status, evidence and version.
+
+[Evidence](../../src-tauri/src/memory/service/origin.rs) links to a turn, a material passage, a Wiki revision or a user action. Losing the final source withdraws the claim. Correction preserves the predecessor. Forgetting clears the body, event, index entry and recoverable changes while retaining original chats and independent notes. [Outbound checks](../../src-tauri/src/memory/service/outbound.rs) run before preview and again before sending. Projects do not automatically include Wiki entries from other spaces.
+
+[M1.2 passage indexing](../../src-tauri/src/memory/chunks.rs) preserves character ranges and uses FTS5. The [M2 local MCP server](../../src-tauri/src/memory/service/mcp.rs) accepts stdio requests. The desktop manages grants and item shares. SQLite stores only token hashes. Each call resolves the active workspace and checks grants and revisions inside one transaction. The memory service records external suggestions as pending with the client label and operation ID.
 
 [Local rules](../../src/memory/memory.ts) detect clues only in user messages and retain the chat ID and turn index. Pudding asks about dates in chat. Only a direct reply in the same chat can confirm them. The confirmed dates and time zone control the map. The desktop window reads only the map flag for this feature. Withdrawal, expiry and source deletion clear the trip. General semantic retrieval and multiple events remain proposals.
 

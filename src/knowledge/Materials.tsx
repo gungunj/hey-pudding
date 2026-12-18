@@ -11,6 +11,7 @@ export type Material = {
   kind: "text" | "png" | "jpeg" | "pdf";
   size: number;
   vault?: boolean;
+  searchable?: boolean;
 };
 export const catalog = () => invoke<Material[]>("list_materials");
 
@@ -160,6 +161,7 @@ export function MaterialView({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [searchable, setSearchable] = useState(item.searchable);
   const [content, setContent] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -195,6 +197,29 @@ export function MaterialView({
         <LockKeyhole size={14} />
         {t("readOnlyHint")}
       </small>
+      {item.kind !== "text" &&
+        (searchable ? (
+          <small>{t("attachmentIndexed")}</small>
+        ) : (
+          <button
+            className="note-link"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setFailed(false);
+              try {
+                await invoke("index_attachment", { id: item.id });
+                setSearchable(true);
+              } catch {
+                setFailed(true);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {t("indexAttachment")}
+          </button>
+        ))}
       {item.kind === "pdf" ? (
         <button className="note-link" disabled={busy} onClick={read}>
           {t("quickLook")}

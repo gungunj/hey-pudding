@@ -39,3 +39,22 @@ it("ignores blank messages and reuses a blank chat", () => {
   expect(state().chats).toHaveLength(1);
   expect(state().chats[0].turns).toHaveLength(0);
 });
+
+it("keeps deletion in the active project even when another project was used more recently", () => {
+  state().edit("personal draft");
+  state().start("atlas");
+  const first = state().selected;
+  state().edit("project draft");
+  state().start("other");
+  state().edit("other draft");
+  state().select(first);
+  state().remove(first);
+  const replacement = state().chats.find((c) => c.id === state().selected);
+  expect(replacement).toMatchObject({ scope: "atlas", draft: "", turns: [] });
+  expect(state().nextId).toBeGreaterThan(replacement!.id);
+  expect(state().chats.map((c) => c.draft)).toEqual([
+    "",
+    "other draft",
+    "personal draft",
+  ]);
+});

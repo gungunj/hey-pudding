@@ -13,9 +13,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 function restart() {
-  const { state: meta } = patchFor(0, [], state());
+  const { state: meta } = patchFor(0, useSession.getInitialState(), state());
   const saved = JSON.parse(
-    JSON.stringify({ state: meta, chats: state().chats, revision: 1 }),
+    JSON.stringify({
+      state: { ...meta, trip: state().trip, memories: state().memories },
+      chats: state().chats,
+      revision: 1,
+    }),
   );
   useSession.setState(useSession.getInitialState(), true);
   useSession.setState(restore(saved));
@@ -100,7 +104,7 @@ it("does not promote suggestions or dismissed clues", () => {
 });
 it("clears memory on source deletion and never reuses source ids", () => {
   trip();
-  const previous = state().chats;
+  const previous = state();
   state().edit("new draft");
   expect(patchFor(1, previous, state()).changes[0]).toMatchObject({
     offset: 2,
@@ -178,4 +182,17 @@ it("reschedules and forgets across restarts without changing the source or anoth
   expect(state().trip).toBeUndefined();
   expect(state().chats).toEqual(chats);
   expect(state().reschedule("2026-12-27", "2026-12-28")).toBe(false);
+});
+
+it("sends trip confirmation and withdrawal as explicit changes", () => {
+  const initial = state();
+  trip();
+  const confirmed = state();
+  expect(patchFor(0, initial, confirmed).memory).toMatchObject([
+    { action: "trip", confirmed: true, source, routeOpen: true, askedAt: 0 },
+  ]);
+  state().forgetTrip();
+  expect(patchFor(1, confirmed, state()).memory).toEqual([
+    { action: "clearTrip", id: "trip:0:0", expectedVersion: 1 },
+  ]);
 });

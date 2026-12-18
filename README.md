@@ -24,7 +24,15 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 | **Next-Day Memory** | Local rules | Capture project decisions, tasks or events and preferences in English or Chinese. Search, recall across chats, jump to a source, reschedule or forget. Trip confirmation and map mode remain available. |
 | **Model Providers** | Partial | **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with Keychain storage and request preview, pending live verification. |
 
-> **Storage & license note:** Local SQLite (`workspace/pudding.sqlite3`) and `notes/` are currently stored unencrypted in the macOS app data directory. We plan to open source Pudding and have yet to choose a license.
+> **Storage & license note:** Local SQLite (`workspace-m1/pudding.sqlite3`) and `notes/` are currently stored unencrypted in the macOS app data directory. This build starts with an empty workspace and does not import the old database. Independent Markdown notes remain available. We plan to open source Pudding and have yet to choose a license.
+
+### Local backups
+
+In the desktop app, open **Settings → Local backups → Back up now**. A snapshot includes saved chats and drafts, memories, captured sources, Wiki history and Pudding Markdown notes. It excludes provider settings, credentials and the originals in external folders.
+
+Choose a date and confirm **Restore and restart**. Pudding normally saves a snapshot first, then opens a separate copy after restart. If the workspace failed to load, recovery requires separate confirmation and skips that automatic snapshot. Reconnect external folders manually.
+
+Snapshots are unencrypted SQLite files under `backups/` in the app data directory. They share the same disk as the workspace. Restored copies live under `restored-<id>/`, selected by `active-workspace`. Previous workspaces remain on disk. Forgetting a memory does not erase older copies. Deleting a backup removes only the selected snapshot.
 
 ## Run locally
 
@@ -58,7 +66,25 @@ The debug build is output at `src-tauri/target/debug/bundle/macos/Pudding.app`.
 
 4. **Multiple memories**. Use the local demo or a configured model. Send “We decided to use SQLite for Atlas. Task: submit the report tomorrow. I prefer short replies.” Inspect the saved notices. Restart the desktop app, press `⌘N` and ask “What did we decide for Atlas?” or “What are my tasks?” Search, reschedule or forget an entry in **Local memory**. Reloading the browser demo clears its data.
 
-Local rules read user statements from completed turns. Short statements and explicit labels such as “Decision:”, “Task:” and “Preference:” work best. Rules can miss or misclassify statements. Old chats are never backfilled. Forgetting removes the memory and links while preserving original chats, historical answers and notes. Deleting a chat removes memories sourced from that chat. Event dates help retrieval and do not trigger reminders.
+5. **Check project isolation and correction on desktop.** Create Atlas in Local memory. Send “We decided to use SQLite for offline access.” Open the memory, choose Attach evidence and select a passage in an imported text document. Start a new chat and ask “Why did we choose SQLite?” Correct the decision, then undo it in Change history. Switch projects to verify the Atlas memories and recent chats disappear.
+
+6. **Search original passages on desktop.** In **Memory → All**, search for `SQLite` or `离线`. Select a source passage to see its character range. Open text in context to highlight the original and see the saved URL for archived web pages. PDF results show the page number and open Quick Look. The personal space searches the local document library. Projects and Global search documents linked to active, confirmed memories in that space. A link makes the entire document searchable there. Removing the last such link stops that access.
+
+Text imports, archived pages and mounted Markdown files are indexed locally. For an unindexed PDF or screenshot, open the document and choose **Extract text on this Mac**. Wiki indexing also saves extracted text locally. Finding a passage does not add it to a model request or turn it into a memory. Queries shorter than three characters scan up to 2,000 eligible chunks. Use a longer query when results are incomplete.
+
+Personal, Global and each project have separate recall. A project chat can explicitly include personal preferences. An optional key such as `database.engine` lets manual entries of the same type and conclusion collect multiple sources. Conflicting claims wait for review. Forgetting is irreversible. Memories in local-only spaces, local-only entries and claims with document evidence stay out of model references. The desktop user still manages notes and the document library across spaces.
+
+Local rules read user statements from completed turns. Short statements and explicit labels such as “Decision:”, “Task:” and “Preference:” work best. Rules can miss or misclassify statements. Old chats are never backfilled. Forgetting removes the memory and links while preserving original chats, historical answers and notes. Deleting a chat removes its evidence. Memories without remaining evidence leave recall. Event dates help retrieval and do not trigger reminders.
+
+### Local MCP server
+
+The macOS app bundles `pudding-mcp`. For a standalone development build, run `cargo build --manifest-path src-tauri/Cargo.toml --bin pudding-mcp`. Start the desktop app once to upgrade the workspace. No network listener is needed.
+
+1. In **Memory**, select a project. In **Settings → Local MCP connections**, choose Codex, Claude Code or Cursor. Grant read access, permission to submit suggestions, or both. A new project shares nothing by default.
+2. Choose **Authorize and generate configuration**, then **Write client configuration** or **Copy configuration**. Restart the client. The generated entry contains a plaintext bearer token in `PUDDING_MCP_TOKEN`. Anyone with it has the connection's permissions. Keep it out of repositories. The client label identifies the grant, not a verified executable.
+3. Select individual confirmed memories and indexed documents. All readers of this project can search those items, including the full text of checked documents. An external client may send results to its model. Device-only content and mounted folders are excluded. Editing a memory clears its share.
+4. Try `recall_wiki` with `{"query":"SQLite"}` for source passages and matching Wiki topics. Use `store_memory` with `{"op_id":"atlas-1","kind":"decision","body":"Atlas uses SQLite"}` to submit a suggestion. Reuse the operation ID only for retries. Confirm the suggestion in Memory and explicitly share it before querying with `fetch_memory`. Undo confirmation in Change history to remove it from the shared results.
+5. **Revoke** disables the token on the next call. Remove the inactive entry in the client separately. Restoring a backup clears all grants and shares. These controls govern service calls and cannot isolate other programs running as the same macOS user.
 
 ### Wiki indexing and cloud permissions
 

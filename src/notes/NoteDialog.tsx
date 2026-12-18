@@ -20,7 +20,7 @@ import {
   type Citation,
   type Note,
 } from "./notes";
-import { useSession } from "../chat/session";
+import { scopeOf, useSession } from "../chat/session";
 import { automaticWiki } from "../knowledge/wikiPolicy";
 import type { Profile } from "../agent/models";
 
@@ -43,7 +43,10 @@ export function Notes({
 }) {
   const { t } = useTranslation();
 
-  const chats = useSession((s) => s.chats);
+  const scope = useSession(scopeOf);
+  const chats = useSession((s) => s.chats).filter(
+    (c) => (c.scope ?? "personal") === scope,
+  );
   const dialog = useRef<HTMLDialogElement>(null);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [item, setItem] = useState<Material>();

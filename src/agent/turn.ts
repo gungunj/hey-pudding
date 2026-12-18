@@ -10,7 +10,9 @@ import {
   sameRef,
   type Reference,
 } from "./references";
-import { useSession } from "../chat/session";
+import { recall } from "../memory/recall";
+import { useProjection, syncMemory } from "../chat/workspace";
+import { scopeOf, useSession } from "../chat/session";
 
 import {
   matchMemories,
@@ -45,7 +47,32 @@ export async function submitModel(override?: Reference[]) {
     profile.provider !== "demo" &&
     automaticLookup(profile) &&
     needsEvidence(question);
-  if (session.respondLocally(override !== undefined || skip || enrich)) return;
+  const native =
+    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const scope_id = scopeOf(session);
+  const previous = active.turns.at(-1);
+  const lookup = lookupQuestion(question, previous?.question);
+  const bypass = override !== undefined || skip || enrich;
+  let localRows;
+  if (native) {
+    try {
+      if (!bypass) localRows = await recall(lookup, true);
+      else await syncMemory();
+    } catch {
+      useModel.setState({
+        error: { chatId: active.id, code: "referenceError" },
+      });
+      return;
+    }
+    const live = useSession.getState();
+    if (
+      live.selected !== active.id ||
+      live.chats.find((c) => c.id === active.id) !== active ||
+      useModel.getState().run
+    )
+      return;
+  }
+  if (session.respondLocally(bypass, localRows)) return;
   if (profile.provider === "demo") {
     session.send();
     return;
@@ -64,10 +91,13 @@ export async function submitModel(override?: Reference[]) {
     controller,
   };
   useModel.setState({ run: next });
-  const previous = active.turns.at(-1);
-  const lookup = lookupQuestion(question, previous?.question);
   const query = queryFor(lookup, previous);
   async function search() {
+    if (
+      scope_id !== "personal" ||
+      useProjection.getState().current?.scope.visibility === "local_only"
+    )
+      return [];
     const { records, edits } = await readSources();
     return rankWiki(query, records, edits);
   }
@@ -78,7 +108,12 @@ export async function submitModel(override?: Reference[]) {
       if (pages.some((page) => !live.some((r) => sameRef(page, r))))
         throw "referenceError";
     }
-    const liveMemories = useSession.getState().memories;
+    if (native) await syncMemory();
+    if (useSession.getState().selected !== active.id) throw "referenceError";
+    const liveMemories = [
+      ...useSession.getState().memories,
+      ...(useProjection.getState().preferences ?? []),
+    ];
     for (const ref of references) {
       if (
         ref.kind === "memory" &&
@@ -108,10 +143,9 @@ export async function submitModel(override?: Reference[]) {
         } catch {
           lookupFailed = true;
         }
-        const records = matchMemories(
-          lookup,
-          useSession.getState().memories,
-        ).slice(0, 2);
+        const records = native
+          ? (await recall(lookup, false)).filter((m) => m.outbound).slice(0, 2)
+          : matchMemories(lookup, useSession.getState().memories).slice(0, 2);
         references.unshift(...records.map(memoryRef));
         const trip = tripMatch(query, useSession.getState().trip);
         if (trip) references.unshift(trip);
@@ -122,10 +156,49 @@ export async function submitModel(override?: Reference[]) {
       }
     },
     async request(input, delta) {
+      const live = useSession.getState();
+      const prefs = useProjection.getState();
+      const bindings = native
+        ? {
+            chat: active.id,
+            scope_id,
+            preferences: !!prefs.includePrefs,
+            references: references.map((r) => {
+              if (r.kind === "wiki")
+                return {
+                  page: r.title
+                    .normalize("NFKC")
+                    .toLowerCase()
+                    .trim()
+                    .replace(/\s+/g, " "),
+                  sources: r.sources ?? [],
+                };
+              if (r.kind === "trip")
+                return {
+                  id:
+                    "trip:" +
+                    live.trip?.source.chat +
+                    ":" +
+                    live.trip?.source.step,
+                  scope_id,
+                  version: live.trip?.version,
+                };
+              const m =
+                live.memories.find((m) => m.id === r.id) ??
+                prefs.preferences?.find((m) => m.id === r.id);
+              return {
+                scope_id: m?.personal ? "personal" : scope_id,
+                id: r.id,
+                version: m?.version,
+              };
+            }),
+          }
+        : undefined;
       const preview = await invoke<Preview>("prepare_turn", {
         id,
         profile,
         question: input,
+        ...(bindings ? { bindings } : {}),
         references: references.map((r) =>
           r.kind === "memory"
             ? { kind: r.kind, category: r.category, excerpt: r.excerpt }

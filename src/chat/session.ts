@@ -43,7 +43,7 @@ export type Turn = {
       }
   )[];
 };
-export type Chat = { id: number; draft: string; turns: Turn[] };
+export type Chat = { scope?: string; id: number; draft: string; turns: Turn[] };
 export const chatTitle = (chat: Chat) => chat.turns[0]?.question || chat.draft;
 
 type Session = {
@@ -58,14 +58,22 @@ type Session = {
   reschedule: (start: string, end: string) => boolean;
   forgetTrip: () => void;
   remove: (id: number) => void;
-  respondLocally: (skipLocalRecall?: boolean) => boolean;
+  respondLocally: (skipLocalRecall?: boolean, candidates?: Memory[]) => boolean;
   select: (id: number) => void;
-  start: () => void;
+  start: (scope?: string) => void;
   edit: (draft: string) => void;
   send: () => void;
   complete: (id: number, turn: Turn, change?: { trip?: Trip }) => void;
 };
-const blank = (id: number): Chat => ({ id, draft: "", turns: [] });
+export function scopeOf(state: { chats: Chat[]; selected: number }) {
+  return state.chats.find((c) => c.id === state.selected)?.scope ?? "personal";
+}
+const blank = (id: number, scope = "personal"): Chat => ({
+  id,
+  scope,
+  draft: "",
+  turns: [],
+});
 export const useSession = create<Session>((set, get) => ({
   chats: [blank(0)],
   selected: 0,
@@ -100,16 +108,17 @@ export const useSession = create<Session>((set, get) => ({
   remove: (id) =>
     set((s) => {
       const remaining = s.chats.filter((c) => c.id !== id);
-      const chats = remaining.length ? remaining : [blank(s.nextId)];
+      const scope = scopeOf(s);
+      const fallback = remaining.find((c) => (c.scope ?? "personal") === scope);
       return {
-        chats,
-        nextId: remaining.length ? s.nextId : s.nextId + 1,
-        selected: s.selected === id ? chats[0].id : s.selected,
-        memories: s.memories.filter((m) => m.source.chat !== id),
+        chats: fallback ? remaining : [blank(s.nextId, scope), ...remaining],
+        nextId: fallback ? s.nextId : s.nextId + 1,
+        selected: s.selected === id ? (fallback?.id ?? s.nextId) : s.selected,
+        memories: s.memories.filter((m) => m.source?.chat !== id),
         trip: s.trip?.source.chat === id ? undefined : s.trip,
       };
     }),
-  respondLocally: (skipLocalRecall = false) => {
+  respondLocally: (skipLocalRecall = false, candidates) => {
     const { trip, selected, chats, complete } = get();
     const chat = chats.find((c) => c.id === selected)!;
     const question = chat.draft.trim();
@@ -117,7 +126,7 @@ export const useSession = create<Session>((set, get) => ({
       ? []
       : matchMemories(
           lookupQuestion(question, chat.turns.at(-1)?.question),
-          get().memories,
+          candidates ?? get().memories,
           true,
         ).slice(0, 5);
     if (matches.length) {
@@ -162,14 +171,22 @@ export const useSession = create<Session>((set, get) => ({
     );
     return true;
   },
-  select: (selected) => set({ selected }),
-  start: () => {
+  select: (selected) =>
+    set((s) =>
+      scopeOf(s) === scopeOf({ chats: s.chats, selected })
+        ? { selected }
+        : { selected, trip: undefined, memories: [] },
+    ),
+  start: (scope = scopeOf(get())) => {
     const { chats, nextId } = get();
-    const empty = chats.find((c) => !c.turns.length && !c.draft);
-    if (empty) set({ selected: empty.id });
+    const empty = chats.find(
+      (c) => (c.scope ?? "personal") === scope && !c.turns.length && !c.draft,
+    );
+    if (empty) get().select(empty.id);
     else
       set({
-        chats: [blank(nextId), ...chats],
+        chats: [blank(nextId, scope), ...chats],
+        ...(scope !== scopeOf(get()) ? { trip: undefined, memories: [] } : {}),
         selected: nextId,
         nextId: nextId + 1,
       });
@@ -189,20 +206,26 @@ export const useSession = create<Session>((set, get) => ({
     set((s) => {
       const chat = s.chats.find((c) => c.id === id)!;
       const created = Date.now();
-      const trip = change
-        ? change.trip
-        : s.trip?.confirmed
-          ? s.trip
-          : undefined;
-      const additions = turn.local
-        ? []
-        : extract(turn.question, { chat: id, step: chat.turns.length });
+      const otherScope = (chat.scope ?? "personal") !== scopeOf(s);
+      const trip = otherScope
+        ? s.trip
+        : change
+          ? change.trip
+          : s.trip?.confirmed
+            ? s.trip
+            : undefined;
+      const additions =
+        turn.local || otherScope
+          ? []
+          : extract(turn.question, { chat: id, step: chat.turns.length });
       const memories = [...s.memories];
       for (const entry of additions) {
         if (
           !memories.some(
             (m) =>
-              m.category === entry.category && describe(m) === describe(entry),
+              m.category === entry.category &&
+              !m.version &&
+              describe(m) === describe(entry),
           )
         )
           memories.unshift(entry);

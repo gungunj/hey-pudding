@@ -5,7 +5,10 @@ export type Memory = {
   id: string;
   category: Category;
   text: string;
-  source: Source;
+  source?: Source;
+  version?: number;
+  personal?: boolean;
+  outbound?: boolean;
   due?: string;
   zone?: string;
 };

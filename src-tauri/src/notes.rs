@@ -11,12 +11,13 @@ type Result<T> = std::result::Result<T, &'static str>;
 const ERROR: &str = "noteError";
 const CONFLICT: &str = "noteConflict";
 
-fn library(window: &WebviewWindow) -> Result<PathBuf> {
+pub(crate) fn library(window: &WebviewWindow) -> Result<PathBuf> {
     if window.label() != "main" {
         return Err(ERROR);
     }
-    let root = window.path().app_data_dir().map_err(|_| ERROR)?;
-    fs::create_dir_all(&root).map_err(|_| ERROR)?;
+    let paths = window.state::<crate::backup::Paths>();
+    let root = paths.active()?;
+    fs::create_dir_all(root).map_err(|_| ERROR)?;
     let dir = root.join("notes");
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(ERROR),
@@ -28,7 +29,7 @@ fn library(window: &WebviewWindow) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -40,7 +41,7 @@ fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
-fn list(dir: &Path) -> Result<Vec<(String, String)>> {
+pub(crate) fn list(dir: &Path) -> Result<Vec<(String, String)>> {
     let mut notes = vec![];
     for entry in fs::read_dir(dir).map_err(|_| ERROR)? {
         let path = entry.map_err(|_| ERROR)?.path();

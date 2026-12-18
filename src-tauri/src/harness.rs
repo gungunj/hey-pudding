@@ -3,6 +3,7 @@ use crate::{
     agent::{self, Reference, Turn},
     providers::{self, Profile},
 };
+use crate::{memory::service::outbound, storage::Storage};
 use serde::Serialize;
 use serde_json::Value;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -22,6 +23,7 @@ pub struct Preview {
     local: bool,
 }
 struct Prepared {
+    guard: Option<outbound::Guard>,
     expires: std::time::Instant,
     profile: Profile,
     preview: Preview,
@@ -49,6 +51,7 @@ fn prepare(
         destination: profile.destination(),
     };
     Ok(Prepared {
+        guard: None,
         expires: std::time::Instant::now() + PREVIEW_TTL,
         profile,
         preview,
@@ -56,7 +59,11 @@ fn prepare(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn prepare_turn(
+    window: tauri::WebviewWindow,
+    storage: State<'_, Storage>,
+    bindings: Value,
     state: State<'_, Harness>,
     id: String,
     profile: Profile,
@@ -64,20 +71,24 @@ pub async fn prepare_turn(
     question: String,
     references: Option<Vec<Reference>>,
 ) -> Result<Preview> {
-    // Preparing a preview is entirely in memory. Keep the same lock order as run_turn.
+    if window.label() != "main" {
+        return Err("referenceError");
+    }
+    let references = references.unwrap_or_default();
+    let mut history = history;
+    let guard = {
+        let lock = storage.0.lock().map_err(|_| "storageError")?;
+        let db = lock.as_ref().ok_or("storageError")?;
+        outbound::bind(db, &bindings, &references, &mut history).map_err(|_| "referenceError")?
+    };
     let running = state.running.lock().unwrap();
     if running.is_some() {
         return Err("busy");
     }
     let mut pending_slot = state.pending.lock().unwrap();
     pending_slot.take();
-    let plan = prepare(
-        id.clone(),
-        profile,
-        history,
-        question,
-        references.unwrap_or_default(),
-    )?;
+    let mut plan = prepare(id.clone(), profile, history, question, references)?;
+    plan.guard = Some(guard);
     let preview = plan.preview.clone();
     *pending_slot = Some(plan);
     drop(pending_slot);
@@ -121,6 +132,8 @@ impl Harness {
 
 #[tauri::command]
 pub async fn run_turn(
+    window: tauri::WebviewWindow,
+    storage: State<'_, Storage>,
     state: State<'_, Harness>,
     id: String,
     approved: bool,
@@ -132,7 +145,16 @@ pub async fn run_turn(
         if running.is_some() {
             return Err("busy");
         }
+        if window.label() != "main" {
+            return Err("referenceError");
+        }
         let plan = state.take_plan(&id, approved)?;
+        let db = storage.0.lock().map_err(|_| "storageError")?;
+        plan.guard
+            .as_ref()
+            .ok_or("referenceError")?
+            .check(db.as_ref().ok_or("storageError")?)
+            .map_err(|_| "referenceError")?;
         *running = Some((id.clone(), tx));
         plan
     };

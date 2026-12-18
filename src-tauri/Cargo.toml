@@ -1,5 +1,6 @@
 [package]
 name = "pudding"
+default-run = "pudding"
 version = "0.3.0"
 edition = "2021"
 
@@ -9,15 +10,27 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 serde_json = "1"
+toml = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
 tokio = { version = "1", features = ["macros", "time", "sync", "process", "io-util"] }
 serde = { version = "1", features = ["derive"] }
 security-framework = "3"
 zeroize = "1"
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 tempfile = "3"
 sha2 = "0.10"
 base64 = "0.22"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSOpenPanel", "NSSavePanel", "NSApplication", "NSWindow", "NSPanel", "NSResponder", "NSView", "std"] }
 rustix = { version = "1", features = ["fs"] }
+
+chrono = "0.4"
+chrono-tz = "0.10"
+
+[[bin]]
+name = "pudding"
+path = "src/main.rs"
+
+[[bin]]
+name = "pudding-mcp"
+path = "src/bin/pudding-mcp.rs"

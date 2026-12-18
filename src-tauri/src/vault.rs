@@ -260,11 +260,20 @@ fn apply(db: &Connection, root: &Root, snapshot: Option<Snapshot>) -> Result<()>
             if old.remove(&id) {
                 continue;
             }
-            tx.execute(
-                "INSERT INTO materials VALUES(?,?,'text',?)",
-                params![id, name, body],
-            )
-            .map_err(|_| ERROR)?;
+            // A restored archive can already contain this exact vault snapshot.
+            let matches: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM materials WHERE id=? AND name=? AND kind='text' AND body=?)",
+                params![id, name, body], |r| r.get(0),
+            ).map_err(|_| ERROR)?;
+            if !matches {
+                tx.execute(
+                    "INSERT INTO materials VALUES(?,?,'text',?)",
+                    params![id, name, body],
+                )
+                .map_err(|_| ERROR)?;
+            }
+            crate::memory::chunks::library(&tx, &id, std::str::from_utf8(&body).map_err(|_| ERROR)?, false)
+                .map_err(|_| ERROR)?;
             tx.execute("INSERT INTO vault_files VALUES(?)", [id])
                 .map_err(|_| ERROR)?;
         }

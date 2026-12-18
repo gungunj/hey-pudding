@@ -23,8 +23,10 @@ export function distillChat(
 ): Note {
   const first = chat.turns[0]?.question.trim().replace(/\s+/g, " ") || "";
   const heading =
-    first.length > 60 ? first.slice(0, 60).trim() + "…" : first || labels.fallbackTitle;
-  const chatMemories = memories.filter((m) => m.source.chat === chat.id);
+    first.length > 60
+      ? first.slice(0, 60).trim() + "…"
+      : first || labels.fallbackTitle;
+  const chatMemories = memories.filter((m) => m.source?.chat === chat.id);
   const byCategory = (cat: Memory["category"]) =>
     chatMemories.filter((m) => m.category === cat);
 
@@ -40,7 +42,7 @@ export function distillChat(
     lines.push(`## ${section}`, "");
     for (const item of items) {
       lines.push(
-        `- ${describe(item)} · ${labels.turnLabel(item.source.step + 1)}`,
+        `- ${describe(item)} · ${labels.turnLabel(item.source!.step + 1)}`,
       );
     }
     lines.push("");

@@ -31,7 +31,12 @@ export function memoryRef(m: Memory) {
 export type Reference = WikiRef | TripRef | ReturnType<typeof memoryRef>;
 
 export function confirmedTrip(trip?: Trip): TripRef | undefined {
-  if (!trip?.confirmed || !validDates(trip.start, trip.end, trip.zone)) return;
+  if (
+    trip?.outbound === false ||
+    !trip?.confirmed ||
+    !validDates(trip.start, trip.end, trip.zone)
+  )
+    return;
   const { start, end, zone } = trip;
   return { kind: "trip", start, end, zone };
 }

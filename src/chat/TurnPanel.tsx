@@ -142,7 +142,7 @@ export function TurnPanel({
   const note = links.notes.find((n) => n.id === preview);
   const { turn, original } = links;
   const recorded = memories.filter(
-    (m) => m.source.chat === point.chat && m.source.step === point.step,
+    (m) => m.source?.chat === point.chat && m.source.step === point.step,
   );
   const cited = memories.filter((m) => turn.memoryIds?.includes(m.id));
   const body = (
@@ -194,20 +194,31 @@ export function TurnPanel({
               !cited.length && <small>{t("noLinkedTrip")}</small>
             )}
             <h3>{t("turnSources")}</h3>
-            {cited.map((m) => (
-              <button key={m.id} onClick={() => jump(m.source)}>
-                <span>
-                  {t("source")} · {t(m.category)}
-                  <small>
-                    {
-                      chats.find((c) => c.id === m.source.chat)?.turns[
-                        m.source.step
-                      ]?.question
-                    }
-                  </small>
-                </span>
-              </button>
-            ))}
+            {cited.map((m) => {
+              const quote =
+                m.source &&
+                chats.find((c) => c.id === m.source!.chat)?.turns[m.source!.step]
+                  ?.question;
+              return (
+                <div className="panel-memory-card" key={m.id}>
+                  <div className="panel-memory-head">
+                    <small>{t(m.category)}</small>
+                    <div className="panel-memory-links">
+                      <button onClick={() => openMemory(m.id)}>
+                        {t("inspectMemory")}
+                      </button>
+                      {m.source && (
+                        <button onClick={() => jump(m.source!)}>
+                          {t("jumpToChat")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p>{describe(m)}</p>
+                  {quote && <small className="panel-memory-quote">{quote}</small>}
+                </div>
+              );
+            })}
             {!!turn.references?.length && (
               <TurnReferences
                 key={point.chat + "-" + point.step}

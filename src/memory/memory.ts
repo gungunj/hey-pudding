@@ -1,6 +1,8 @@
 // Local rules for the one-event prototype. Only user messages are eligible.
 export type Source = { chat: number; step: number };
 export type Trip = {
+  version?: number;
+  outbound?: boolean;
   source: Source;
   start: string;
   end: string;

@@ -22,7 +22,8 @@ if data.starts(with: Data("%PDF-".utf8)) {
             if part.isEmpty, let image = page.thumbnail(of: NSSize(width: 1800, height: 2200), for: .mediaBox).cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 part = try recognize(image)
             }
-            text += part + "\n\n"
+            if index > 0 { text += "\u{000C}" }
+            text += part.replacingOccurrences(of: "\u{000C}", with: "\n")
         }
     }
 } else {

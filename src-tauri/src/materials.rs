@@ -28,6 +28,7 @@ pub struct Material {
     kind: String,
     size: i64,
     vault: bool,
+    searchable: bool,
 }
 
 fn insert(db: &Connection, name: &str, body: &[u8]) -> Result<String> {
@@ -50,17 +51,30 @@ fn insert(db: &Connection, name: &str, body: &[u8]) -> Result<String> {
         _ => return Err(INVALID),
     };
     let id = format!("{:x}", Sha256::digest(body));
-    db.execute(
+    let tx = db.unchecked_transaction().map_err(|_| ERROR)?;
+    tx.execute(
         "INSERT INTO materials(id,name,kind,body) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
         params![id, name, kind, body],
     )
     .map_err(|_| ERROR)?;
+    if kind == "text" {
+        crate::memory::chunks::library(
+            &tx,
+            &id,
+            std::str::from_utf8(body).map_err(|_| INVALID)?,
+            false,
+        )
+        .map_err(|_| ERROR)?;
+    }
+    tx.commit().map_err(|_| ERROR)?;
     Ok(id)
 }
 
 fn catalog(db: &Connection) -> Result<Vec<Material>> {
     let mut stmt = db
-        .prepare("SELECT id,name,kind,length(body),source IS NOT NULL
+        .prepare("SELECT id,name,kind,length(body),source IS NOT NULL,
+                  EXISTS(SELECT 1 FROM memory_sources s JOIN source_chunks c ON c.source_id=s.id
+                         WHERE s.scope_id='personal' AND s.kind='material' AND s.native_key=materials.id AND s.state='active')
                   FROM materials LEFT JOIN vault_files ON source=id
                   ORDER BY source IS NOT NULL, CASE WHEN source IS NOT NULL THEN name END COLLATE NOCASE, materials.rowid DESC")
         .map_err(|_| ERROR)?;
@@ -72,6 +86,7 @@ fn catalog(db: &Connection) -> Result<Vec<Material>> {
                 kind: row.get(2)?,
                 size: row.get(3)?,
                 vault: row.get(4)?,
+                searchable: row.get(5)?,
             })
         })
         .map_err(|_| ERROR)?;
@@ -513,6 +528,19 @@ pub async fn read_material(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn passages_follow_import_deduplication_and_removal() {
+        let db = crate::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let id = insert(&db, "atlas.md", "海边\nSQLite".as_bytes()).unwrap();
+        assert_eq!(insert(&db, "again.txt", "海边\nSQLite".as_bytes()).unwrap(), id);
+        assert!(catalog(&db).unwrap()[0].searchable);
+        assert_eq!(db.query_row("SELECT count(*) FROM source_chunks", [], |r| r.get::<_,i64>(0)).unwrap(), 2);
+        remove(&db, &id).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM source_chunks_fts", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+        insert(&db, "atlas.pdf", b"%PDF-1.7").unwrap();
+        assert!(!catalog(&db).unwrap()[0].searchable);
+    }
+
     #[test]
     fn mounted_copies_are_managed_only_by_vault_operations() {
         let tmp = tempfile::tempdir().unwrap();

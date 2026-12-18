@@ -624,3 +624,44 @@ article:focus {
     width: 78px;
   }
 }
+
+.backups {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.backups summary {
+  cursor: pointer;
+}
+.backups fieldset {
+  min-width: 0;
+}
+.backups fieldset > div {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.backups small:not(:empty) {
+  display: block;
+  margin-top: 10px;
+}
+
+.mcp-grant {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.mcp-items {
+  max-height: 180px;
+  overflow: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mcp textarea {
+  width: 100%;
+  min-height: 100px;
+}
+.mcp summary {
+  padding: 4px 0;
+}
+.mcp button {
+  margin: 8px 6px 0 0;
+}

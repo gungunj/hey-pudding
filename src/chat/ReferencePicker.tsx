@@ -10,7 +10,7 @@ import {
   type Reference,
 } from "../agent/references";
 import { automaticLookup, useModel } from "../agent/models";
-import { useSession } from "./session";
+import { scopeOf, useSession } from "./session";
 
 export function ReferencePicker({
   value,
@@ -29,6 +29,7 @@ export function ReferencePicker({
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Reference[]>([]);
+  const scope = useSession(scopeOf);
   const memories = useSession((s) => s.memories);
   const trip = confirmedTrip(useSession((s) => s.trip));
   useEffect(() => {
@@ -39,6 +40,10 @@ export function ReferencePicker({
     }
     dialog.current?.showModal();
     let active = true;
+    if (scope !== "personal") {
+      setWiki([]);
+      return;
+    }
     void readWiki().then(
       (rows) => {
         if (active) setWiki(rows);
@@ -50,10 +55,11 @@ export function ReferencePicker({
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, scope]);
   const q = query.trim().toLowerCase();
   const records = open
     ? memories
+        .filter((m) => m.outbound !== false)
         .map(memoryRef)
         .filter((m) =>
           (t(m.category) + " " + m.excerpt).toLowerCase().includes(q),

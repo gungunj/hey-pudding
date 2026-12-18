@@ -171,6 +171,50 @@ async fn extract(kind: &str, body: Vec<u8>) -> Result<String> {
     String::from_utf8(out.stdout).map_err(|_| EMPTY)
 }
 
+async fn searchable_text(
+    window: &tauri::WebviewWindow,
+    storage: &crate::storage::Storage,
+    id: &str,
+    kind: &str,
+    body: Vec<u8>,
+) -> Result<String> {
+    let text = tokio::time::timeout(Duration::from_secs(180), extract(kind, body))
+        .await
+        .map_err(|_| EMPTY)??;
+    if kind != "text" {
+        if text.trim().is_empty() || text.len() > 8 * 1024 * 1024 {
+            return Err(EMPTY);
+        }
+        with_db(window, storage, |db| {
+            let tx = db.unchecked_transaction().map_err(|_| ERROR)?;
+            if !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM materials WHERE id=? AND kind=?)",
+                    rusqlite::params![id, kind],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|_| ERROR)?
+            {
+                return Err(ERROR);
+            }
+            crate::memory::chunks::library(&tx, id, &text, kind == "pdf").map_err(|_| ERROR)?;
+            tx.commit().map_err(|_| ERROR)
+        })?;
+    }
+    Ok(text.replace('\x0c', "\n\n"))
+}
+
+#[tauri::command]
+pub async fn index_attachment(
+    window: tauri::WebviewWindow,
+    storage: tauri::State<'_, crate::storage::Storage>,
+    id: String,
+) -> Result<()> {
+    let (kind, body) = with_db(&window, &storage, |db| data(db, &id))?;
+    searchable_text(&window, &storage, &id, &kind, body).await?;
+    Ok(())
+}
+
 fn sections(text: &str) -> Result<Vec<Vec<String>>> {
     let mut blocks = Vec::new();
     let mut block = Vec::new();
@@ -465,9 +509,7 @@ pub async fn index_wiki(
                 break;
             }
         }
-        let text = tokio::time::timeout(Duration::from_secs(180), extract(&kind, body))
-            .await
-            .map_err(|_| EMPTY)??;
+        let text = searchable_text(&window, &storage, &id, &kind, body).await?;
         let mut client = Completion::new(&profile).await?;
         let entries = compile(&mut client, &text, known).await?;
         Ok::<_, &'static str>((client, entries))

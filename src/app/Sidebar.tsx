@@ -15,7 +15,7 @@ import { chatTitle, type Chat } from "../chat/session";
 
 type SidebarProps = {
   paused: boolean;
-  current: "home" | "library" | number;
+  current: "home" | "library" | "memory" | number;
   recent: Chat[];
   home: () => void;
   showLibrary: () => void;
@@ -65,7 +65,11 @@ export function Sidebar({
         <NotebookPen />
         {t("library")}
       </button>
-      <button onClick={inspect}>
+      <button
+        onClick={inspect}
+        className={current === "memory" ? "active" : ""}
+        aria-current={current === "memory" ? "page" : undefined}
+      >
         <Network />
         {t("memory")}
       </button>
