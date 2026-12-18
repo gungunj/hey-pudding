@@ -204,7 +204,8 @@ export const useSession = create<Session>((set, get) => ({
   },
   complete: (id, turn, change) =>
     set((s) => {
-      const chat = s.chats.find((c) => c.id === id)!;
+      const chat = s.chats.find((c) => c.id === id);
+      if (!chat) return s;
       const created = Date.now();
       const otherScope = (chat.scope ?? "personal") !== scopeOf(s);
       const trip = otherScope

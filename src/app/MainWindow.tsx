@@ -26,6 +26,7 @@ import { Composer } from "../chat/Composer";
 import type { Reference } from "../agent/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { Review } from "../memory/Review";
+import { spaceLabel } from "../memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { automaticWiki, wikiEnabled } from "../knowledge/wikiPolicy";
 import { useModel } from "../agent/models";
@@ -419,9 +420,7 @@ export function MainWindow({
               )}
               <strong className="truncate">
                 {space && space.id !== "personal"
-                  ? (space.id === "global" && space.label === "Global"
-                      ? t("globalSpace")
-                      : space.label) + " · "
+                  ? spaceLabel(space, t) + " · "
                   : ""}
                 {chat ? active.turns[0]?.question || t("chat") : t("home")}
               </strong>

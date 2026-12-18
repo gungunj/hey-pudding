@@ -8,8 +8,67 @@ use tauri::{Manager, State};
 const ERROR: &str = "storageError";
 type Result<T> = std::result::Result<T, &'static str>;
 
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 4;
+
+pub(crate) fn is_hex_id(id: &str, len: usize) -> bool {
+    id.len() == len && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn require_main_window<E>(
+    window: &tauri::WebviewWindow,
+    err: E,
+) -> std::result::Result<(), E> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
+
+pub(crate) fn configure_connection(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(std::time::Duration::from_millis(350))?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")
+}
+
 #[derive(Default)]
-pub struct Storage(pub(crate) Mutex<Option<Connection>>);
+pub struct Storage(Mutex<Option<Connection>>);
+
+impl Storage {
+    pub(crate) fn with_db<T, E: Copy>(
+        &self,
+        window: &tauri::WebviewWindow,
+        err: E,
+        f: impl FnOnce(&Connection) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        require_main_window(window, err)?;
+        let guard = self.0.lock().map_err(|_| err)?;
+        f(guard.as_ref().ok_or(err)?)
+    }
+
+    pub(crate) fn with_db_mut<T, E>(
+        &self,
+        window: &tauri::WebviewWindow,
+        on_window_err: impl FnOnce() -> E,
+        on_lock_err: impl FnOnce() -> E,
+        on_missing_err: impl FnOnce() -> E,
+        f: impl FnOnce(&mut Connection) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        if window.label() != "main" {
+            return Err(on_window_err());
+        }
+        let mut guard = self.0.lock().map_err(|_| on_lock_err())?;
+        f(guard.as_mut().ok_or_else(on_missing_err)?)
+    }
+
+    pub(crate) fn lock_opt<T, E: Copy>(
+        &self,
+        err: E,
+        f: impl FnOnce(&Option<Connection>) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let guard = self.0.lock().map_err(|_| err)?;
+        f(&guard)
+    }
+}
 
 pub(crate) fn open(dir: &Path) -> Result<Connection> {
     fs::create_dir_all(dir).map_err(|_| ERROR)?;
@@ -18,13 +77,11 @@ pub(crate) fn open(dir: &Path) -> Result<Connection> {
 }
 
 pub(crate) fn initialize(mut db: Connection) -> Result<Connection> {
-    db.busy_timeout(std::time::Duration::from_millis(350))
-        .map_err(|_| ERROR)?;
+    configure_connection(&db).map_err(|_| ERROR)?;
     db.pragma_update(None, "journal_mode", "WAL")
         .map_err(|_| ERROR)?;
-    db.execute_batch("PRAGMA foreign_keys=ON;
-        PRAGMA secure_delete=ON;
-        CREATE TABLE IF NOT EXISTS workspace(
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspace(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, state TEXT NOT NULL);
         INSERT OR IGNORE INTO workspace VALUES(1,0,'{}');
         CREATE TABLE IF NOT EXISTS materials(
@@ -171,9 +228,7 @@ pub async fn load_workspace(
     window: tauri::WebviewWindow,
     storage: State<'_, Storage>,
 ) -> Result<Value> {
-    if window.label() != "main" {
-        return Err(ERROR);
-    }
+    require_main_window(&window, ERROR)?;
     let dir = window
         .state::<crate::backup::Paths>()
         .active()?
@@ -191,11 +246,7 @@ pub async fn save_workspace(
     storage: State<'_, Storage>,
     patch: Patch,
 ) -> Result<()> {
-    if window.label() != "main" {
-        return Err(ERROR);
-    }
-    let mut db = storage.0.lock().map_err(|_| ERROR)?;
-    write(db.as_mut().ok_or(ERROR)?, patch)
+    storage.with_db_mut(&window, || ERROR, || ERROR, || ERROR, |db| write(db, patch))
 }
 
 #[cfg(test)]

@@ -100,16 +100,12 @@ pub(crate) fn data(db: &Connection, id: &str) -> Result<(String, Vec<u8>)> {
     .map_err(|_| ERROR)
 }
 
-pub(crate) fn with_db<T>(
+fn with_db<T>(
     window: &WebviewWindow,
     storage: &Storage,
     f: impl FnOnce(&Connection) -> Result<T>,
 ) -> Result<T> {
-    if window.label() != "main" {
-        return Err(ERROR);
-    }
-    let db = storage.0.lock().map_err(|_| ERROR)?;
-    f(db.as_ref().ok_or(ERROR)?)
+    storage.with_db(window, ERROR, f)
 }
 
 // Wry assumes +openPanel never returns nil. Handle an unavailable macOS

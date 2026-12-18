@@ -243,9 +243,10 @@ fn open(root: &std::path::Path) -> R<Connection> {
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    db.busy_timeout(std::time::Duration::from_millis(350))?;
-    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-    if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 4 {
+    crate::storage::configure_connection(&db)?;
+    if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
+        != crate::storage::CURRENT_SCHEMA_VERSION
+    {
         return Err(unavailable());
     }
     Ok(db)
@@ -342,7 +343,7 @@ pub(crate) fn serve() {
                     &req,
                     &mut ready,
                     || {
-                        if token.len() != 64 || !token.bytes().all(|v| v.is_ascii_hexdigit()) {
+                        if !crate::storage::is_hex_id(&token, 64) {
                             return Err(unavailable());
                         }
                         open(&root)

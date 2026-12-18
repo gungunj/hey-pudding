@@ -17,7 +17,8 @@ import { useProjection, useDisk, syncMemory } from "../chat/workspace";
 import { useModel } from "../agent/models";
 import { catalog, type Material } from "../knowledge/Materials";
 import { listNotes, resolveSource, title, type Note } from "../notes/notes";
-import { day, type Source } from "./memory";
+import { day, spaceLabel, tripId, type Source } from "./memory";
+import { errorCode } from "../shared/ipc";
 import {
   mutate,
   request,
@@ -100,8 +101,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
               !focus &&
               current?.trip
             ) {
-              const { chat, step } = current.trip.source;
-              setFocus("trip:" + chat + ":" + step);
+              setFocus(tripId(current.trip.source));
             }
           },
           () => {
@@ -186,7 +186,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
       await syncMemory(true);
       return result;
     } catch (e) {
-      const code = (e as { code?: string }).code;
+      const code = errorCode(e);
       setNotice(
         code === "invalidState" && action === "confirm"
           ? "claimConflictKey"
@@ -254,11 +254,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             >
               {spaces.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.id === "personal" && s.label === "Personal"
-                    ? t("personalSpace")
-                    : s.id === "global" && s.label === "Global"
-                      ? t("globalSpace")
-                      : s.label}
+                  {spaceLabel(s, t)}
                 </option>
               ))}
             </select>

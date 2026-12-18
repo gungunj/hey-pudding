@@ -1,7 +1,7 @@
 // The model can propose summaries and evidence indices only. Pudding supplies
 // the actual quotations and source identifiers and owns all writes.
 use crate::{
-    materials::{data, with_db},
+    materials::data,
     providers::{completion::Completion, Profile},
     storage::Storage,
 };
@@ -16,6 +16,14 @@ type Result<T> = std::result::Result<T, &'static str>;
 const ERROR: &str = "wikiError";
 const MODEL: &str = "wikiModel";
 const EMPTY: &str = "wikiUnreadable";
+
+fn with_db<T>(
+    window: &WebviewWindow,
+    storage: &Storage,
+    f: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    storage.with_db(window, ERROR, f)
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Entry {

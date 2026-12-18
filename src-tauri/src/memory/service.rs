@@ -89,12 +89,13 @@ pub async fn memory_request(
     storage: tauri::State<'_, Storage>,
     request: V,
 ) -> R<V> {
-    if window.label() != "main" {
-        return Err(unavailable());
-    }
-    let mut guard = storage.0.lock().map_err(|_| err("storageError"))?;
-    let db = guard.as_mut().ok_or_else(unavailable)?;
-    let result = execute_bound(db, &request, true)?;
+    let result = storage.with_db_mut(
+        &window,
+        unavailable,
+        || err("storageError"),
+        unavailable,
+        |db| execute_bound(db, &request, true),
+    )?;
     if result.get("seq").is_some() {
         use tauri::Emitter;
         let _ = window.emit("memory-changed", result["seq"].clone());

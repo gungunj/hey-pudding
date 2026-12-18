@@ -1,8 +1,5 @@
 //! One explicitly selected read-only vault. Paths never come from the WebView.
-use crate::{
-    materials::{pick, with_db},
-    storage::Storage,
-};
+use crate::{materials::pick, storage::Storage};
 use rusqlite::{params, Connection, OptionalExtension};
 use rustix::{
     fs::{mkdirat, open, openat, renameat, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags},
@@ -23,6 +20,14 @@ type Result<T> = std::result::Result<T, &'static str>;
 const ERROR: &str = "vaultError";
 const LIMIT: &str = "vaultLimit";
 const CONFLICT: &str = "vaultChanged";
+
+fn with_db<T>(
+    window: &WebviewWindow,
+    storage: &Storage,
+    f: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    storage.with_db(window, ERROR, f)
+}
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 const MAX_TOTAL: usize = 128 * 1024 * 1024;
 

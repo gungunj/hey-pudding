@@ -12,9 +12,7 @@ const ERROR: &str = "noteError";
 const CONFLICT: &str = "noteConflict";
 
 pub(crate) fn library(window: &WebviewWindow) -> Result<PathBuf> {
-    if window.label() != "main" {
-        return Err(ERROR);
-    }
+    crate::storage::require_main_window(window, ERROR)?;
     let paths = window.state::<crate::backup::Paths>();
     let root = paths.active()?;
     fs::create_dir_all(root).map_err(|_| ERROR)?;
@@ -30,7 +28,7 @@ pub(crate) fn library(window: &WebviewWindow) -> Result<PathBuf> {
 }
 
 pub(crate) fn valid(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    crate::storage::is_hex_id(id, 32)
 }
 
 fn read(path: &Path) -> Result<Option<String>> {

@@ -71,21 +71,18 @@ pub async fn prepare_turn(
     question: String,
     references: Option<Vec<Reference>>,
 ) -> Result<Preview> {
-    if window.label() != "main" {
-        return Err("referenceError");
-    }
+    crate::storage::require_main_window(&window, "referenceError")?;
     let references = references.unwrap_or_default();
     let mut history = history;
-    let guard = {
-        let lock = storage.0.lock().map_err(|_| "storageError")?;
-        let db = lock.as_ref().ok_or("storageError")?;
-        outbound::bind(db, &bindings, &references, &mut history).map_err(|_| "referenceError")?
-    };
-    let running = state.running.lock().unwrap();
+    let guard = storage
+        .with_db(&window, "storageError", |db| {
+            outbound::bind(db, &bindings, &references, &mut history).map_err(|_| "referenceError")
+        })?;
+    let running = state.running.lock().unwrap_or_else(|e| e.into_inner());
     if running.is_some() {
         return Err("busy");
     }
-    let mut pending_slot = state.pending.lock().unwrap();
+    let mut pending_slot = state.pending.lock().unwrap_or_else(|e| e.into_inner());
     pending_slot.take();
     let mut plan = prepare(id.clone(), profile, history, question, references)?;
     plan.guard = Some(guard);
@@ -97,7 +94,10 @@ pub async fn prepare_turn(
     tokio::spawn(async move {
         tokio::time::sleep(PREVIEW_TTL).await;
         if let Some(pending) = pending.upgrade() {
-            pending.lock().unwrap().take_if(|p| p.preview.id == id);
+            pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take_if(|p| p.preview.id == id);
         }
     });
     Ok(preview)
@@ -105,11 +105,11 @@ pub async fn prepare_turn(
 
 #[tauri::command]
 pub fn cancel_turn(state: State<Harness>, id: String) {
-    let mut slot = state.running.lock().unwrap();
+    let mut slot = state.running.lock().unwrap_or_else(|e| e.into_inner());
     state
         .pending
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .take_if(|p| p.preview.id == id);
     if let Some((_, tx)) = slot.take_if(|(run, _)| *run == id) {
         let _ = tx.send(());
@@ -118,7 +118,7 @@ pub fn cancel_turn(state: State<Harness>, id: String) {
 
 impl Harness {
     fn take_plan(&self, id: &str, approved: bool) -> Result<Prepared> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let plan = pending.take_if(|p| p.preview.id == id).ok_or("cancelled")?;
         if std::time::Instant::now() >= plan.expires {
             return Err("timedOut");
@@ -141,20 +141,19 @@ pub async fn run_turn(
 ) -> Result<String> {
     let (tx, rx) = oneshot::channel();
     let plan = {
-        let mut running = state.running.lock().unwrap();
+        let mut running = state.running.lock().unwrap_or_else(|e| e.into_inner());
         if running.is_some() {
             return Err("busy");
         }
-        if window.label() != "main" {
-            return Err("referenceError");
-        }
+        crate::storage::require_main_window(&window, "referenceError")?;
         let plan = state.take_plan(&id, approved)?;
-        let db = storage.0.lock().map_err(|_| "storageError")?;
-        plan.guard
-            .as_ref()
-            .ok_or("referenceError")?
-            .check(db.as_ref().ok_or("storageError")?)
-            .map_err(|_| "referenceError")?;
+        storage.with_db(&window, "storageError", |db| {
+            plan.guard
+                .as_ref()
+                .ok_or("referenceError")?
+                .check(db)
+                .map_err(|_| "referenceError")
+        })?;
         *running = Some((id.clone(), tx));
         plan
     };
@@ -164,7 +163,11 @@ pub async fn run_turn(
         _=tokio::time::sleep(Duration::from_secs(120))=>Err("timedOut"),
         result=generate(plan,|text|channel.send(text).map_err(|_|"cancelled"))=>result,
     };
-    state.running.lock().unwrap().take_if(|(run, _)| *run == id);
+    state
+        .running
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_if(|(run, _)| *run == id);
     result
 }
 

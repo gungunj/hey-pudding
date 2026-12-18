@@ -15,7 +15,9 @@ use tauri::{
 };
 
 fn place_pet(app: &AppHandle) -> tauri::Result<()> {
-    let pet = app.get_webview_window("pet").unwrap();
+    let pet = app
+        .get_webview_window("pet")
+        .ok_or(tauri::Error::WindowNotFound)?;
     if let Some(screen) = pet.primary_monitor()? {
         let area = screen.work_area();
         let size = pet.outer_size()?;
@@ -29,7 +31,9 @@ fn place_pet(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn present(app: &AppHandle, quick: bool) -> tauri::Result<()> {
-    let window = app.get_webview_window("main").unwrap();
+    let window = app
+        .get_webview_window("main")
+        .ok_or(tauri::Error::WindowNotFound)?;
     window.unminimize()?;
     if window.is_maximized()? {
         window.unmaximize()?;
@@ -38,7 +42,9 @@ fn present(app: &AppHandle, quick: bool) -> tauri::Result<()> {
     window.set_size(LogicalSize::new(w, h))?;
     window.center()?;
     if quick {
-        let pet = app.get_webview_window("pet").unwrap();
+        let pet = app
+            .get_webview_window("pet")
+            .ok_or(tauri::Error::WindowNotFound)?;
         if let Some(screen) = pet.current_monitor()? {
             let area = screen.work_area();
             let pos = pet.outer_position()?;
@@ -102,14 +108,21 @@ fn configure_menu(app: AppHandle, labels: [String; 5]) -> Result<(), String> {
         if let Some(tray) = app.tray_by_id("pudding") {
             tray.set_menu(Some(menu))?;
         } else {
+            let icon = app
+                .default_window_icon()
+                .ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?
+                .clone();
             TrayIconBuilder::with_id("pudding")
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(icon)
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     let result = match event.id.as_ref() {
                         "home" => present(app, false),
                         "chat" => present(app, true),
-                        "hide" => app.get_webview_window("pet").unwrap().hide(),
+                        "hide" => app
+                            .get_webview_window("pet")
+                            .ok_or(tauri::Error::WindowNotFound)
+                            .and_then(|w| w.hide()),
                         "restore" => place_pet(app),
                         "quit" => {
                             app.exit(0);

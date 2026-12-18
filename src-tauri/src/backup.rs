@@ -32,7 +32,7 @@ fn file(path: &Path) -> bool {
 }
 
 fn valid(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    crate::storage::is_hex_id(id, 64)
 }
 
 impl Paths {
@@ -81,10 +81,7 @@ impl Paths {
 }
 
 fn check(window: &WebviewWindow) -> Result<()> {
-    if window.label() != "main" {
-        return Err(ERROR);
-    }
-    Ok(())
+    crate::storage::require_main_window(window, ERROR)
 }
 
 fn snapshot(dir: &Path, id: &str) -> Result<PathBuf> {
@@ -181,14 +178,14 @@ pub async fn list_backups(window: WebviewWindow) -> Result<Vec<Entry>> {
 
 #[tauri::command]
 pub async fn create_backup(window: WebviewWindow) -> Result<String> {
-    check(&window)?;
     let storage = window.state::<Storage>();
-    let guard = storage.0.lock().map_err(|_| ERROR)?;
-    capture(
-        guard.as_ref().ok_or(ERROR)?,
-        &notes::library(&window)?,
-        &window.state::<Paths>().backups()?,
-    )
+    storage.with_db(&window, ERROR, |db| {
+        capture(
+            db,
+            &notes::library(&window)?,
+            &window.state::<Paths>().backups()?,
+        )
+    })
 }
 
 #[tauri::command]
@@ -306,21 +303,21 @@ pub async fn restore_backup(window: WebviewWindow, id: String, recovery: bool) -
     let dir = paths.backups()?;
     let staged = stage(&paths.root, &dir, &id)?;
     let storage = window.state::<Storage>();
-    let guard = storage.0.lock().map_err(|_| ERROR)?;
-    if Paths::resolve(&paths.root) != paths.active {
-        return Err(ERROR);
-    }
-    // Recovery is explicitly confirmed when the desktop could not load state.
-    // The old directory is retained regardless of whether a snapshot is possible.
-    if !recovery {
-        capture(
-            guard.as_ref().ok_or(ERROR)?,
-            &notes::library(&window)?,
-            &dir,
-        )?;
-    }
-    activate(&paths.root, staged)?;
-    drop(guard);
+    storage.lock_opt(ERROR, |guard| {
+        if Paths::resolve(&paths.root) != paths.active {
+            return Err(ERROR);
+        }
+        // Recovery is explicitly confirmed when the desktop could not load state.
+        // The old directory is retained regardless of whether a snapshot is possible.
+        if !recovery {
+            capture(
+                guard.as_ref().ok_or(ERROR)?,
+                &notes::library(&window)?,
+                &dir,
+            )?;
+        }
+        activate(&paths.root, staged)
+    })?;
     window.app_handle().request_restart();
     Ok(())
 }

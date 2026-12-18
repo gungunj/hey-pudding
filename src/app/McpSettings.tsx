@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { request, type Scope } from "../memory/client";
 import { syncMemory } from "../chat/workspace";
+import { errorCode } from "../shared/ipc";
 
 type Grant = { id: string; client: string; read: number; suggest: number };
 type Item = { id: string; title: string; revision: string; shared: number };
@@ -76,7 +77,7 @@ export function McpSettings({ space }: { space?: Scope }) {
       if (action === "mcp_grant") await syncMemory(true);
     } catch (e) {
       setNotice(
-        (e as { code?: string })?.code === "mcpMissing"
+        errorCode(e) === "mcpMissing"
           ? "mcpMissing"
           : action === "mcp_install"
             ? "mcpInstallFailed"

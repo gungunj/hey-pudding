@@ -39,12 +39,23 @@ export function MemoryDialog({
   }, [initial]);
 
   useEffect(() => {
-    void listNotes().then(setNotes, () => setFailed(true));
+    let live = true;
+    void listNotes().then(
+      (list) => {
+        if (live) setNotes(list);
+      },
+      () => {
+        if (live) setFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
   }, []);
 
   const items = memories.map((m) => ({
     id: m.id,
-    source: m.source!,
+    source: m.source as Source | undefined,
     label: t(m.category),
     text: describe(m),
     record: m as Memory | undefined,
@@ -63,8 +74,8 @@ export function MemoryDialog({
       " " +
       i.text +
       " " +
-      (i.id === "trip"
-        ? chats.find((c) => c.id === i.source.chat)?.turns[i.source.step]
+      (i.id === "trip" && i.source
+        ? chats.find((c) => c.id === i.source!.chat)?.turns[i.source!.step]
             ?.question
         : "")
     )
@@ -73,8 +84,8 @@ export function MemoryDialog({
   );
   const current = matches.find((i) => i.id === focus) ?? matches[0];
   const turn =
-    current &&
-    chats.find((c) => c.id === current.source.chat)?.turns[current.source.step];
+    current?.source &&
+    chats.find((c) => c.id === current.source!.chat)?.turns[current.source!.step];
   const linked = turn
     ? notes.filter((note) =>
         note.sources.some((s) => resolveSource(chats, s) === turn),
@@ -152,7 +163,7 @@ export function MemoryDialog({
                     <small>{t("source")}</small>
                     <button
                       className="btn-link"
-                      onClick={() => jump(current.source)}
+                      onClick={() => current.source && jump(current.source)}
                     >
                       {t("jumpToChat")}
                       <ArrowUpRight size={13} />

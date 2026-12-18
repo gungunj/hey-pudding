@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { request, type Projection } from "../memory/client";
 import { scopeOf, useSession, type Chat } from "./session";
-import { day, type Trip } from "../memory/memory";
+import { day, tripId, type Trip } from "../memory/memory";
 
 import type { Memory } from "../memory/records";
 
@@ -124,7 +124,7 @@ function memoryChanges(previous: Snapshot, next: Snapshot): MemoryChange[] {
     )
       changes.push({
         action: "clearTrip",
-        id: "trip:" + old.source.chat + ":" + old.source.step,
+        id: tripId(old.source),
         expectedVersion: old.version ?? 1,
       });
   }

@@ -241,3 +241,18 @@ export function conversation(
   else if (start || !/(?:周末|weekend)/i.test(text)) return;
   return { key: "askDates", trip: { ...proposal, askedAt: source.step } };
 }
+
+export function tripId(source: Source): string {
+  return `trip:${source.chat}:${source.step}`;
+}
+
+export function spaceLabel(
+  scope: { id: string; label: string },
+  t: (key: string) => string,
+): string {
+  if (scope.id === "personal" && scope.label === "Personal")
+    return t("personalSpace");
+  if (scope.id === "global" && scope.label === "Global")
+    return t("globalSpace");
+  return scope.label;
+}

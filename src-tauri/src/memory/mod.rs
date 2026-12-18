@@ -21,7 +21,7 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
         1..=3 => (),
-        4 => return tx.commit(),
+        v if v == crate::storage::CURRENT_SCHEMA_VERSION => return tx.commit(),
         _ => return Err(INVALID),
     }
     if version < 2 {

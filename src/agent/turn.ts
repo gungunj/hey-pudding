@@ -11,6 +11,8 @@ import {
   type Reference,
 } from "./references";
 import { recall } from "../memory/recall";
+import { tripId } from "../memory/memory";
+import { isDesktop } from "../shared/ipc";
 import { useProjection, syncMemory } from "../chat/workspace";
 import { scopeOf, useSession } from "../chat/session";
 
@@ -47,8 +49,7 @@ export async function submitModel(override?: Reference[]) {
     profile.provider !== "demo" &&
     automaticLookup(profile) &&
     needsEvidence(question);
-  const native =
-    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  const native = isDesktop();
   const scope_id = scopeOf(session);
   const previous = active.turns.at(-1);
   const lookup = lookupQuestion(question, previous?.question);
@@ -175,11 +176,7 @@ export async function submitModel(override?: Reference[]) {
                 };
               if (r.kind === "trip")
                 return {
-                  id:
-                    "trip:" +
-                    live.trip?.source.chat +
-                    ":" +
-                    live.trip?.source.step,
+                  id: live.trip ? tripId(live.trip.source) : "trip:undefined:undefined",
                   scope_id,
                   version: live.trip?.version,
                 };

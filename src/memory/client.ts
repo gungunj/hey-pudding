@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { errorCode } from "../shared/ipc";
 import type { Category, Memory } from "./records";
 import type { Trip } from "./memory";
 
@@ -95,7 +96,7 @@ export async function request<T>(
     try {
       return await invoke<T>("memory_request", { request });
     } catch (e) {
-      if ((e as { code?: string })?.code !== "busy" || attempt >= 2) throw e;
+      if (errorCode(e) !== "busy" || attempt >= 2) throw e;
       await new Promise((resolve) => setTimeout(resolve, 60 * (attempt + 1)));
     }
   }
