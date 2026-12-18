@@ -111,7 +111,7 @@ macOS 应用内置 `pudding-mcp`。单独编译开发版可运行 `cargo build -
 
 ## 架构与隐私边界
 
-- **无本地 Agent 常驻服务**：[Pi Agent Core](src/agent/piRuntime.ts) 在 WebView 内管理对话回合，[本地 Rust 对话模块](src-tauri/src/agent/mod.rs) 组装上下文，[模型适配层](src-tauri/src/providers/mod.rs) 直接读取钥匙串并处理流式请求。文档提取由独立 Swift 工具完成。
+- **无本地 Agent 常驻服务**：[Pi Agent Core](src/agent/piRuntime.ts) 在 WebView 内管理对话回合，[本地 Rust 对话模块](src-tauri/src/agent.rs) 组装上下文，[模型适配层](src-tauri/src/providers.rs) 直接读取钥匙串并处理流式请求。文档提取由独立 Swift 工具完成。
 - **云端外发**。聊天自动检索与 Wiki 自动整理分别授权。聊天的云端预览保留 5 分钟，取消预览不会发送。Wiki 默认逐篇确认。
 - **聊天发送范围**：包含系统提示、当前输入、同一会话最近最多 6 轮真实对话，以及可选的一条行程、最多 2 条记忆和 2 篇 Wiki 摘录。去掉引用不会清除同一会话的普通历史消息。
 - **当前文档限制**：UTF-8 Markdown、TXT、PDF、PNG、JPEG，单文件上限 16 MiB；未加密 PDF，上限 200 页与 32 个处理分段。

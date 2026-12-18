@@ -5,11 +5,16 @@ import { useSession } from "../chat/session";
 import { catalog, type Material } from "../knowledge/materialClient";
 import { listNotes, resolveSource, title, type Note } from "../notes/notes";
 import { day, type Source } from "./memory";
-import { request, type Detail, type Receipt } from "./client";
+import {
+  request,
+  type Detail,
+  type MemoryMutationAction,
+  type Receipt,
+} from "./client";
 import { readEvidenceSource } from "./evidence";
 
 export type SaveMemory = (
-  action: string,
+  action: MemoryMutationAction,
   fields: object,
 ) => Promise<Receipt | undefined>;
 
@@ -120,7 +125,7 @@ export function MemoryDetail({
     };
   }, [detail]);
 
-  const act = (action: string, extra: object = {}) =>
+  const act = (action: MemoryMutationAction, extra: object = {}) =>
     save(action, { ...target, ...extra });
 
   return (

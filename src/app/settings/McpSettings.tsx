@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { request, type Scope } from "../../memory/client";
+import {
+  request,
+  type MemoryQueryAction,
+  type Scope,
+} from "../../memory/client";
 import { syncMemory } from "../../memory/projection";
 import { errorCode } from "../../shared/ipc";
 
@@ -56,7 +60,7 @@ export function McpSettings({ space }: { space?: Scope }) {
     };
   }, [open, allowed, scope_id]);
 
-  async function change(action: string, fields: object) {
+  async function change(action: MemoryQueryAction, fields: object) {
     if (busy || !allowed) return;
     setBusy(true);
     setNotice("");

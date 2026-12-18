@@ -111,7 +111,7 @@ For each provider, start a fresh chat and ask for a short poem. Verify that a si
 
 ## Architecture & privacy boundaries
 
-- **No local agent daemon**: [Pi Agent Core](src/agent/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](src-tauri/src/agent/mod.rs) prepares context and the [provider layer](src-tauri/src/providers/mod.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
+- **No local agent daemon**: [Pi Agent Core](src/agent/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](src-tauri/src/agent.rs) prepares context and the [provider layer](src-tauri/src/providers.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
 - **Cloud permissions**. Automatic chat retrieval and cloud Wiki indexing have separate controls. Chat previews expire after 5 minutes. Canceling the preview sends nothing. Wiki indexing defaults to per-document confirmation.
 - **Chat request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
 - **Current document limits**: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 processing chunks.

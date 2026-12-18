@@ -3,11 +3,46 @@ import { errorCode } from "../shared/ipc";
 import type { Category, Memory } from "./records";
 import type { Trip } from "./memory";
 
+export type Visibility = "private" | "local_only" | "shared";
+export type EvidenceKind =
+  | "turn"
+  | "material"
+  | "wiki"
+  | "user_action"
+  | "agent";
+export type ConfirmationState = "pending" | "confirmed" | "rejected";
+export type MemoryStatus = "active" | "superseded" | "withdrawn" | "expired" | "forgotten";
+
+export type MemoryQueryAction =
+  | "fetch"
+  | "inspect"
+  | "changes_since"
+  | "list_scopes"
+  | "projection"
+  | "mcp_status"
+  | "mcp_grant"
+  | "mcp_install"
+  | "mcp_revoke"
+  | "mcp_share";
+
+export type MemoryMutationAction =
+  | "create_scope"
+  | "update_scope"
+  | "store"
+  | "confirm"
+  | "reject"
+  | "correct"
+  | "reschedule"
+  | "undo"
+  | "forget";
+
+export type MemoryAction = MemoryQueryAction | MemoryMutationAction;
+
 export type Scope = {
   id: string;
   kind: "personal" | "global" | "project";
   label: string;
-  visibility: "private" | "local_only" | "shared";
+  visibility: Visibility;
   revision: number;
 };
 export type Projection = {
@@ -23,13 +58,13 @@ export type Hit = {
   title: string;
   excerpt: string;
   kind: Category;
-  confirmation: string;
+  confirmation: ConfirmationState | string;
   citations: Evidence[];
 };
 export type Evidence = {
   source_id: string;
   session_id?: string;
-  kind: string;
+  kind: EvidenceKind | string;
   native_key: string;
   revision: string;
   locator: { role?: string; start?: number; end?: number; page?: number };
@@ -63,11 +98,11 @@ export type Detail = {
     body: string;
     semantic_key?: string;
     kind: Category;
-    confirmation: string;
-    status: string;
+    confirmation: ConfirmationState | string;
+    status: MemoryStatus | string;
     version: number;
     reason?: string;
-    visibility: string;
+    visibility: Visibility | string;
     supersedes_id?: string;
     event?: {
       start_date?: string;
@@ -88,7 +123,7 @@ export type Receipt = Change & {
   outcome?: string;
 };
 export async function request<T>(
-  action: string,
+  action: MemoryAction,
   fields: object = {},
 ): Promise<T> {
   const request = { action, ...fields };
@@ -101,6 +136,6 @@ export async function request<T>(
     }
   }
 }
-export function mutate(action: string, fields: object) {
+export function mutate(action: MemoryMutationAction, fields: object) {
   return request<Receipt>(action, { op_id: crypto.randomUUID(), ...fields });
 }
