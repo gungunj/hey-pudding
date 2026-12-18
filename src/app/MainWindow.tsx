@@ -10,13 +10,9 @@ import {
   Sun,
   Lightbulb,
   Map,
-  ChevronDown,
   ChevronRight,
   ArrowLeft,
   PanelLeft,
-  Inbox,
-  Undo2,
-  X,
 } from "lucide-react";
 import i18n from "../shared/i18n";
 import { useSession, chatTitle } from "../chat/session";
@@ -26,9 +22,11 @@ import { Composer } from "../chat/Composer";
 import type { Reference } from "../agent/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { Review } from "../memory/Review";
+import { RecallStrip } from "../memory/RecallStrip";
 import { spaceLabel } from "../memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
-import { automaticWiki, wikiEnabled } from "../knowledge/wikiPolicy";
+import { wikiEnabled } from "../knowledge/wikiPolicy";
+import { CaptureBar, CaptureTray } from "./CaptureBanner";
 import { useModel } from "../agent/models";
 import { stop, submitModel } from "../agent/turn";
 import { Sidebar } from "./Sidebar";
@@ -661,64 +659,17 @@ export function MainWindow({
                       </article>
                     )}
                   </div>
-                  {captureNotice && (
-                    <div
-                      className="capture-bar"
-                      role={captureNotice.error ? "alert" : "status"}
-                    >
-                      <Inbox size={15} />
-                      <span className="truncate">
-                        {captureNotice.busy
-                          ? t("capturingSource")
-                          : captureNotice.error
-                            ? t(captureNotice.error)
-                            : t("capturedSource", {
-                                name: captureNotice.name,
-                              })}
-                      </span>
-                      {captureNotice.id && (
-                        <button
-                          onClick={() => {
-                            const id = captureNotice.id!;
-                            cancelWiki(id);
-                            setCaptureNotice(undefined);
-                            void removeMaterial(id).then(() =>
-                              refreshWiki(),
-                            );
-                          }}
-                        >
-                          <Undo2 size={14} />
-                          {t("undoCapture")}
-                        </button>
-                      )}
-                      {!captureNotice.busy && (
-                        <button
-                          aria-label={t("close")}
-                          onClick={() => setCaptureNotice(undefined)}
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  <CaptureBar
+                    notice={captureNotice}
+                    onUndo={(id) => {
+                      cancelWiki(id);
+                      setCaptureNotice(undefined);
+                      void removeMaterial(id).then(() => refreshWiki());
+                    }}
+                    onDismiss={() => setCaptureNotice(undefined)}
+                  />
                   {composer}
-                  {trayOver && (
-                    <div className="chat-tray" aria-live="polite">
-                      <Character still />
-                      <div className="chat-tray-dish">
-                        <Inbox size={20} />
-                        <div>
-                          <strong>{t("trayDrop")}</strong>
-                          <small>
-                            {automaticWiki(wikiProfile) &&
-                            wikiProfile.provider !== "ollama"
-                              ? t("wikiAutoHint", { model: wikiProfile.model })
-                              : t("chatTrayHint")}
-                          </small>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                  <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
                 </section>
                 {point && !quick && point.chat === selected && (
                   <TurnPanel
@@ -746,64 +697,17 @@ export function MainWindow({
                       <ChevronRight />
                     </button>
                   )}
-                  {captureNotice && (
-                    <div
-                      className="capture-bar"
-                      role={captureNotice.error ? "alert" : "status"}
-                    >
-                      <Inbox size={15} />
-                      <span className="truncate">
-                        {captureNotice.busy
-                          ? t("capturingSource")
-                          : captureNotice.error
-                            ? t(captureNotice.error)
-                            : t("capturedSource", {
-                                name: captureNotice.name,
-                              })}
-                      </span>
-                      {captureNotice.id && (
-                        <button
-                          onClick={() => {
-                            const id = captureNotice.id!;
-                            cancelWiki(id);
-                            setCaptureNotice(undefined);
-                            void removeMaterial(id).then(() =>
-                              refreshWiki(),
-                            );
-                          }}
-                        >
-                          <Undo2 size={14} />
-                          {t("undoCapture")}
-                        </button>
-                      )}
-                      {!captureNotice.busy && (
-                        <button
-                          aria-label={t("close")}
-                          onClick={() => setCaptureNotice(undefined)}
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                  )}
+                  <CaptureBar
+                    notice={captureNotice}
+                    onUndo={(id) => {
+                      cancelWiki(id);
+                      setCaptureNotice(undefined);
+                      void removeMaterial(id).then(() => refreshWiki());
+                    }}
+                    onDismiss={() => setCaptureNotice(undefined)}
+                  />
                   {composer}
-                  {trayOver && (
-                    <div className="chat-tray" aria-live="polite">
-                      <Character still />
-                      <div className="chat-tray-dish">
-                        <Inbox size={20} />
-                        <div>
-                          <strong>{t("trayDrop")}</strong>
-                          <small>
-                            {automaticWiki(wikiProfile) &&
-                            wikiProfile.provider !== "ollama"
-                              ? t("wikiAutoHint", { model: wikiProfile.model })
-                              : t("chatTrayHint")}
-                          </small>
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                  <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
                   <div className="actions">
                     {(
                       [
@@ -918,71 +822,6 @@ export function MainWindow({
           </form>
         )}
       </dialog>
-    </div>
-  );
-}
-
-function RecallStrip({
-  items,
-  chats,
-  onInspect,
-  onJump,
-}: {
-  items: Memory[];
-  chats: ReturnType<typeof useSession.getState>["chats"];
-  onInspect: (id: string) => void;
-  onJump: (source: Source) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  if (!items.length) return null;
-  const first = items[0];
-  return (
-    <div className="recall-strip">
-      <button
-        className="recall-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        <span className="truncate">
-          {items.length === 1
-            ? t("recalledOne", {
-                category: t(first.category),
-                text: describe(first),
-              })
-            : t("recalledMany", { count: items.length })}
-        </span>
-      </button>
-      {open && (
-        <div className="recall-list">
-          {items.map((m) => {
-            const quote =
-              m.source &&
-              chats.find((c) => c.id === m.source!.chat)?.turns[m.source!.step]
-                ?.question;
-            return (
-              <div className="recall-card" key={m.id}>
-                <div className="recall-card-head">
-                  <small>{t(m.category)}</small>
-                  <div className="recall-card-actions">
-                    <button onClick={() => onInspect(m.id)}>
-                      {t("inspectMemory")}
-                    </button>
-                    {m.source && (
-                      <button onClick={() => onJump(m.source!)}>
-                        {t("jumpToChat")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p>{describe(m)}</p>
-                {quote && <small className="recall-quote">{quote}</small>}
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
