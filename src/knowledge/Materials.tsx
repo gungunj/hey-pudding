@@ -3,17 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, Upload, LockKeyhole, Link2 } from "lucide-react";
 import { cancelWiki } from "./wiki";
+import {
+  catalog,
+  importUrl,
+  indexAttachment,
+  readMaterial,
+  removeMaterial,
+  type Material,
+} from "./materialClient";
 import { type Note } from "../notes/notes";
 
-export type Material = {
-  id: string;
-  name: string;
-  kind: "text" | "png" | "jpeg" | "pdf";
-  size: number;
-  vault?: boolean;
-  searchable?: boolean;
-};
-export const catalog = () => invoke<Material[]>("list_materials");
+export { catalog, type Material };
 
 function readFile(file: File) {
   return new Promise<string>((resolve, reject) => {
@@ -46,9 +46,7 @@ export function ImportMaterial({
     setBusy(true);
     setError("");
     try {
-      const item = await invoke<{ id: string; name: string }>("import_url", {
-        url: trimmed,
-      });
+      const item = await importUrl(trimmed);
       setUrl("");
       done(item.id, await catalog());
     } catch (e) {
@@ -170,7 +168,7 @@ export function MaterialView({
     setBusy(true);
     setFailed(false);
     try {
-      setContent(await invoke<string>("read_material", { id: item.id }));
+      setContent(await readMaterial(item.id));
     } catch {
       setFailed(true);
     } finally {
@@ -208,7 +206,7 @@ export function MaterialView({
               setBusy(true);
               setFailed(false);
               try {
-                await invoke("index_attachment", { id: item.id });
+                await indexAttachment(item.id);
                 setSearchable(true);
               } catch {
                 setFailed(true);
@@ -258,7 +256,7 @@ export function MaterialView({
                 setBusy(true);
                 try {
                   cancelWiki(item.id);
-                  await invoke("remove_material", { id: item.id });
+                  await removeMaterial(item.id);
                   removed();
                 } catch {
                   setFailed(true);

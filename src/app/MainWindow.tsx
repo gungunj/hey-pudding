@@ -33,8 +33,8 @@ import { useModel } from "../agent/models";
 import { stop, submitModel } from "../agent/turn";
 import { Sidebar } from "./Sidebar";
 import { Approval } from "../chat/Approval";
-import { McpSettings } from "./McpSettings";
-import { BackupSettings } from "./BackupSettings";
+import { McpSettings } from "./settings/McpSettings";
+import { BackupSettings } from "./settings/BackupSettings";
 import { ModelSettings } from "../agent/ModelSettings";
 import { Markdown } from "../shared/Markdown";
 
@@ -46,7 +46,9 @@ import {
   type DropPayload,
 } from "../knowledge/capture";
 import { cancelWiki, refreshWiki, retireWikiJobs } from "../knowledge/wiki";
-import { useDisk, useProjection } from "../chat/workspace";
+import { useDisk } from "../chat/workspace";
+import { useProjection } from "../memory/projection";
+import { removeMaterial } from "../knowledge/materialClient";
 import type { Source } from "../memory/memory";
 import { describe, type Memory } from "../memory/records";
 
@@ -680,7 +682,7 @@ export function MainWindow({
                             const id = captureNotice.id!;
                             cancelWiki(id);
                             setCaptureNotice(undefined);
-                            void invoke("remove_material", { id }).then(() =>
+                            void removeMaterial(id).then(() =>
                               refreshWiki(),
                             );
                           }}
@@ -765,7 +767,7 @@ export function MainWindow({
                             const id = captureNotice.id!;
                             cancelWiki(id);
                             setCaptureNotice(undefined);
-                            void invoke("remove_material", { id }).then(() =>
+                            void removeMaterial(id).then(() =>
                               refreshWiki(),
                             );
                           }}

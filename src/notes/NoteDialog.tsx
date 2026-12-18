@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import { catalog, MaterialView, type Material } from "../knowledge/Materials";
+import { MaterialView } from "../knowledge/Materials";
+import { catalog, type Material } from "../knowledge/materialClient";
 import { updateWiki } from "../knowledge/wiki";
 import { Changes } from "../shared/Changes";
 

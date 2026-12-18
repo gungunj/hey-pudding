@@ -1,7 +1,7 @@
 import { request, type Hit, type Page } from "./client";
 import { matchMemories, memoryQuery, type Memory } from "./records";
 import { scopeOf, useSession } from "../chat/session";
-import { syncMemory, useProjection } from "../chat/workspace";
+import { syncMemory, useProjection } from "./projection";
 
 function fromHit(hit: Hit): Memory {
   const turn = hit.citations.find(

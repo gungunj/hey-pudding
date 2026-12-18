@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { syncMemory, useDisk } from "../chat/workspace";
-import { useWiki } from "../knowledge/wiki";
+import { useDisk } from "../../chat/workspace";
+import { syncMemory } from "../../memory/projection";
+import { useWiki } from "../../knowledge/wiki";
 
 type Entry = { id: string; created: number; bytes: number };
 type Action = "create_backup" | "restore_backup" | "delete_backup";

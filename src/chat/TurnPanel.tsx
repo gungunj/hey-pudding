@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, FileText, Map, X } from "lucide-react";
 import { Markdown } from "../shared/Markdown";
-import { catalog, MaterialView, type Material } from "../knowledge/Materials";
+import { MaterialView } from "../knowledge/Materials";
+import { catalog, type Material } from "../knowledge/materialClient";
 import { useSession, type Turn } from "./session";
 import {
   listNotes,

@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { request, type Projection } from "../memory/client";
+import {
+  registerSyncMemory,
+  syncMemory,
+  useProjection,
+} from "../memory/projection";
 import { scopeOf, useSession, type Chat } from "./session";
 import { day, tripId, type Trip } from "../memory/memory";
 
@@ -161,13 +166,7 @@ export function patchFor(revision: number, previous: Snapshot, next: Snapshot) {
   };
 }
 
-export const useProjection = create<{
-  current?: Projection;
-  includePrefs?: boolean;
-  preferences?: Memory[];
-  epoch: number;
-}>(() => ({ epoch: 0 }));
-export let syncMemory: (force?: boolean) => Promise<void> = async () => {};
+export { syncMemory, useProjection };
 export async function initialize() {
   try {
     const data = await invoke<Saved>("load_workspace");
@@ -175,15 +174,15 @@ export async function initialize() {
     useSession.setState(snapshot);
     let previous = { ...snapshot, chats: data.chats };
     let revision = data.revision;
-    let writing = false;
+    let writing: Promise<void> | null = null;
     let latest = useSession.getState();
     let applying = false;
     let generation = 0;
     let refreshNeeded = false;
     const desktop = typeof window !== "undefined";
-    syncMemory = async (force = false) => {
+    registerSyncMemory(async (force = false) => {
       if (!desktop) return;
-      while (writing) await new Promise((resolve) => setTimeout(resolve, 10));
+      while (writing) await writing;
       if (useDisk.getState().error) throw Error("disk");
       const scope_id = scopeOf(latest);
       const current = useProjection.getState().current;
@@ -217,41 +216,42 @@ export async function initialize() {
       } finally {
         applying = false;
       }
-    };
+    });
     // Coalesce edits within one space only. Skipping the intermediate space
     // in A → B → A would interpret the cleared projection as explicit deletions.
     const pending: Snapshot[] = [];
-    async function flush() {
+    function flush() {
       if (writing) return;
-      writing = true;
       generation++;
-
-      try {
-        while (pending.length) {
-          const captured = pending[0];
-          const patch = patchFor(revision, previous, captured);
-          refreshNeeded ||=
-            !!patch.memory.length ||
-            !!patch.removed.length ||
-            scopeOf(previous) !== scopeOf(captured);
-          await invoke("save_workspace", { patch });
-          previous = captured;
-          revision++;
-          pending.shift();
+      const run = (async () => {
+        try {
+          while (pending.length) {
+            const captured = pending[0];
+            const patch = patchFor(revision, previous, captured);
+            refreshNeeded ||=
+              !!patch.memory.length ||
+              !!patch.removed.length ||
+              scopeOf(previous) !== scopeOf(captured);
+            await invoke("save_workspace", { patch });
+            previous = captured;
+            revision++;
+            pending.shift();
+          }
+          useDisk.setState({ error: undefined, retry: undefined });
+        } catch (error) {
+          useDisk.setState(
+            error === "storageConflict"
+              ? { error: "storageConflict", retry: undefined }
+              : { error: "storageError", retry: flush },
+          );
+        } finally {
+          writing = null;
+          if (refreshNeeded && !useDisk.getState().error) {
+            void syncMemory(true).catch(() => {});
+          }
         }
-        useDisk.setState({ error: undefined, retry: undefined });
-      } catch (error) {
-        useDisk.setState(
-          error === "storageConflict"
-            ? { error: "storageConflict", retry: undefined }
-            : { error: "storageError", retry: flush },
-        );
-      } finally {
-        writing = false;
-        if (refreshNeeded && !useDisk.getState().error) {
-          void syncMemory(true).catch(() => {});
-        }
-      }
+      })();
+      writing = run;
     }
     useSession.subscribe((s) => {
       if (applying) return;

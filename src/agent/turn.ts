@@ -13,7 +13,7 @@ import {
 import { recall } from "../memory/recall";
 import { tripId } from "../memory/memory";
 import { isDesktop } from "../shared/ipc";
-import { useProjection, syncMemory } from "../chat/workspace";
+import { useProjection, syncMemory } from "../memory/projection";
 import { scopeOf, useSession } from "../chat/session";
 
 import {

@@ -13,9 +13,10 @@ import {
   X,
 } from "lucide-react";
 import { scopeOf, useSession } from "../chat/session";
-import { useProjection, useDisk, syncMemory } from "../chat/workspace";
+import { useDisk } from "../chat/workspace";
+import { syncMemory, useProjection } from "./projection";
 import { useModel } from "../agent/models";
-import { catalog, type Material } from "../knowledge/Materials";
+import { catalog, readMaterial, type Material } from "../knowledge/materialClient";
 import { listNotes, resolveSource, title, type Note } from "../notes/notes";
 import { day, spaceLabel, tripId, type Source } from "./memory";
 import { errorCode } from "../shared/ipc";
@@ -560,7 +561,7 @@ function Details({
                     { page: e.native_key },
                   )
                 ).find((v) => String(v.version) === e.revision)?.body
-              : await invoke<string>("read_material", { id: e.native_key });
+              : await readMaterial(e.native_key);
           if (live && text) {
             const excerpt = Array.from(text)
               .slice(e.locator.start, e.locator.end)
@@ -960,7 +961,7 @@ function PassageDetail({ passage: p }: { passage: Passage }) {
                 { page: native_key },
               )
             ).find((v) => String(v.version) === revision)?.body
-          : await invoke<string>("read_material", { id: native_key });
+          : await readMaterial(native_key);
       if (p.format === "pdf") return;
       if (!text) throw Error();
       if (p.format === "png" || p.format === "jpeg") {

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { request, type Scope } from "../memory/client";
-import { syncMemory } from "../chat/workspace";
-import { errorCode } from "../shared/ipc";
+import { request, type Scope } from "../../memory/client";
+import { syncMemory } from "../../memory/projection";
+import { errorCode } from "../../shared/ipc";
 
 type Grant = { id: string; client: string; read: number; suggest: number };
 type Item = { id: string; title: string; revision: string; shared: number };
