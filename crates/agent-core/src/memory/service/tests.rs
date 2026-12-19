@@ -456,8 +456,8 @@ fn passages_backfill_v2_and_invalidate_edited_sources() {
         CREATE TABLE wiki_revisions(page TEXT,version INTEGER,body TEXT);",
     )
     .unwrap();
-    db.execute_batch(include_str!("../migrations/001_schema.sql")).unwrap();
-    db.execute_batch(include_str!("../migrations/002_service.sql")).unwrap();
+    db.execute_batch(include_str!("../../migrations/001_schema.sql")).unwrap();
+    db.execute_batch(include_str!("../../migrations/002_service.sql")).unwrap();
     db.execute(
         "INSERT INTO materials VALUES('doc','title','text',?)",
         [b"SQLite"],

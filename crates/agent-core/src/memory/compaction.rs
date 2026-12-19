@@ -454,13 +454,13 @@ mod tests {
              CREATE TABLE wiki_revisions(page TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL DEFAULT(unixepoch()), PRIMARY KEY(page,version));",
         )
         .unwrap();
-        db.execute_batch(include_str!("migrations/001_schema.sql"))
+        db.execute_batch(include_str!("../migrations/001_schema.sql"))
             .unwrap();
-        db.execute_batch(include_str!("migrations/002_service.sql"))
+        db.execute_batch(include_str!("../migrations/002_service.sql"))
             .unwrap();
-        db.execute_batch(include_str!("migrations/003_chunks.sql"))
+        db.execute_batch(include_str!("../migrations/003_chunks.sql"))
             .unwrap();
-        db.execute_batch(include_str!("migrations/004_mcp.sql"))
+        db.execute_batch(include_str!("../migrations/004_mcp.sql"))
             .unwrap();
         db.execute("INSERT INTO chats(id,draft) VALUES(7,'kept draft')", [])
             .unwrap();
