@@ -2,20 +2,85 @@
 pub(crate) mod completion;
 mod stream;
 use agent_core::context::Plan;
-use security_framework::passwords::{
-    delete_generic_password, get_generic_password, set_generic_password,
-};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    fs,
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, OnceLock},
     time::Duration,
 };
 use zeroize::Zeroizing;
-const SERVICE: &str = "app.pudding.companion.model";
+const CREDENTIALS_FILE: &str = "credentials.json";
 pub(crate) const LOCAL: &str = "http://127.0.0.1:11434/v1";
+static CREDENTIALS_DIR: OnceLock<PathBuf> = OnceLock::new();
 type Result<T> = std::result::Result<T, &'static str>;
+
+pub(crate) fn init_credentials_dir(dir: PathBuf) {
+    let _ = CREDENTIALS_DIR.set(dir);
+}
+
+fn credentials_path(dir: &Path) -> PathBuf {
+    dir.join(CREDENTIALS_FILE)
+}
+
+fn load_credentials_map(dir: &Path) -> Result<HashMap<String, String>> {
+    let path = credentials_path(dir);
+    match fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw).map_err(|_| "keyError"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(HashMap::new()),
+        Err(_) => Err("keyError"),
+    }
+}
+
+fn read_file_key(dir: &Path, account: &str) -> Result<String> {
+    let map = load_credentials_map(dir)?;
+    map.get(account).cloned().ok_or("keyError")
+}
+
+fn write_file_key(dir: &Path, account: &str, value: Option<&str>) -> Result<()> {
+    if !dir.exists() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|_| "keyError")?;
+    }
+    let mut map = load_credentials_map(dir)?;
+    match value {
+        Some(v) => {
+            map.insert(account.to_owned(), v.to_owned());
+        }
+        None => {
+            map.remove(account);
+        }
+    }
+    let target = credentials_path(dir);
+    if map.is_empty() {
+        return match fs::remove_file(&target) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("keyError"),
+        };
+    }
+    let body = serde_json::to_vec(&map).map_err(|_| "keyError")?;
+    let tmp = dir.join(format!("{CREDENTIALS_FILE}.tmp-{}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|_| "keyError")?;
+    file.write_all(&body).map_err(|_| "keyError")?;
+    file.sync_all().map_err(|_| "keyError")?;
+    drop(file);
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|_| "keyError")?;
+    fs::rename(&tmp, &target).map_err(|_| "keyError")
+}
 
 #[derive(Deserialize, Clone)]
 pub struct Profile {
@@ -135,15 +200,8 @@ pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool
     KEYS.lock()
         .map_err(|_| "keyError")?
         .update(&profile, key, forget, |account, value| {
-            if let Some(value) = value {
-                set_generic_password(SERVICE, account, value.as_bytes()).map_err(|_| "keyError")
-            } else {
-                match delete_generic_password(SERVICE, account) {
-                    Ok(()) => Ok(()),
-                    Err(e) if e.code() == -25300 => Ok(()),
-                    Err(_) => Err("keyError"),
-                }
-            }
+            let dir = CREDENTIALS_DIR.get().ok_or("keyError")?;
+            write_file_key(dir, account, value)
         })
 }
 
@@ -189,8 +247,8 @@ pub(crate) fn credential(profile: &Profile) -> Result<Zeroizing<String>> {
     KEYS.lock()
         .map_err(|_| "keyError")?
         .resolve(profile, |account| {
-            let bytes = get_generic_password(SERVICE, account).map_err(|_| "keyError")?;
-            String::from_utf8(bytes).map_err(|_| "keyError")
+            let dir = CREDENTIALS_DIR.get().ok_or("keyError")?;
+            read_file_key(dir, account)
         })
 }
 
@@ -306,5 +364,25 @@ mod tests {
             assert!(p.validate().is_err());
         }
         assert!(!valid_key("abc\nxyz"));
+    }
+
+    #[test]
+    fn file_store_persists_with_0600_and_forgets_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = "openai/https://api.openai.com/v1";
+        write_file_key(dir.path(), account, Some("sk-test-123")).unwrap();
+        let path = credentials_path(dir.path());
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(read_file_key(dir.path(), account).unwrap(), "sk-test-123");
+
+        write_file_key(dir.path(), account, Some("sk-updated")).unwrap();
+        assert_eq!(read_file_key(dir.path(), account).unwrap(), "sk-updated");
+
+        write_file_key(dir.path(), account, None).unwrap();
+        assert!(read_file_key(dir.path(), account).is_err());
+        assert!(!path.exists());
     }
 }

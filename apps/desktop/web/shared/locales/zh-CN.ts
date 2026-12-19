@@ -211,7 +211,7 @@ export const zh: Record<keyof typeof en, string> = {
   reviewAuto: "自动检索，引用前确认",
   manualRefHint:
     "点击发送会一并发送你选中的引用，可各选一条行程、记忆和 Wiki 词条。",
-  keyHint: "密钥按服务商和地址存入钥匙串，本次运行中读取成功后会复用。",
+  keyHint: "密钥仅保存在本机应用私有文件中，不会包含在工作区备份内。",
   forgetKey: "移除已保存的密钥",
   removed: "已移除密钥。",
   save: "保存模型",

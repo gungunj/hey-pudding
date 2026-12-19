@@ -59,13 +59,10 @@ it.each(["openai", "deepseek", "custom"] as const)(
     expect(useModel.getState().run).toBeUndefined();
   },
 );
-it("keeps the storage preference but never writes the temporary secret to WebView storage", async () => {
-  await saveProfile(
-    { ...loadProfile("openai"), sessionOnly: true },
-    "temporary-test-value",
-  );
-  expect(loadProfile("openai").sessionOnly).toBe(true);
-  expect(invoke.mock.calls[0][1].profile.sessionOnly).toBe(true);
+it("never writes the API key to WebView storage", async () => {
+  await saveProfile(loadProfile("openai"), "temporary-test-value");
+  expect(invoke.mock.calls[0][1].profile).not.toHaveProperty("sessionOnly");
+  expect(invoke.mock.calls[0][1].key).toBe("temporary-test-value");
   expect([...store.values()].join("")).not.toContain("temporary-test-value");
 });
 it("cancels an optional automatic reference review and keeps the draft", async () => {

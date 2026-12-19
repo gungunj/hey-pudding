@@ -225,7 +225,7 @@ export const en = {
   manualRefHint:
     "Send includes only the references you select here. Select up to one trip, one memory and one Wiki page.",
   keyHint:
-    "Pudding stores each key by provider and URL in Keychain and reuses it until quit.",
+    "Saved in an app-only local file on this Mac, excluded from workspace backups.",
   forgetKey: "Remove saved key",
   removed: "Key removed.",
   save: "Save model",

@@ -86,38 +86,18 @@ export function ModelSettings({ close }: { close: () => void }) {
           {remote && (
             <>
               <label>
-                {t("keyStorage")}
-                <select
-                  value={draft.sessionOnly ? "session" : "keychain"}
-                  onChange={(e) => {
-                    setDraft({
-                      ...draft,
-                      sessionOnly: e.target.value === "session",
-                    });
-                    setNotice("");
-                  }}
-                >
-                  <option value="keychain">{t("keychain")}</option>
-                  <option value="session">{t("sessionOnly")}</option>
-                </select>
-              </label>
-              <label>
                 API Key
                 <input
                   type="password"
                   autoComplete="off"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
-                  placeholder={t(
-                    draft.sessionOnly ? "temporaryKey" : "keepKey",
-                  )}
+                  placeholder={t("keepKey")}
                 />
               </label>
-              <small>
-                {t(draft.sessionOnly ? "sessionKeyHint" : "keyHint")}
-              </small>
+              <small>{t("keyHint")}</small>
               <button className="remove" onClick={() => save(true)}>
-                {t(draft.sessionOnly ? "clearSessionKey" : "forgetKey")}
+                {t("forgetKey")}
               </button>
               <label>
                 {t("cloudRetrieval")}

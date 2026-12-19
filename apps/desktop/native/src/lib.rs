@@ -141,7 +141,9 @@ fn configure_menu(app: AppHandle, labels: [String; 5]) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(backup::Paths::new(app.path().app_data_dir()?));
+            let data_dir = app.path().app_data_dir()?;
+            providers::init_credentials_dir(data_dir.clone());
+            app.manage(backup::Paths::new(data_dir));
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             Ok(())
