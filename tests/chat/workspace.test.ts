@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke, isTauri: () => false }));
 vi.stubGlobal("localStorage", { getItem: () => null });
 const { initialize, useDisk } = await import("@desktop/chat/workspace");
 const { useSession } = await import("@desktop/chat/session");

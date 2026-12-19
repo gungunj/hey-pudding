@@ -1,6 +1,7 @@
-import { Inbox, Undo2, X } from "lucide-react";
+import { Inbox, Sparkles, Undo2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Profile } from "@agent-runtime/pi/models";
+import type { MemoryNoticeItem } from "@agent-runtime/memory/projection";
 import { Character } from "../companion/Character";
 import { automaticWiki } from "../knowledge/wikiPolicy";
 
@@ -43,6 +44,42 @@ export function CaptureBar({
           <X size={14} />
         </button>
       )}
+    </div>
+  );
+}
+
+export function MemoryNoticeBar({
+  items,
+  onView,
+  onUndo,
+  onDismiss,
+}: {
+  items: MemoryNoticeItem[];
+  onView: (id: string) => void;
+  onUndo: (items: MemoryNoticeItem[]) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!items.length) return null;
+  return (
+    <div className="capture-bar" role="status">
+      <Sparkles size={15} />
+      <span className="truncate">
+        {items.length === 1
+          ? t("memoryCapturedOne", { title: items[0].title })
+          : t("memoryCapturedMany", {
+              count: items.length,
+              title: items[0].title,
+            })}
+      </span>
+      <button onClick={() => onView(items[0].id)}>{t("viewMemory")}</button>
+      <button onClick={() => onUndo(items)}>
+        <Undo2 size={14} />
+        {t("undoMemory")}
+      </button>
+      <button aria-label={t("close")} onClick={onDismiss}>
+        <X size={14} />
+      </button>
     </div>
   );
 }

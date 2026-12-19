@@ -20,3 +20,22 @@ export function registerSyncMemory(next: SyncHandler) {
 export function syncMemory(force = false): Promise<void> {
   return handler(force);
 }
+
+export type MemoryNoticeItem = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  version: number;
+  scopeId: string;
+};
+
+export const useMemoryNotice = create<{
+  items: MemoryNoticeItem[];
+  set: (items: MemoryNoticeItem[]) => void;
+  clear: () => void;
+}>((set) => ({
+  items: [],
+  set: (items) => set({ items }),
+  clear: () => set({ items: [] }),
+}));

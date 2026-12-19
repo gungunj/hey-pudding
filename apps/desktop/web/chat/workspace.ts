@@ -4,8 +4,11 @@ import { request, type Projection } from "@agent-runtime/memory/client";
 import {
   registerSyncMemory,
   syncMemory,
+  useMemoryNotice,
   useProjection,
+  type MemoryNoticeItem,
 } from "@agent-runtime/memory/projection";
+import { useModel } from "@agent-runtime/pi/models";
 import { scopeOf, useSession, type Chat } from "./session";
 import { day, tripId, type Trip } from "@agent-runtime/memory/memory";
 
@@ -233,6 +236,49 @@ export async function initialize() {
               !!patch.removed.length ||
               scopeOf(previous) !== scopeOf(captured);
             await invoke("save_workspace", { patch });
+            if (desktop) {
+              const profile = useModel.getState().profile;
+              if (profile.provider !== "demo") {
+                const payload = {
+                  provider: profile.provider,
+                  base: profile.base,
+                  model: profile.model,
+                  autoRefs: !!profile.autoRefs,
+                  autoWiki: !!profile.autoWiki,
+                };
+                for (const change of patch.changes) {
+                  change.turns.forEach((turn, idx) => {
+                    if (!turn.model || turn.local) return;
+                    const call = invoke<Omit<MemoryNoticeItem, "scopeId">[]>(
+                      "extract_turn_memories",
+                      {
+                        profile: payload,
+                        chat: change.id,
+                        step: change.offset + idx,
+                        scopeId: change.scope,
+                      },
+                    );
+                    if (call && typeof call.then === "function") {
+                      void call
+                        .then((items) => {
+                          if (Array.isArray(items) && items.length > 0) {
+                            useMemoryNotice
+                              .getState()
+                              .set(
+                                items.map((m) => ({
+                                  ...m,
+                                  scopeId: change.scope,
+                                })),
+                              );
+                            void syncMemory(true).catch(() => {});
+                          }
+                        })
+                        .catch(() => {});
+                    }
+                  });
+                }
+              }
+            }
             previous = captured;
             revision++;
             pending.shift();

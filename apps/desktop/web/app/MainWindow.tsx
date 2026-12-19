@@ -25,7 +25,9 @@ import { RecallStrip } from "../memory/RecallStrip";
 import { spaceLabel } from "@agent-runtime/memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { wikiEnabled } from "../knowledge/wikiPolicy";
-import { CaptureBar, CaptureTray } from "./CaptureBanner";
+import { CaptureBar, CaptureTray, MemoryNoticeBar } from "./CaptureBanner";
+import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
+import { request } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
 import { stop, submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
@@ -117,6 +119,20 @@ export function MainWindow({
   }, []);
   const active = chats.find((c) => c.id === selected)!;
   const { profile, run } = useModel();
+  const memoryNotice = useMemoryNotice((s) => s.items);
+  const clearMemoryNotice = useMemoryNotice((s) => s.clear);
+  async function undoMemoryNotice(items: typeof memoryNotice) {
+    clearMemoryNotice();
+    for (const item of items) {
+      await request("forget", {
+        scope_id: item.scopeId,
+        op_id: `undo-notice-${crypto.randomUUID()}`,
+        memory_id: item.id,
+        expected_version: item.version,
+      }).catch(() => {});
+    }
+    void syncMemory(true).catch(() => {});
+  }
   const [refs, setRefs] = useState<Reference[]>();
   useEffect(() => setRefs(undefined), [selected, profile]);
   const [trayOver, setTrayOver] = useState(false);
@@ -665,6 +681,15 @@ export function MainWindow({
                     }}
                     onDismiss={() => setCaptureNotice(undefined)}
                   />
+                  <MemoryNoticeBar
+                    items={memoryNotice}
+                    onView={(id) => {
+                      clearMemoryNotice();
+                      openMemory(id);
+                    }}
+                    onUndo={(items) => void undoMemoryNotice(items)}
+                    onDismiss={clearMemoryNotice}
+                  />
                   {composer}
                   <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
                 </section>
@@ -702,6 +727,15 @@ export function MainWindow({
                       void removeMaterial(id).then(() => refreshWiki());
                     }}
                     onDismiss={() => setCaptureNotice(undefined)}
+                  />
+                  <MemoryNoticeBar
+                    items={memoryNotice}
+                    onView={(id) => {
+                      clearMemoryNotice();
+                      openMemory(id);
+                    }}
+                    onUndo={(items) => void undoMemoryNotice(items)}
+                    onDismiss={clearMemoryNotice}
                   />
                   {composer}
                   <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />

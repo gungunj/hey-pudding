@@ -1,6 +1,7 @@
 mod backup;
 mod harness;
 mod knowledge;
+mod memory_extract;
 mod notes;
 mod providers;
 mod storage;
@@ -190,6 +191,7 @@ pub fn run() {
             configure_menu,
             providers::configure_model,
             providers::list_saved_accounts,
+            memory_extract::extract_turn_memories,
             harness::prepare_turn,
             harness::run_turn,
             harness::cancel_turn
