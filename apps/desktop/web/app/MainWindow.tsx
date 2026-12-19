@@ -14,7 +14,6 @@ import {
   ArrowLeft,
   PanelLeft,
 } from "lucide-react";
-import i18n from "../shared/i18n";
 import { useSession, chatTitle } from "../chat/session";
 import { Character } from "../companion/Character";
 import { native, win, openSurface } from "../shared/desktop";
@@ -31,9 +30,7 @@ import { useModel } from "@agent-runtime/pi/models";
 import { stop, submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
 import { Approval } from "../chat/Approval";
-import { McpSettings } from "./settings/McpSettings";
-import { BackupSettings } from "./settings/BackupSettings";
-import { ModelSettings } from "@desktop/app/settings/ModelSettings";
+import { SettingsDialog } from "@desktop/app/settings/SettingsDialog";
 import { Markdown } from "../shared/Markdown";
 
 import type { Citation, Note } from "../notes/notes";
@@ -782,45 +779,21 @@ export function MainWindow({
           </button>
         </div>
       </dialog>
-      <dialog ref={dialog} onClose={() => setShowSettings(false)}>
-        <h2>{t(capabilities ? "capabilities" : "settings")}</h2>
-        {!native && <p>{t("previewPrivacy")}</p>}
-        {!capabilities && (
-          <>
-            <label>
-              {t("language")}
-              <select
-                value={i18n.language}
-                onChange={(e) => {
-                  localStorage.setItem("language", e.target.value);
-                  void i18n.changeLanguage(e.target.value);
-                }}
-              >
-                <option value="zh-CN">简体中文</option>
-                <option value="en">English</option>
-              </select>
-            </label>
-            <label>
-              {t("pause")}
-              <input type="checkbox" checked={paused} onChange={toggle} />
-            </label>
-            {native && showSettings && (
-              <>
-                <McpSettings key={space?.id} space={space} />
-                <BackupSettings blocked={!!run || !!captureNotice?.busy} />
-              </>
-            )}
-          </>
-        )}
-        {native ? (
-          showSettings && (
-            <ModelSettings close={() => dialog.current?.close()} />
-          )
-        ) : (
-          <form method="dialog">
-            <button>{t("close")}</button>
-          </form>
-        )}
+      <dialog
+        className="settings-dialog"
+        ref={dialog}
+        onClose={() => setShowSettings(false)}
+      >
+        <SettingsDialog
+          open={showSettings}
+          initialTab={native && capabilities ? "models" : "general"}
+          native={native}
+          paused={paused}
+          togglePaused={toggle}
+          space={space}
+          backupBlocked={!!run || !!captureNotice?.busy}
+          close={() => dialog.current?.close()}
+        />
       </dialog>
     </div>
   );

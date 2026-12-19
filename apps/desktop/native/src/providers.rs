@@ -30,9 +30,15 @@ fn credentials_path(dir: &Path) -> PathBuf {
 fn load_credentials_map(dir: &Path) -> Result<HashMap<String, String>> {
     let path = credentials_path(dir);
     match fs::read_to_string(&path) {
-        Ok(raw) => serde_json::from_str(&raw).map_err(|_| "keyError"),
+        Ok(raw) => serde_json::from_str(&raw).map_err(|_| {
+            eprintln!("[providers] failed to parse credentials store");
+            "keyError"
+        }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(HashMap::new()),
-        Err(_) => Err("keyError"),
+        Err(e) => {
+            eprintln!("[providers] failed to read credentials store: {}", e.kind());
+            Err("keyError")
+        }
     }
 }
 
@@ -41,13 +47,23 @@ fn read_file_key(dir: &Path, account: &str) -> Result<String> {
     map.get(account).cloned().ok_or("keyError")
 }
 
+fn list_file_accounts(dir: &Path) -> Result<Vec<String>> {
+    let map = load_credentials_map(dir)?;
+    let mut accounts: Vec<String> = map.into_keys().collect();
+    accounts.sort();
+    Ok(accounts)
+}
+
 fn write_file_key(dir: &Path, account: &str, value: Option<&str>) -> Result<()> {
     if !dir.exists() {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)
-            .map_err(|_| "keyError")?;
+            .map_err(|e| {
+                eprintln!("[providers] failed to create credentials dir: {}", e.kind());
+                "keyError"
+            })?;
     }
     let mut map = load_credentials_map(dir)?;
     match value {
@@ -63,10 +79,16 @@ fn write_file_key(dir: &Path, account: &str, value: Option<&str>) -> Result<()> 
         return match fs::remove_file(&target) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err("keyError"),
+            Err(e) => {
+                eprintln!("[providers] failed to remove credentials store: {}", e.kind());
+                Err("keyError")
+            }
         };
     }
-    let body = serde_json::to_vec(&map).map_err(|_| "keyError")?;
+    let body = serde_json::to_vec(&map).map_err(|_| {
+        eprintln!("[providers] failed to serialize credentials store");
+        "keyError"
+    })?;
     let tmp = dir.join(format!("{CREDENTIALS_FILE}.tmp-{}", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -74,12 +96,27 @@ fn write_file_key(dir: &Path, account: &str, value: Option<&str>) -> Result<()> 
         .truncate(true)
         .mode(0o600)
         .open(&tmp)
-        .map_err(|_| "keyError")?;
-    file.write_all(&body).map_err(|_| "keyError")?;
-    file.sync_all().map_err(|_| "keyError")?;
+        .map_err(|e| {
+            eprintln!("[providers] failed to open temp credentials file: {}", e.kind());
+            "keyError"
+        })?;
+    file.write_all(&body).map_err(|e| {
+        eprintln!("[providers] failed to write temp credentials file: {}", e.kind());
+        "keyError"
+    })?;
+    file.sync_all().map_err(|e| {
+        eprintln!("[providers] failed to sync temp credentials file: {}", e.kind());
+        "keyError"
+    })?;
     drop(file);
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|_| "keyError")?;
-    fs::rename(&tmp, &target).map_err(|_| "keyError")
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| {
+        eprintln!("[providers] failed to chmod temp credentials file: {}", e.kind());
+        "keyError"
+    })?;
+    fs::rename(&tmp, &target).map_err(|e| {
+        eprintln!("[providers] failed to replace credentials store: {}", e.kind());
+        "keyError"
+    })
 }
 
 #[derive(Deserialize, Clone)]
@@ -131,6 +168,21 @@ impl Profile {
     }
 }
 
+fn trim_invisible(raw: &str) -> &str {
+    raw.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}')
+    })
+}
+
+fn normalize_key(raw: &str) -> String {
+    let trimmed = trim_invisible(raw);
+    if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+        trim_invisible(&trimmed[7..]).to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 4096 && key.bytes().all(|c| c.is_ascii_graphic())
 }
@@ -176,7 +228,7 @@ impl Credentials {
                 persist(&slot.0, None)?;
             }
         } else if let Some(key) = key {
-            let key = Zeroizing::new(key);
+            let key = Zeroizing::new(normalize_key(&key));
             if !valid_key(&key) {
                 return Err("keyError");
             }
@@ -189,6 +241,37 @@ impl Credentials {
         }
         Ok(())
     }
+
+    fn ensure_present(
+        &self,
+        profile: &Profile,
+        exists: impl FnOnce(&str) -> bool,
+    ) -> Result<()> {
+        let slot = (profile.account(), profile.session_only);
+        if self.0.contains_key(&slot) || (!profile.session_only && exists(&slot.0)) {
+            Ok(())
+        } else {
+            Err("keyMissing")
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn list_saved_accounts() -> Result<Vec<String>> {
+    let mut set = std::collections::BTreeSet::new();
+    if let Ok(cache) = KEYS.lock() {
+        for (account, session_only) in cache.0.keys() {
+            if !session_only {
+                set.insert(account.clone());
+            }
+        }
+    }
+    if let Some(dir) = CREDENTIALS_DIR.get() {
+        for account in list_file_accounts(dir)? {
+            set.insert(account);
+        }
+    }
+    Ok(set.into_iter().collect())
 }
 
 #[tauri::command]
@@ -197,12 +280,21 @@ pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool
     if profile.local() {
         return Ok(());
     }
-    KEYS.lock()
-        .map_err(|_| "keyError")?
-        .update(&profile, key, forget, |account, value| {
-            let dir = CREDENTIALS_DIR.get().ok_or("keyError")?;
-            write_file_key(dir, account, value)
-        })
+    let mut cache = KEYS.lock().map_err(|_| "keyError")?;
+    if key.is_none() && !forget && !profile.session_only {
+        cache.ensure_present(&profile, |account| {
+            CREDENTIALS_DIR
+                .get()
+                .is_some_and(|dir| read_file_key(dir, account).is_ok())
+        })?;
+    }
+    cache.update(&profile, key, forget, |account, value| {
+        let dir = CREDENTIALS_DIR.get().ok_or_else(|| {
+            eprintln!("[providers] credentials directory is not initialized");
+            "keyError"
+        })?;
+        write_file_key(dir, account, value)
+    })
 }
 
 #[derive(Deserialize)]
@@ -276,8 +368,12 @@ pub async fn generate(
         .json(request)
         .send()
         .await
-        .map_err(|_| "connection")?;
+        .map_err(|e| {
+            eprintln!("[providers] request to {destination} failed: {e}");
+            "connection"
+        })?;
     if !response.status().is_success() {
+        eprintln!("[providers] {destination} returned HTTP {}", response.status());
         return Err("connection");
     }
     stream::reply(response, emit).await
@@ -384,5 +480,56 @@ mod tests {
         write_file_key(dir.path(), account, None).unwrap();
         assert!(read_file_key(dir.path(), account).is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn normalize_key_strips_bearer_prefix_and_bom() {
+        assert_eq!(normalize_key("  Bearer sk-abc123\u{200b} "), "sk-abc123");
+        assert_eq!(normalize_key("\u{feff}bearer sk-xyz\n"), "sk-xyz");
+        assert!(valid_key(&normalize_key("Bearer sk-abc123\u{200b}")));
+        assert!(!valid_key(&normalize_key("Bearer sk-abc 123")));
+        assert!(!valid_key(&normalize_key("Bearer sk-abc\n123")));
+    }
+
+    #[test]
+    fn missing_key_on_empty_save_returns_key_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cache = Credentials::default();
+        let p = Profile {
+            provider: "openai".into(),
+            base: "https://api.openai.com/v1".into(),
+            model: "gpt-4.1-mini".into(),
+            session_only: false,
+        };
+        assert_eq!(
+            cache.ensure_present(&p, |a| read_file_key(dir.path(), a).is_ok()),
+            Err("keyMissing")
+        );
+        cache
+            .update(&p, Some("Bearer sk-saved-1".into()), false, |a, v| {
+                write_file_key(dir.path(), a, v)
+            })
+            .unwrap();
+        assert_eq!(read_file_key(dir.path(), &p.account()).unwrap(), "sk-saved-1");
+        assert!(cache
+            .ensure_present(&p, |a| read_file_key(dir.path(), a).is_ok())
+            .is_ok());
+    }
+
+    #[test]
+    fn list_file_accounts_returns_only_account_names() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(list_file_accounts(dir.path()).unwrap().is_empty());
+        write_file_key(dir.path(), "openai/https://api.openai.com/v1", Some("sk-1")).unwrap();
+        write_file_key(dir.path(), "deepseek/https://api.deepseek.com", Some("sk-2")).unwrap();
+        let accounts = list_file_accounts(dir.path()).unwrap();
+        assert_eq!(
+            accounts,
+            vec![
+                "deepseek/https://api.deepseek.com".to_string(),
+                "openai/https://api.openai.com/v1".to_string(),
+            ]
+        );
+        assert!(accounts.iter().all(|a| !a.contains("sk-")));
     }
 }

@@ -189,6 +189,7 @@ pub fn run() {
             forward_pet_drop,
             configure_menu,
             providers::configure_model,
+            providers::list_saved_accounts,
             harness::prepare_turn,
             harness::run_turn,
             harness::cancel_turn

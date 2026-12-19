@@ -10,8 +10,14 @@ vi.stubGlobal("localStorage", {
   getItem: (key: string) => store.get(key),
   setItem: (key: string, value: string) => store.set(key, value),
 });
-const { useModel, saveProfile, loadProfile } =
-  await import("@agent-runtime/pi/models");
+const {
+  useModel,
+  saveProfile,
+  loadProfile,
+  inferProviderKind,
+  loadProviderEntries,
+  saveProviderEntries,
+} = await import("@agent-runtime/pi/models");
 const { submitModel, stop, generate } = await import("@agent-runtime/pi/turn");
 const { useSession } = await import("@desktop/chat/session");
 const state = useSession.getState;
@@ -455,4 +461,39 @@ it("saves cloud indexing separately from chat retrieval and other providers", as
   expect(loadProfile("deepseek").autoWiki).toBeFalsy();
   await saveProfile({ ...loadProfile("openai"), autoWiki: false }, "");
   expect(loadProfile("openai").autoWiki).toBe(false);
+});
+
+it("merges user models in localStorage without injecting predefined presets or leaking into Rust IPC", async () => {
+  await saveProfile(
+    {
+      ...loadProfile("deepseek"),
+      model: "deepseek-v4-custom",
+      models: ["deepseek-chat", "deepseek-v4-custom", "deepseek-chat"],
+    },
+    "sk-test-catalog",
+  );
+  const loaded = loadProfile("deepseek");
+  expect(loaded.model).toBe("deepseek-v4-custom");
+  expect(loaded.models).toEqual(["deepseek-chat", "deepseek-v4-custom"]);
+  expect(loadProfile("openai").models).toEqual(["gpt-4.1-mini"]);
+  expect(invoke.mock.calls[0][1].profile).not.toHaveProperty("models");
+});
+
+it("infers provider kind from base URL and defaults to a single active entry", () => {
+  expect(inferProviderKind("https://api.deepseek.com/")).toBe("deepseek");
+  expect(inferProviderKind("https://api.openai.com/v1")).toBe("openai");
+  expect(inferProviderKind("http://127.0.0.1:11434/v1")).toBe("ollama");
+  expect(inferProviderKind("https://gateway.example.com/v1")).toBe("custom");
+  expect(loadProviderEntries()).toHaveLength(1);
+  saveProviderEntries([
+    {
+      id: "custom-1",
+      name: "My Gateway",
+      provider: "custom",
+      base: "https://gateway.example.com/v1",
+      model: "my-model",
+      models: ["my-model"],
+    },
+  ]);
+  expect(loadProviderEntries().map((e) => e.name)).toEqual(["My Gateway"]);
 });
