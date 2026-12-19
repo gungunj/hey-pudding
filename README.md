@@ -11,7 +11,7 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 - **Strictly read-only sources** — Dropped PDFs, Markdown files, and screenshots are stored as deduplicated local read-only copies. Pudding only writes to its own Local Wiki and never overwrites your personal notes or original files.
 - **Send once**. Press Enter or click Send to share the message, system instructions, recent context and selected references with the current model. Cloud profiles default to manual selection. With automatic retrieval enabled, Pudding asks before sending automatically matched local material.
 - **Traceable & reversible by default** — Every Wiki entry and memory links back to its exact source message or excerpt. Review line-by-line diffs before saving notes, compare manual edits against model revisions, or **Undo indexing** for any file in one click.
-- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and [Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts) in the WebView (no bundled Bun/Node server). The desktop companion floats quietly as an ambient status indicator; press `Esc` to return focus to your editor immediately.
+- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and [Rust Agent Runtime](crates/agent-runtime/src/runner.rs) (no bundled Bun/Node server). The desktop companion floats quietly as an ambient status indicator; press `Esc` to return focus to your editor immediately.
 
 ## Current status (V0.3.0 · macOS prototype)
 
@@ -22,7 +22,7 @@ People work on the same project across dozens of AI chats, PDFs, and screenshots
 | **Context Retrieval & Audit** | Working | Ollama defaults to automatic retrieval. Cloud profiles default to manual selection and offer optional automatic lookup with inline review. |
 | **Desktop Companion & Quick Chat** | Working | Floating macOS companion, menu bar controls, `Esc` to dismiss, `⌘N` new chat, `⌘,` settings. Activity tracking is **off**. |
 | **Next-Day Memory** | Local rules | Capture project decisions, tasks or events and preferences in English or Chinese. Search, recall across chats, jump to a source, reschedule or forget. Trip confirmation and map mode remain available. |
-| **Model Providers** | Partial | **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with Keychain storage and request preview, pending live verification. |
+| **Model Providers** | Partial | **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with local file storage and request preview, pending live verification. |
 
 > **Storage & license note:** Local SQLite (`workspace-m1/pudding.sqlite3`) and `notes/` are currently stored unencrypted in the macOS app data directory. This build starts with an empty workspace and does not import the old database. Independent Markdown notes remain available. We plan to open source Pudding and have yet to choose a license.
 
@@ -105,13 +105,13 @@ In the desktop app, choose **Library → Documents → Connect folder** and sele
 
 In desktop settings choose OpenAI, DeepSeek or a custom endpoint. Enter an available model ID and API key. For custom providers enter the HTTPS API base without `/chat/completions`. Enter secrets only in settings. Keep them out of chat and project files.
 
-By default Pudding saves keys in macOS Keychain per provider and base URL. It reuses a saved key in memory, reading it on the first request after restart. macOS may request permission. Updating or removing a key in settings updates the cache. Choose “This session only” and enter a temporary key to avoid Keychain access. Enter it again after quitting. This leaves previously saved keys intact.
+Pudding stores keys in plaintext in an app-local `credentials.json` file with mode `0600`. Processes running as the same user can read it. After a cloud turn is saved, background memory extraction may send the current question and up to three earlier user questions to the currently configured model.
 
 For each provider, start a fresh chat and ask for a short poem. Verify that a single send starts streaming. Manually attach a synthetic memory and ask about Atlas. The selection should travel with the message. Enable “Auto search with review”, match a local source and inspect the destination and excerpts inline. Cancel to keep the draft or choose “Send without references” to send immediately without the excerpts. Direct recall can be answered locally and cannot verify cloud access.
 
 ## Architecture & privacy boundaries
 
-- **No local agent daemon**: [Pi Agent Core](packages/agent-runtime/pi/piRuntime.ts) manages turns in the WebView. The [local Rust chat module](crates/agent-core/src/context.rs) prepares context and the [provider layer](apps/desktop/native/src/providers.rs) handles Keychain lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
+- **No local agent daemon**: [Rust Agent Runtime](crates/agent-runtime/src/runner.rs) manages turns. The [local Rust chat module](crates/agent-core/src/context.rs) prepares context and the [provider layer](apps/desktop/native/src/providers.rs) handles local key lookup, requests, and SSE streaming directly. A separate Swift helper handles document extraction.
 - **Cloud permissions**. Automatic chat retrieval and cloud Wiki indexing have separate controls. Chat previews expire after 5 minutes. Canceling the preview sends nothing. Wiki indexing defaults to per-document confirmation.
 - **Chat request scope**: Sends the system prompt, current input, and up to 6 recent exchanges from the same chat, plus an optional trip, up to 2 memories and 2 Wiki excerpts. Removing references leaves ordinary same-chat history in place.
 - **Current document limits**: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 processing chunks.

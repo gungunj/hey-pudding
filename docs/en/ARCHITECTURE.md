@@ -11,7 +11,7 @@ Keep character reactions local. Invoke a model for language understanding or tas
 | Directory | Responsibilities |
 | --- | --- |
 | [app](../../apps/desktop/web/app) | Window composition, navigation and global styles |
-| [agent](../../packages/agent-runtime) | Pi runtime, model settings, turn orchestration and local retrieval |
+| [agent](../../packages/agent-runtime) | model settings, turn orchestration and local retrieval |
 | [chat](../../apps/desktop/web/chat) | Composer, reference selection, conversation state and persistence |
 | [knowledge](../../apps/desktop/web/knowledge) | Document import, Wiki index, reader and revisions |
 | [memory](../../apps/desktop/web/memory) | Trip recognition, confirmation and review |
@@ -22,12 +22,12 @@ Keep character reactions local. Invoke a model for language understanding or tas
 
 ## Implemented chat path
 
-React manages settings, previews and streaming display. The [context module](../../crates/agent-core/src/context/budget.rs) selects up to six recent model exchanges without attachments from the current chat, limiting input to 16,000 bytes and input plus references and history to 24,000 bytes. Each text-only turn allows one model request. The model cannot use tools, track activity or write memories directly.
+React manages settings, previews and streaming display. The [context module](../../crates/agent-core/src/context/budget.rs) selects up to six recent model exchanges without attachments from the current chat, limiting input to 16,000 bytes and input plus references and history to 24,000 bytes. The model cannot use tools, track activity or write memories directly.
 
-[Pi Agent Core](../../packages/agent-runtime/pi/piRuntime.ts) runs in the WebView with a separate abort signal per turn. Its context transform uses [local retrieval](../../packages/agent-runtime/context/retrieval.ts) to match titles, English and Chinese keywords, and prior source labels for short follow-ups. It can select a current confirmed trip and up to two Wiki excerpts. Failed Wiki reads surface a notice. A custom stream function calls Rust and keeps credentials out of Pi.
+The [frontend turn handler](../../packages/agent-runtime/pi/piRuntime.ts) runs [local retrieval](../../packages/agent-runtime/context/retrieval.ts) before handing streaming to the [Rust runtime](../../crates/agent-runtime/src/runner.rs). DesktopSecurityGate checks chat requests. After a cloud turn is saved, [background memory extraction](../../apps/desktop/native/src/memory_extract.rs) can send the current question and up to three earlier user questions to the currently configured model. This separate Completion call does not use the chat turn’s DesktopSecurityGate.
 
 1. The [Agent](../../crates/agent-core/src/context.rs) assembles [embedded instructions](../../crates/agent-core/prompts/system.md) and ordered exchanges. Automatically matched or manually selected trip and Wiki details enter as data in a user message. The client rechecks the selection before remote transmission.
-2. The [harness](../../apps/desktop/native/src/harness.rs) retains the destination and body for single-use approval. Send authorizes the message and manual references. Remote previews for automatic matches expire after five minutes. Rust caches credentials by provider, URL and storage mode. Persistent mode reuses a key after saving or the first successful read. Temporary mode uses only memory. Redirects remain disabled.
+2. The [harness](../../apps/desktop/native/src/harness.rs) retains the destination and body for single-use approval. Send authorizes the message and manual references. Remote previews for automatic matches expire after five minutes. The app stores keys in plaintext in a local `credentials.json` file with mode `0600`. Redirects remain disabled.
 3. The [provider](../../apps/desktop/native/src/providers.rs) parses SSE incrementally. The UI displays text deltas and commits only nonempty replies with an explicit normal stop. Cancellation or a 120-second timeout stops reception and preserves the draft.
 
 ## Implemented local storage and trip memory

@@ -11,7 +11,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | [app](../../apps/desktop/web/app) | 窗口组合、导航与全局样式 |
-| [agent](../../packages/agent-runtime) | Pi 运行时、模型设置、回合调度与本地检索 |
+| [agent](../../packages/agent-runtime) | 模型设置、回合调度与本地检索 |
 | [chat](../../apps/desktop/web/chat) | 输入框、引用选择、会话状态与持久化 |
 | [knowledge](../../apps/desktop/web/knowledge) | 资料导入、Wiki 索引、阅读与修订 |
 | [memory](../../apps/desktop/web/memory) | 行程识别、确认与查看 |
@@ -22,12 +22,12 @@
 
 ## 已实现的对话路径
 
-React 管理设置、发送预览与流式展示。[上下文模块](../../crates/agent-core/src/context/budget.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。当前仅支持文本，每轮只允许一次模型请求。模型没有工具执行、活动感知或直接写入记忆的权限。
+React 管理设置、发送预览与流式展示。[上下文模块](../../crates/agent-core/src/context/budget.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。模型没有工具执行、活动感知或直接写入记忆的权限。
 
-[Pi Agent Core](../../packages/agent-runtime/pi/piRuntime.ts) 在 WebView 内运行，每轮使用独立的取消信号。在上下文转换阶段，[本地检索](../../packages/agent-runtime/context/retrieval.ts) 根据标题、中英文关键词、短追问和上一轮来源匹配资料。只允许已确认、未过期的行程和最多两篇 Wiki 摘录。读取 Wiki 失败时标记本轮未附加词条。Pi 通过自定义流接口调用 Rust，不持有模型密钥。
+[前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts) 先执行[本地检索](../../packages/agent-runtime/context/retrieval.ts)，再将流式请求交给 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)。桌面端通过 DesktopSecurityGate 核对聊天请求。保存云端回合后，[后台记忆提取](../../apps/desktop/native/src/memory_extract.rs) 可能将本轮和此前最多三轮用户问题发给当前配置的模型。该路径独立调用 Completion，未经过聊天回合的 DesktopSecurityGate。
 
 1. [Agent](../../crates/agent-core/src/context.rs) 组合[编译时嵌入的提示词](../../crates/agent-core/prompts/system.md)和历史问答。自动匹配或用户指定的行程与 Wiki 摘录作为用户消息中的数据传入，云端发送前再次核对引用是否有效。
-2. [执行控制器](../../apps/desktop/native/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。按服务商、地址和存储模式缓存密钥。持久模式在保存或首次成功读取后复用，临时模式只使用内存。发送时禁止重定向。
+2. [执行控制器](../../apps/desktop/native/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。密钥以明文存放在应用本地的 `credentials.json` 中，文件权限为 `0600`。发送时禁止重定向。
 3. [模型适配层](../../apps/desktop/native/src/providers.rs) 增量解析 SSE，界面仅显示文本增量。只有明确正常结束的非空回复才会写入会话。取消或超过 120 秒会停止接收并保留草稿。
 
 ## 已实现的本地存储与出行记忆
