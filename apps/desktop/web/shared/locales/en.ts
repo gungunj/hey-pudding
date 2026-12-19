@@ -362,10 +362,9 @@ export const en = {
   distillChat: "Distill chat to note",
   distillDiscussion: "Discussion notes",
   distillTurn: "Turn {{count}}",
-  modelMemoryExtraction: "Automatically extract memories with this service",
-  localMemoryPermission: "Uses the local model for new turns. Local rules still work when this is off.",
-  cloudMemoryPermission:
-    "Saving applies this choice to all models at {{base}}. After each new chat reply, an extra request can include your current message and up to three earlier messages from this chat authorized for this service. Charges may apply. Turn off to stop future requests.",
+  modelMemoryExtraction: "Automatically extract memories across models",
+  memoryExtractionHint:
+    "After each reply, the responding model may receive an extra request with your question and up to three recent questions from this chat, including those sent to other models. Cloud charges may apply. Local rules still work when off.",
   wikiCloud: "Cloud Wiki indexing",
   wikiManual: "Confirm each document",
   wikiAutomatic: "Automatically send new imports",

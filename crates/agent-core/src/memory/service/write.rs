@@ -115,6 +115,116 @@ fn insert(db: &Connection, id: &str, m: &V) -> R<()> {
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,string(m,"scope_id")?,string(m,"kind")?,m["semantic_key"].as_str(),title,body,string(m,"assertion_type")?,string(m,"confirmation")?,visibility(m)?,m["supersedes_id"].as_str(),m["reason"].as_str(),now(),now()])?;
     Ok(())
 }
+fn strip_punct(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn has_negation(text: &str) -> bool {
+    if text
+        .chars()
+        .any(|c| matches!(c, '不' | '没' | '别' | '勿' | '非'))
+    {
+        return true;
+    }
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .map(str::to_ascii_lowercase)
+        .any(|w| {
+            matches!(
+                w.as_str(),
+                "no" | "not" | "never" | "none" | "don't" | "doesn't" | "won't" | "avoid"
+            )
+        })
+}
+
+fn digit_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn ascii_content_words(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 2 && !w.bytes().all(|b| b.is_ascii_digit()))
+        .map(str::to_ascii_lowercase)
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "to" | "for"
+                    | "the"
+                    | "and"
+                    | "or"
+                    | "in"
+                    | "on"
+                    | "of"
+                    | "is"
+                    | "be"
+                    | "my"
+                    | "we"
+                    | "use"
+                    | "using"
+                    | "with"
+                    | "prefer"
+                    | "decided"
+                    | "decide"
+                    | "like"
+                    | "want"
+                    | "will"
+                    | "always"
+            )
+        })
+        .collect()
+}
+
+fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| ('\u{3400}'..='\u{9FFF}').contains(&c))
+}
+
+fn similar_extraction_body(existing: &str, candidate: &str) -> bool {
+    if has_negation(existing) != has_negation(candidate) {
+        return false;
+    }
+    let da = digit_tokens(existing);
+    let db = digit_tokens(candidate);
+    if (!da.is_empty() || !db.is_empty()) && da != db {
+        return false;
+    }
+    let wa = ascii_content_words(existing);
+    let wb = ascii_content_words(candidate);
+    if !wa.is_empty() && !wb.is_empty() && !wa.is_subset(&wb) && !wb.is_subset(&wa) {
+        return false;
+    }
+    let a = strip_punct(existing);
+    let b = strip_punct(candidate);
+    if a == b {
+        return true;
+    }
+    let (short, long) = if a.chars().count() <= b.chars().count() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    if short.chars().count() >= 6 && long.contains(short.as_str()) {
+        return true;
+    }
+    !has_cjk(existing)
+        && !has_cjk(candidate)
+        && wa.len().min(wb.len()) >= 3
+        && (wa.is_subset(&wb) || wb.is_subset(&wa))
+}
+
 type Outcome = (Vec<String>, V, V);
 fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
     let kind = string(r, "kind")?;
@@ -162,12 +272,31 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
             inverse,
         ));
     }
-    let mut st=db.prepare("SELECT DISTINCT m.id,m.body,m.confirmation,EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)
- FROM memories m WHERE m.scope_id=?1 AND m.kind=?2 AND m.semantic_key IS ?3 AND m.status='active' AND m.confirmation!='rejected'
- AND (?3 IS NOT NULL OR EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4))")?;
-    let mut rows = st.query(params![s, kind, key, o.fingerprint])?;
+    // Native extraction can repeat a prior fact with a different label or source.
+    // Keep the first record and its evidence intact. External proposals stay separate.
+    let extraction = r["context_origins"].is_array() && key.is_none();
+    let mut st = db.prepare(
+        "SELECT m.id,m.body,m.confirmation,EXISTS(
+            SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)
+         FROM memories m WHERE m.scope_id=?1 AND m.semantic_key IS ?3
+         AND m.status='active' AND m.confirmation!='rejected' AND (
+            (m.kind=?2 AND (?3 IS NOT NULL OR EXISTS(
+                SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)))
+            OR (?5 AND (m.kind='event')=(?2='event') AND EXISTS(
+                SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id
+                WHERE v.memory_id=m.id AND src.kind='turn' AND v.actor_kind IN ('user','rule')))
+         )",
+    )?;
+    let mut rows = st.query(params![s, kind, key, o.fingerprint, extraction])?;
+    let normalized = normalize(body);
     let mut clash = false;
     while let Some(row) = rows.next()? {
+        let existing_body: String = row.get(1)?;
+        let same_body = normalize(&existing_body) == normalized
+            || (extraction && similar_extraction_body(&existing_body, body));
+        if extraction && !same_body {
+            continue;
+        }
         let id: String = row.get(0)?;
         let confirmation: String = row.get(2)?;
         let current = record(db, s, &id)?;
@@ -182,8 +311,8 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
         let same_event = ["due_date", "zone", "start_date", "end_date"]
             .iter()
             .all(|k| current["event"][k] == r["event"][k]);
-        if normalize(&row.get::<_, String>(1)?) == normalize(body) && same_event {
-            let duplicate = row.get::<_, bool>(3)?;
+        if same_body && same_event {
+            let duplicate = extraction || row.get::<_, bool>(3)?;
             let mut inverse = V::Null;
             if !duplicate {
                 let eid = attach(db, &id, &o)?;

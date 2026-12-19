@@ -281,17 +281,15 @@ pub async fn configure_model(
     profile: Profile,
     key: Option<String>,
     forget: bool,
-    memory_extraction: Option<bool>,
 ) -> Result<()> {
     crate::storage::require_main_window(&window,"storageError")?;
     profile.validate()?;
-    permissions.invalidate();
-    if forget || key.is_some() {
-        permissions.set(&profile, false)?;
-    }
+    // A selection change leaves in-flight turns bound to their original model.
     if profile.local() {
-        if let Some(enabled) = memory_extraction { permissions.set(&profile,enabled)?; }
         return Ok(());
+    }
+    if forget || key.is_some() {
+        permissions.invalidate();
     }
     let mut cache = KEYS.lock().map_err(|_| "keyError")?;
     if key.is_none() && !forget && !profile.session_only {
@@ -308,12 +306,6 @@ pub async fn configure_model(
         })?;
         write_file_key(dir, account, value)
     })?;
-    drop(cache);
-    if !forget {
-        if let Some(enabled) = memory_extraction {
-            permissions.set(&profile, enabled)?;
-        }
-    }
     Ok(())
 }
 

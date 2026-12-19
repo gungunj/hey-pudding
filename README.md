@@ -107,7 +107,7 @@ In desktop settings choose OpenAI, DeepSeek or a custom endpoint. Enter an avail
 
 Pudding stores keys in plaintext in an app-local `credentials.json` file with mode `0600`. Processes running as the same user can read it.
 
-Edit a model service in Settings. “Automatically extract memories with this service” starts checked. Save to apply the choice across models at that service address. Uncheck and save to revoke it. Cloud extraction may incur an extra charge and send the current question plus up to three prior questions authorized for that service in this chat. Existing cloud profiles need a saved choice. Local rules continue to run when this option is off.
+In **Settings → Models**, **Automatically extract memories across models** starts on (existing per-service opt-outs remain respected until changed). Switching models keeps in-flight extractions bound to the original turn's model and lets new replies share up to three recent user questions from the same chat across models, while excluding `local_only` scopes and sources from cloud calls. Cloud extraction may incur an extra charge. Turning this switch off cancels pending tasks and keeps local rules active.
 
 For each provider, start a fresh chat and ask for a short poem. Verify that a single send starts streaming. Manually attach a synthetic memory and ask about Atlas. The selection should travel with the message. Enable “Auto search with review”, match a local source and inspect the destination and excerpts inline. Cancel to keep the draft or choose “Send without references” to send immediately without the excerpts. Direct recall can be answered locally and cannot verify cloud access.
 

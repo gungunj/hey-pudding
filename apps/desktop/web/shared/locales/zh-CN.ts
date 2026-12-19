@@ -339,10 +339,9 @@ export const zh: Record<keyof typeof en, string> = {
   distillChat: "沉淀整段对话",
   distillDiscussion: "讨论记录",
   distillTurn: "第 {{count}} 轮",
-  modelMemoryExtraction: "使用此服务自动提取记忆",
-  localMemoryPermission: "使用本机模型处理新对话。关闭后仍保留本地规则提取。",
-  cloudMemoryPermission:
-    "保存后对 {{base}} 下的所有模型生效。开启后，每次新回复完成时，可能额外发送本次提问及同一对话中已授权给该服务的最多 3 条历史提问，可能产生费用。关闭后停止后续提取请求。",
+  modelMemoryExtraction: "自动提取记忆（所有模型）",
+  memoryExtractionHint:
+    "回复后可能额外调用本轮模型，发送本次提问和同一对话中最近最多 3 条提问，包括使用其他模型时的提问。云端调用可能产生费用。关闭后仍保留本地规则提取。",
   wikiCloud: "云端 Wiki 整理",
   wikiManual: "逐篇确认",
   wikiAutomatic: "自动发送新导入的资料",

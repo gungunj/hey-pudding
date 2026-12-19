@@ -19,13 +19,14 @@ use sha2::{Digest, Sha256};
 use tauri::State;
 
 const SYSTEM_PROMPT: &str = "\
-You extract durable personal memories strictly from the user's own messages.
+You extract durable personal memories ONLY from the Current user message.
 Return JSON only with shape: {\"memories\":[{\"kind\":\"event|decision|preference\",\"title\":\"short title\",\"body\":\"concise self-contained fact\",\"due\":\"YYYY-MM-DD or null\"}]}.
 Rules:
-- Only capture concrete user plans, trips, tasks, decisions, or personal preferences stated by the user.
-- Use prior user messages only to resolve details missing from the current message (e.g. combining destination + duration).
-- Ignore greetings, filler, general knowledge questions, or speculation.
-- Return {\"memories\":[]} when nothing is worth remembering.
+- Extract ONLY concrete facts newly stated or changed in the Current user message: dated plans/trips/deadlines/tasks (event), choices/decisions (decision), or personal tastes/habits (preference).
+- Prior user messages are ALREADY PROCESSED read-only context. Use them ONLY to resolve pronouns or missing details in the Current user message (e.g. combining a prior destination with a new duration).
+- NEVER output any fact that only appears in Prior user messages or matches an Already saved memory unless the Current user message adds a new detail or changes it.
+- Emit each distinct new fact at most once, choosing the single best kind (never emit the same fact as both decision and preference).
+- Ignore greetings, filler, general knowledge questions, or speculation. Return {\"memories\":[]} when nothing new is worth remembering.
 - Keep title under 24 chars and body concise in the user's language. Return at most 2 items.";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -137,10 +138,21 @@ pub(crate) fn parse_candidates(raw: &str) -> Vec<Candidate> {
     out
 }
 
+#[cfg(test)]
 pub(crate) fn build_user_prompt(prior_user_msgs: &[String], current_question: &str) -> String {
+    build_user_prompt_with_saved(prior_user_msgs, &[], current_question)
+}
+
+pub(crate) fn build_user_prompt_with_saved(
+    prior_user_msgs: &[String],
+    saved_memories: &[(String, String)],
+    current_question: &str,
+) -> String {
     let mut out = String::new();
     if !prior_user_msgs.is_empty() {
-        out.push_str("Prior user messages in this chat:\n");
+        out.push_str(
+            "Prior user messages (context only, already processed — do NOT extract standalone facts from these):\n",
+        );
         for msg in prior_user_msgs {
             out.push_str("- ");
             out.push_str(msg.trim());
@@ -148,9 +160,74 @@ pub(crate) fn build_user_prompt(prior_user_msgs: &[String], current_question: &s
         }
         out.push('\n');
     }
-    out.push_str("Current user message:\n");
+    if !saved_memories.is_empty() {
+        out.push_str("Already saved from those prior messages (do NOT repeat unless changed):\n");
+        for (kind, body) in saved_memories {
+            out.push_str("- [");
+            out.push_str(kind.trim());
+            out.push_str("] ");
+            out.push_str(body.trim());
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str("Current user message (extract ONLY new or updated facts from this message):\n");
     out.push_str(current_question.trim());
     out
+}
+
+fn prior_saved_memories(
+    db: &Connection,
+    scope: &str,
+    chat: i64,
+    prior_steps: &[i64],
+    local: bool,
+) -> Vec<(String, String)> {
+    if prior_steps.is_empty() {
+        return Vec::new();
+    }
+    let s0 = prior_steps.first().copied().unwrap_or(-1);
+    let s1 = prior_steps.get(1).copied().unwrap_or(-1);
+    let s2 = prior_steps.get(2).copied().unwrap_or(-1);
+    let Ok(mut stmt) = db.prepare(
+        "SELECT m.kind, m.body
+         FROM memories m
+         WHERE m.scope_id = ?1
+           AND m.status = 'active'
+           AND m.confirmation != 'rejected'
+           AND m.version = 1
+           AND (?2 OR m.visibility != 'local_only')
+           AND EXISTS (
+               SELECT 1 FROM memory_evidence v
+               JOIN memory_sources src ON src.id = v.source_id
+               WHERE v.memory_id = m.id
+                 AND src.kind = 'turn'
+                 AND src.chat = ?3
+                 AND src.step IN (?4, ?5, ?6)
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM memory_evidence v
+               JOIN memory_sources src ON src.id = v.source_id
+               WHERE v.memory_id = m.id
+                 AND (
+                     src.state != 'active'
+                     OR src.kind != 'turn'
+                     OR src.chat != ?3
+                     OR src.step NOT IN (?4, ?5, ?6)
+                     OR (NOT ?2 AND src.visibility = 'local_only')
+                 )
+           )
+         ORDER BY m.row_id ASC
+         LIMIT 6",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![scope, local, chat, s0, s1, s2], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok).collect()
 }
 
 fn memory_schema() -> Value {
@@ -232,7 +309,7 @@ fn persist_candidates(
 // Re-read only exact turns attested by the native chat harness. A model name,
 // a caller-supplied profile or membership in the same chat cannot grant access.
 impl Source {
-    fn read(&self, db: &Connection) -> Option<String> {
+    fn read(&self, db: &Connection, local: bool) -> Option<String> {
         let r = &self.receipt;
         if r.cancel.is_cancelled() {
             return None;
@@ -245,7 +322,7 @@ impl Source {
              AND t.chat=(SELECT json_extract(state,'$.selected') FROM workspace)
              AND NOT EXISTS(SELECT 1 FROM memory_sources m WHERE m.chat=t.chat AND m.step=t.step
               AND (m.state!='active' OR m.suppression_key IS NOT NULL OR (NOT ?4 AND m.visibility='local_only')))",
-            params![r.chat,self.step,r.scope,r.profile.local()],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
+            params![r.chat,self.step,r.scope,local],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
         let turn: Value = serde_json::from_str(&body).ok()?;
         let question = turn["question"].as_str()?;
         if turn["extractionId"] != r.id
@@ -277,7 +354,8 @@ struct Extraction {
 }
 impl Extraction {
     fn prepare(db: &Connection, current: Source, mut prior: Vec<Source>) -> Option<Self> {
-        let question = current.read(db)?;
+        let local = current.receipt.profile.local();
+        let question = current.read(db, local)?;
         if should_skip(&question) {
             return None;
         }
@@ -286,16 +364,17 @@ impl Extraction {
         prior.sort_by_key(|s| s.step);
         let mut history = Vec::new();
         prior.retain(|source| {
-            if let Some(text) = source.read(db) {
+            if let Some(text) = source.read(db, local) {
                 history.push(text);
                 true
             } else {
                 false
             }
         });
-        let prompt = build_user_prompt(&history, &question);
+        let steps: Vec<i64> = prior.iter().map(|s| s.step).collect();
+        let saved = prior_saved_memories(db, &r.scope, r.chat, &steps, local);
+        let prompt = build_user_prompt_with_saved(&history, &saved, &question);
         let destination = r.profile.destination();
-        let local = r.profile.local();
         prior.push(current);
         let sources: Vec<_> = prior
             .iter()
@@ -321,7 +400,9 @@ impl Extraction {
         })
     }
     fn allowed(&self, db: &Connection) -> bool {
-        self.sources.iter().all(|s| s.read(db).is_some())
+        self.sources
+            .iter()
+            .all(|s| s.read(db, self.request.is_local).is_some())
             && self.approval.authorize_model_call(db, &self.request) == GateDecision::Allow
     }
     fn store(&self, db: &mut Connection, candidates: &[Candidate]) -> Vec<ExtractedMemory> {

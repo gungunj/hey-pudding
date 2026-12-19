@@ -57,3 +57,12 @@ it("renders the two-pane DSH-style settings navigation and close button", () => 
   expect(html).toContain("tabBackup");
   expect(html).toContain("settings-close");
 });
+
+it("renders the global memory extraction toggle outside provider cards", () => {
+  const html = renderToStaticMarkup(<ModelSettings close={() => {}} />);
+  expect(html).toContain("modelMemoryExtraction");
+  expect(html).toContain("memoryExtractionHint");
+  const cardStart = html.indexOf('<div class="model-cards">');
+  expect(cardStart).toBeGreaterThan(-1);
+  expect(html.indexOf("modelMemoryExtraction")).toBeLessThan(cardStart);
+});
