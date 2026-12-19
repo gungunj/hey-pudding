@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "sh -c 'cd apps/desktop/native && exec ../../../node_modules/.bin/tauri \"$@\"' --",
-    "test": "vitest run"
+    "test": "vitest run",
+    "arch:docs": "node tools/architecture/check.mjs --write",
+    "arch:check": "node tools/architecture/check.mjs",
+    "arch:test": "node --test tools/architecture/*.checks.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",

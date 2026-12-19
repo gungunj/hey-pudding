@@ -20,3 +20,22 @@ Applies throughout this repository. See the [overview](README.md) for macOS prot
 ## Delivery checks
 
 For docs, check relative links, translation parity and decision status. As code arrives, document actual setup, launch and test commands. Run affected tests and the relevant MVP scenario. Report the purpose, affected areas, checks performed and remaining gaps.
+
+## Commits and pull requests
+
+1. For each implementation request, use a focused topic branch. Keep unrelated work intact. Use a separate worktree when another task shares the checkout. Never push directly to `main`.
+2. After verification, review the staged diff and commit the completed work before handing it off. Include related tests and both languages of affected docs. Stage only your own changes. Skip empty commits and read-only tasks.
+3. Use `type(scope): summary` for commits and PR titles. Name the behavior and outcome, for example `fix(memory): invalidate summaries when their last source is forgotten`. Split independent changes. Explain non-obvious reasons and trade-offs in the commit body.
+4. When a module or independently reviewable milestone is complete, push the topic branch and open or update a draft PR targeting `main`. This includes a new module, a substantial feature or refactor, or a change to shared contracts, permissions or storage. Check the full commit list and diff against `origin/main` first. Exclude unrelated commits. Do not merge automatically.
+5. Fill in the [PR template](.github/pull_request_template.md) even when using a CLI or API. Review the whole branch for architecture and documentation impact. Report the commit IDs, checks and PR link when applicable. If delivery is blocked, state what remains and why.
+
+## Sync with main and recheck every PR
+
+Every agent owns this loop for its topic branch, including draft PRs. Agree on shared interface ownership before parallel work.
+
+1. **Fetch.** Run `git fetch origin main` before starting, before every push and before declaring a PR ready. Start new branches from `origin/main`. On an existing branch, check `git merge-base --is-ancestor origin/main HEAD`. Exit 0 means current, 1 means integrate main. Investigate other errors.
+2. **Integrate on the topic branch.** Check `git status --short --branch` and preserve unrelated work. With a clean tree, run `git merge --no-edit origin/main` when behind. Never force-push or rewrite shared history.
+3. **Resolve conflicts.** Inspect `git diff --name-only --diff-filter=U` and both changes. Preserve both requirements, including callers, tests and translations. Regenerate derived files from resolved sources. Stage resolved paths individually, verify no unmerged paths remain, review `git diff --cached --check` and finish the merge commit. If requirements conflict, report the files and decision needed. Never silently discard either side.
+4. **Verify the combined result.** Before delivery and after each integration or fix, run affected tests and `pnpm arch:check`. If facts changed, run `pnpm arch:docs`, review the diff and rerun the check. Update both [architecture guides](docs/en/ARCHITECTURE.md#architecture-checks) for behavior changes. Investigate new cycles. Keep checks intact.
+5. **Push and monitor.** Push the topic branch and open or update the PR. Watch GitHub Actions for the latest PR head until all four required checks pass — `Architecture Diff`, `Commit and PR checks`, `Frontend tests & build` and `Rust tests & clippy (macOS)`. Inspect failures, fix the cause and repeat. Retry transient failures on the same revision. Report unresolved blockers and missing checks.
+6. **Recheck freshness.** After CI and immediately before any authorized merge, fetch again. Verify that the tested head still matches the PR and contains the latest `origin/main`. Repeat the loop if either moved. Report the base and head SHAs and check results. Passing CI does not authorize merging.

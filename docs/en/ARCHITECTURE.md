@@ -80,3 +80,13 @@ Proposed fields include `id`, `kind`, `sourceRef`, `status`, `endsOn` and `timeZ
 Separate activity access, remote model processing, folder writes and agent delegation. Preview the actual outbound content and destination. Reading, editing and local search should work offline. Omit raw titles, transcripts and secrets from logs by default.
 
 Tasks move through proposal, approval, execution and review. Bound the loop by time and step count. After a lost connection, report “Outcome unknown” and check the existing job ID before retrying. Only show “Canceled” after confirmation. Test specific integrations and budgets in a prototype.
+
+## Architecture checks
+
+Both languages share the [generated inventory](../architecture-facts.md). Run `pnpm arch:docs` after structural changes, review its diff, then run `pnpm arch:check` and `pnpm arch:test` with a full Git checkout, pnpm dependencies and stable Cargo. The local comparison uses the merge base with `origin/main`. Set `ARCH_BASE` to an explicit commit to override it.
+
+- The inventory lists workspace crates, direct production dependency names, TypeScript modules and imports (including types), file cycles and the desktop command registry. The scanner follows literal imports, re-exports and dynamic imports under the web app and packages. Explicit `import type` and `export type` declarations do not count toward file cycles.
+- CI compares the merged tree with the target commit. It rejects new edges participating in file or module cycles, stale inventory, broken relative links here and forbidden transitive production dependencies of agent-core and pudding-mcp on Apple Silicon macOS. Existing cyclic edges may shrink. Inspect added dependencies and command changes in the job summary.
+- Review changes to permissions, ownership and behavior against both languages manually. Generated facts cannot establish that prose, authorization or business logic is correct. Keep concurrent tasks in separate worktrees and coordinate shared interfaces before implementation. Rebuild the inventory after resolving conflicts.
+
+For PRs to main, the delivery job checks non-merge commit subjects, the PR title and the four [template](../../.github/pull_request_template.md) sections. To enforce integration checks, require **Architecture Diff**, **Commit and PR checks** and the existing test jobs in the repository rules, with an up-to-date branch or a merge queue. Review governance changes separately. Workflow files alone do not configure repository rules.
