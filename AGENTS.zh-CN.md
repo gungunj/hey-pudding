@@ -29,6 +29,13 @@
 4. 完成一个模块或可独立评审的里程碑后，推送主题分支，创建或更新目标为 `main` 的草稿 PR。适用于新增模块、较大功能或重构，以及共享契约、权限或存储变更。推送前对照 `origin/main` 检查全部提交和差异，排除无关提交。不要自动合并。
 5. 通过命令行或 API 创建 PR 也要填写 [PR 模板](.github/pull_request_template.md)。检查整个分支对架构和文档的影响。交付时附上提交哈希、检查结果和适用的 PR 链接。交付受阻时说明未完成项和原因。
 
-## 并行变更
+## 同步 main 并复检每个 PR
 
-并行开发前约定共享接口的负责人。交付前和集成 main 后执行 `pnpm arch:check`。架构事实变化时执行 `pnpm arch:docs`，审阅差异，行为变化同步更新中英文架构文档，再次检查。发现新循环时排查原因，避免放宽检查。详见[架构检查](docs/zh-CN/ARCHITECTURE.md#架构检查)。
+每个 Agent 都负责在自己的主题分支上执行以下流程，草稿 PR 也适用。并行开发前约定共享接口的负责人。
+
+1. **拉取最新状态。** 开工前、每次推送前和宣布 PR 就绪前执行 `git fetch origin main`。新分支从 `origin/main` 创建。已有分支执行 `git merge-base --is-ancestor origin/main HEAD`，返回 0 表示已同步，1 表示需要合入 main，其他错误先排查。
+2. **在主题分支合入 main。** 用 `git status --short --branch` 核对分支，保留无关改动。落后时在干净的工作区执行 `git merge --no-edit origin/main`。禁止强推或改写共享历史。
+3. **解决冲突。** 用 `git diff --name-only --diff-filter=U` 列出冲突，检查双方改动。保留双方需求，同步处理调用方、测试和翻译。源文件解决后重新生成派生文件。逐个暂存已解决的文件，确认无未合并路径，检查 `git diff --cached --check` 的结果，再完成合并提交。若需求互斥，报告涉及的文件和待决问题，禁止擅自丢弃任一方的改动。
+4. **验证合并结果。** 交付前、每次同步或修复后执行受影响的测试和 `pnpm arch:check`。架构事实变化时执行 `pnpm arch:docs`，审阅差异并重新检查。行为变化同步更新中英文[架构文档](docs/zh-CN/ARCHITECTURE.md#架构检查)。排查新增循环，禁止放宽检查。
+5. **推送并跟进 CI。** 推送主题分支，创建或更新 PR。跟进 PR 最新提交的 GitHub Actions，直到四项必过检查全部通过，包括 `Architecture Diff`、`Commit and PR checks`、`Frontend tests & build` 和 `Rust tests & clippy (macOS)`。失败时查日志、修复根因并重复流程。临时故障在同一提交上重跑。报告无法解决的阻塞和缺失的检查。
+6. **再次核对版本。** CI 结束后和获授权合并前再次拉取最新状态。确认通过检查的提交仍是 PR 最新提交且包含最新 `origin/main`。任一分支变化都要重新执行流程。交付时报告基准和 PR 提交的 SHA 及检查结果。CI 通过不代表获得合并授权。
