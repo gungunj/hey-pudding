@@ -221,6 +221,14 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
         event(db, &id, &e, &V::Null)?;
     }
     attach(db, &id, &o)?;
+    if let Some(context) = r["context_origins"].as_array() {
+        if context.len() > 3 { return Err(invalid()); }
+        for source in context {
+            let extra = resolve(db, s, &json!({"op_id":r["op_id"], "origin":source}), body, false)?;
+            if source["kind"] != "turn" || extra.session != o.session { return Err(invalid()); }
+            attach(db, &id, &extra)?;
+        }
+    }
     let result = json!({"memory_id":id,"outcome":if clash{"pending_conflict"}else{"created"},"confirmation":confirmation});
     Ok((vec![id], result, json!({"withdraw":true})))
 }

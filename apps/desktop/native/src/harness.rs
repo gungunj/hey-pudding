@@ -40,9 +40,11 @@ pub struct Preview {
     destination: String,
     request: Value,
     local: bool,
+    extraction: bool,
 }
 struct Prepared {
     guard: Option<outbound::Guard>,
+    extraction: Option<crate::memory_extract::Receipt>,
     chat: i64,
     scope_id: String,
     expires: std::time::Instant,
@@ -166,10 +168,12 @@ fn prepare(
         id,
         request,
         local: profile.local(),
+        extraction: false,
         destination: profile.destination(),
     };
     Ok(Prepared {
         guard: None,
+        extraction: None,
         chat: 0,
         scope_id: "personal".into(),
         expires: std::time::Instant::now() + PREVIEW_TTL,
@@ -204,8 +208,13 @@ pub async fn prepare_turn(
     }
     let mut pending_slot = state.pending.lock().unwrap_or_else(|e| e.into_inner());
     pending_slot.take();
+    let extraction = tauri::Manager::state::<crate::memory_extract::Permissions>(&window)
+        .prepare(&profile, &id, bindings["scope_id"].as_str().unwrap_or_default(),
+            bindings["chat"].as_i64().unwrap_or(-1), &question);
     let mut plan = prepare(id.clone(), profile, history, question, references)?;
     plan.guard = Some(guard);
+    plan.preview.extraction = extraction.is_some();
+    plan.extraction = extraction;
     plan.chat = bindings["chat"].as_i64().unwrap_or(0);
     plan.scope_id = bindings["scope_id"]
         .as_str()
@@ -348,6 +357,11 @@ pub async fn run_turn(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take_if(|(run, _)| *run == id);
+    if result.is_ok() {
+        if let Some(receipt) = plan.extraction {
+            tauri::Manager::state::<crate::memory_extract::Permissions>(&window).completed(receipt);
+        }
+    }
     result
 }
 #[cfg(test)]

@@ -24,7 +24,9 @@
 
 React 管理设置、发送预览与流式展示。[上下文模块](../../crates/agent-core/src/context/budget.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。模型没有工具执行、活动感知或直接写入记忆的权限。
 
-[前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts) 先执行[本地检索](../../packages/agent-runtime/context/retrieval.ts)，再将流式请求交给 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)。桌面端通过 DesktopSecurityGate 核对聊天请求。保存云端回合后，[后台记忆提取](../../apps/desktop/native/src/memory_extract.rs) 可能将本轮和此前最多三轮用户问题发给当前配置的模型。该路径独立调用 Completion，未经过聊天回合的 DesktopSecurityGate。
+[前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts) 先执行[本地检索](../../packages/agent-runtime/context/retrieval.ts)，再将流式请求交给 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)。桌面端通过 DesktopSecurityGate 核对聊天请求。
+
+[自动记忆提取](../../apps/desktop/native/src/memory_extract.rs)按服务商和 API 地址保存[授权](../../apps/desktop/native/src/memory_extract/permission.rs)，独立于工作区备份。设置默认勾选，云端须保存生效，本机 Ollama 默认启用。Rust 将成功回合绑定到原模型、空间、会话和问题。仅使用当前提问和此前 3 轮中同一服务已授权的用户提问，不回填。重启或重新配置会清空临时上下文。发送、重试和写入前重新检查来源与授权。撤销会取消待处理任务，已发出的内容无法收回。
 
 1. [Agent](../../crates/agent-core/src/context.rs) 组合[编译时嵌入的提示词](../../crates/agent-core/prompts/system.md)和历史问答。自动匹配或用户指定的行程与 Wiki 摘录作为用户消息中的数据传入，云端发送前再次核对引用是否有效。
 2. [执行控制器](../../apps/desktop/native/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。密钥以明文存放在应用本地的 `credentials.json` 中，文件权限为 `0600`。发送时禁止重定向。

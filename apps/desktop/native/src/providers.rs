@@ -160,7 +160,7 @@ impl Profile {
     pub fn destination(&self) -> String {
         format!("{}/chat/completions", self.base)
     }
-    fn account(&self) -> String {
+    pub(crate) fn account(&self) -> String {
         format!("{}/{}", self.provider, self.base)
     }
     pub fn local(&self) -> bool {
@@ -275,9 +275,22 @@ pub async fn list_saved_accounts() -> Result<Vec<String>> {
 }
 
 #[tauri::command]
-pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool) -> Result<()> {
+pub async fn configure_model(
+    permissions: tauri::State<'_, crate::memory_extract::Permissions>,
+    window: tauri::WebviewWindow,
+    profile: Profile,
+    key: Option<String>,
+    forget: bool,
+    memory_extraction: Option<bool>,
+) -> Result<()> {
+    crate::storage::require_main_window(&window,"storageError")?;
     profile.validate()?;
+    permissions.invalidate();
+    if forget || key.is_some() {
+        permissions.set(&profile, false)?;
+    }
     if profile.local() {
+        if let Some(enabled) = memory_extraction { permissions.set(&profile,enabled)?; }
         return Ok(());
     }
     let mut cache = KEYS.lock().map_err(|_| "keyError")?;
@@ -294,7 +307,14 @@ pub async fn configure_model(profile: Profile, key: Option<String>, forget: bool
             "keyError"
         })?;
         write_file_key(dir, account, value)
-    })
+    })?;
+    drop(cache);
+    if !forget {
+        if let Some(enabled) = memory_extraction {
+            permissions.set(&profile, enabled)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

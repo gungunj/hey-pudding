@@ -94,6 +94,16 @@ export function saveProviderEntries(entries: ProviderEntry[]) {
 export function accountKey(profile: Pick<Profile, "provider" | "base">): string {
   return `${profile.provider}/${profile.base.trim().replace(/\/+$/, "")}`;
 }
+export async function memoryExtractionPermission(profile: Profile, revoke = false) {
+  if (!isTauri() || profile.provider === "demo") return false;
+  const { provider, base, model } = profile;
+  const saved = await invoke<boolean | null>("memory_extraction_permission", {
+    profile: { provider, base: base.trim().replace(/\/+$/, ""), model },
+    revoke,
+  });
+  // This is the editor default only. Reading it does not grant access.
+  return saved === null || saved === true;
+}
 export async function listSavedAccounts(): Promise<string[]> {
   if (!isTauri()) return [];
   try {
@@ -146,6 +156,7 @@ export async function saveProfile(
   profile: Profile,
   key: string,
   forget = false,
+  memoryExtraction?: boolean,
 ) {
   const { provider, base, model } = profile;
   const cleanBase = base.trim().replace(/\/+$/, "");
@@ -166,6 +177,7 @@ export async function saveProfile(
       profile: payload,
       key: key.trim() || null,
       forget,
+      memoryExtraction: memoryExtraction ?? null,
     });
   if (!forget) {
     localStorage.setItem("model." + provider, JSON.stringify(stored));
@@ -175,6 +187,7 @@ export async function saveProfile(
 }
 
 export type Preview = {
+  extraction?: boolean;
   id: string;
   local: boolean;
   destination: string;

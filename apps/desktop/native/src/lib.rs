@@ -144,6 +144,7 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             providers::init_credentials_dir(data_dir.clone());
+            app.manage(memory_extract::Permissions::new(data_dir.clone()));
             app.manage(backup::Paths::new(data_dir));
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -191,6 +192,7 @@ pub fn run() {
             configure_menu,
             providers::configure_model,
             providers::list_saved_accounts,
+            memory_extract::permission::memory_extraction_permission,
             memory_extract::extract_turn_memories,
             harness::prepare_turn,
             harness::run_turn,

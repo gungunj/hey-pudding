@@ -105,7 +105,9 @@ In the desktop app, choose **Library → Documents → Connect folder** and sele
 
 In desktop settings choose OpenAI, DeepSeek or a custom endpoint. Enter an available model ID and API key. For custom providers enter the HTTPS API base without `/chat/completions`. Enter secrets only in settings. Keep them out of chat and project files.
 
-Pudding stores keys in plaintext in an app-local `credentials.json` file with mode `0600`. Processes running as the same user can read it. After a cloud turn is saved, background memory extraction may send the current question and up to three earlier user questions to the currently configured model.
+Pudding stores keys in plaintext in an app-local `credentials.json` file with mode `0600`. Processes running as the same user can read it.
+
+Edit a model service in Settings. “Automatically extract memories with this service” starts checked. Save to apply the choice across models at that service address. Uncheck and save to revoke it. Cloud extraction may incur an extra charge and send the current question plus up to three prior questions authorized for that service in this chat. Existing cloud profiles need a saved choice. Local rules continue to run when this option is off.
 
 For each provider, start a fresh chat and ask for a short poem. Verify that a single send starts streaming. Manually attach a synthetic memory and ask about Atlas. The selection should travel with the message. Enable “Auto search with review”, match a local source and inspect the destination and excerpts inline. Cancel to keep the draft or choose “Send without references” to send immediately without the excerpts. Direct recall can be answered locally and cannot verify cloud access.
 

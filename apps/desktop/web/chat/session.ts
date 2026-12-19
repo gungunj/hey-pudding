@@ -25,6 +25,7 @@ export function fixture(text: string) {
 }
 
 export type Turn = {
+  extractionId?: string;
   source?: Source;
   memoryIds?: string[];
   local?: boolean;

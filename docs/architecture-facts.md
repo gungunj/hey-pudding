@@ -102,7 +102,7 @@
 ## cycles (0)
 
 
-## commands (37)
+## commands (38)
 
 - `backup::create_backup`
 - `backup::delete_backup`
@@ -133,6 +133,7 @@
 - `knowledge::wiki::undo_wiki`
 - `knowledge::wiki::wiki_revisions`
 - `memory_extract::extract_turn_memories`
+- `memory_extract::permission::memory_extraction_permission`
 - `notes::list_notes`
 - `notes::save_note`
 - `open_surface`

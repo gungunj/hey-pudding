@@ -132,6 +132,7 @@ export async function submitModel(override?: Reference[]) {
   const reviewing = new Promise<void>((resolve) => {
     notify = resolve;
   });
+  let extractionId: string | undefined;
   const done = runPi(profile, question, signal, {
     async retrieve() {
       let lookupFailed = false;
@@ -249,6 +250,7 @@ export async function submitModel(override?: Reference[]) {
       signal.throwIfAborted();
       const channel = new Channel<string>();
       channel.onmessage = delta;
+      if (preview.extraction) extractionId = id;
       return invoke<string>("run_turn", {
         id,
         approved: !preview.local,
@@ -268,6 +270,7 @@ export async function submitModel(override?: Reference[]) {
       useSession.getState().complete(active.id, {
         question,
         answer,
+        ...(extractionId ? { extractionId } : {}),
         model: profile.model,
         lookupFailed: next.lookupFailed,
         memoryIds: references

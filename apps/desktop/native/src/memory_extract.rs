@@ -1,11 +1,18 @@
 //! Background LLM memory extraction bound strictly to user turns with undo support.
+pub(crate) mod permission;
 use crate::{
     providers::{completion::Completion, Profile},
     storage::{self, Storage},
 };
+use agent_core::context::gate::{
+    GateDecision, ModelCallKind, OutboundModelRequest, RunApproval, SourceRef,
+};
 use agent_core::memory::service::execute;
 use chrono::NaiveDate;
-use rusqlite::{params, Connection, OptionalExtension};
+pub use permission::Permissions;
+pub(crate) use permission::Receipt;
+use permission::Source;
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -45,10 +52,7 @@ pub(crate) fn should_skip(question: &str) -> bool {
 fn unwrap_json(raw: &str) -> &str {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("```") {
-        let after_lang = rest
-            .split_once('\n')
-            .map(|(_, body)| body)
-            .unwrap_or(rest);
+        let after_lang = rest.split_once('\n').map(|(_, body)| body).unwrap_or(rest);
         if let Some(inner) = after_lang.strip_suffix("```") {
             return inner.trim();
         }
@@ -172,13 +176,14 @@ fn memory_schema() -> Value {
     })
 }
 
-pub(crate) fn persist_candidates(
+fn persist_candidates(
     db: &mut Connection,
     chat: i64,
     step: i64,
     scope_id: &str,
     question: &str,
     candidates: &[Candidate],
+    context: &[Value],
 ) -> Vec<ExtractedMemory> {
     let revision = format!("{:x}", Sha256::digest(question.as_bytes()));
     let mut created = Vec::new();
@@ -187,6 +192,7 @@ pub(crate) fn persist_candidates(
             "action": "store",
             "scope_id": scope_id,
             "op_id": format!("llm-extract:{chat}:{step}:{idx}"),
+            "context_origins": context,
             "kind": cand.kind,
             "title": cand.title,
             "body": cand.body,
@@ -223,94 +229,178 @@ pub(crate) fn persist_candidates(
     created
 }
 
-fn read_turn_context(
-    db: &Connection,
-    chat: i64,
-    step: i64,
-) -> rusqlite::Result<Option<(Vec<String>, String)>> {
-    let body: Option<String> = db
-        .query_row(
-            "SELECT body FROM turns WHERE chat=?1 AND step=?2",
-            params![chat, step],
-            |r| r.get(0),
+// Re-read only exact turns attested by the native chat harness. A model name,
+// a caller-supplied profile or membership in the same chat cannot grant access.
+impl Source {
+    fn read(&self, db: &Connection) -> Option<String> {
+        let r = &self.receipt;
+        if r.cancel.is_cancelled() {
+            return None;
+        }
+        let (body,salt):(String,String)=db.query_row(
+            "SELECT t.body,s.salt FROM turns t JOIN chats c ON c.id=t.chat
+             JOIN memory_scopes s ON s.id=c.scope_id
+             WHERE t.chat=?1 AND t.step=?2 AND c.scope_id=?3
+             AND (?4 OR s.visibility!='local_only')
+             AND t.chat=(SELECT json_extract(state,'$.selected') FROM workspace)
+             AND NOT EXISTS(SELECT 1 FROM memory_sources m WHERE m.chat=t.chat AND m.step=t.step
+              AND (m.state!='active' OR m.suppression_key IS NOT NULL OR (NOT ?4 AND m.visibility='local_only')))",
+            params![r.chat,self.step,r.scope,r.profile.local()],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
+        let turn: Value = serde_json::from_str(&body).ok()?;
+        let question = turn["question"].as_str()?;
+        if turn["extractionId"] != r.id
+            || turn["model"] != r.profile.model
+            || turn["local"] == true
+            || format!("{:x}", Sha256::digest(question)) != r.revision
+        {
+            return None;
+        }
+        use agent_core::memory::service::digest;
+        let origin = digest(&json!([
+            r.scope,
+            "turn",
+            format!("{}:{}", r.chat, self.step),
+            r.revision
+        ]));
+        let blocked:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM memory_suppressions WHERE scope_id=? AND origin_digest IN (?,?))",
+            params![r.scope,digest(&json!([salt,origin])),digest(&json!([salt,format!("turn:{}:{}:{}",r.scope,r.chat,self.step)]))],|row|row.get(0)).ok()?;
+        (!blocked).then(|| question.to_owned())
+    }
+}
+
+struct Extraction {
+    sources: Vec<Source>,
+    approval: RunApproval,
+    request: OutboundModelRequest,
+    question: String,
+    prompt: String,
+}
+impl Extraction {
+    fn prepare(db: &Connection, current: Source, mut prior: Vec<Source>) -> Option<Self> {
+        let question = current.read(db)?;
+        if should_skip(&question) {
+            return None;
+        }
+        let r = &current.receipt;
+        let mut approval = RunApproval::capture(db, r.scope.clone()).ok()?;
+        prior.sort_by_key(|s| s.step);
+        let mut history = Vec::new();
+        prior.retain(|source| {
+            if let Some(text) = source.read(db) {
+                history.push(text);
+                true
+            } else {
+                false
+            }
+        });
+        let prompt = build_user_prompt(&history, &question);
+        let destination = r.profile.destination();
+        let local = r.profile.local();
+        prior.push(current);
+        let sources: Vec<_> = prior
+            .iter()
+            .map(|s| SourceRef::Turn {
+                chat: s.receipt.chat,
+                step: s.step,
+            })
+            .collect();
+        approval.grant_extraction(destination.clone(), sources.clone());
+        let request = OutboundModelRequest {
+            kind: ModelCallKind::MemoryExtraction,
+            destination,
+            is_local: local,
+            messages: vec![],
+            active_sources: sources,
+        };
+        Some(Self {
+            sources: prior,
+            approval,
+            request,
+            question,
+            prompt,
+        })
+    }
+    fn allowed(&self, db: &Connection) -> bool {
+        self.sources.iter().all(|s| s.read(db).is_some())
+            && self.approval.authorize_model_call(db, &self.request) == GateDecision::Allow
+    }
+    fn store(&self, db: &mut Connection, candidates: &[Candidate]) -> Vec<ExtractedMemory> {
+        if !self.allowed(db) {
+            return vec![];
+        }
+        let Some((current, prior)) = self.sources.split_last() else {
+            return vec![];
+        };
+        let r = &current.receipt;
+        let origins: Vec<_> = prior
+            .iter()
+            .map(|s| {
+                json!({
+                    "kind":"turn","native_key":format!("{}:{}",r.chat,s.step),
+                    "revision":s.receipt.revision,"locator":{"role":"user"}
+                })
+            })
+            .collect();
+        persist_candidates(
+            db,
+            r.chat,
+            current.step,
+            &r.scope,
+            &self.question,
+            candidates,
+            &origins,
         )
-        .optional()?;
-    let Some(body) = body else {
-        return Ok(None);
-    };
-    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    let Some(question) = parsed
-        .get("question")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return Ok(None);
-    };
-    let mut stmt = db.prepare(
-        "SELECT json_extract(body,'$.question') FROM turns
-         WHERE chat=?1 AND step<?2 AND json_extract(body,'$.question') IS NOT NULL
-         ORDER BY step DESC LIMIT 3",
-    )?;
-    let mut prior: Vec<String> = stmt
-        .query_map(params![chat, step], |r| r.get(0))?
-        .filter_map(std::result::Result::ok)
-        .collect();
-    prior.reverse();
-    Ok(Some((prior, question)))
+    }
 }
 
 #[tauri::command]
 pub async fn extract_turn_memories(
     window: tauri::WebviewWindow,
     storage: State<'_, Storage>,
-    profile: Profile,
+    permissions: State<'_, Permissions>,
+    id: String,
     chat: i64,
     step: i64,
     scope_id: String,
 ) -> Result<Vec<ExtractedMemory>, &'static str> {
-    storage::require_main_window(&window, "storageError")?;
-    if profile.provider == "demo" || profile.validate().is_err() {
-        return Ok(Vec::new());
-    }
-    let context = storage
-        .with_db(&window, "storageError", |db| {
-            read_turn_context(db, chat, step).map_err(|_| "storageError")
-        })?;
-    let Some((prior, question)) = context else {
-        return Ok(Vec::new());
+    let db = storage.shared_db(&window, "storageError")?;
+    let receipt = {
+        let conn = db.lock().map_err(|_| "storageError")?;
+        permissions.take(&conn, &id, chat, step, &scope_id)
     };
-    if should_skip(&question) {
-        return Ok(Vec::new());
-    }
-    let prompt = build_user_prompt(&prior, &question);
-    let mut client = match Completion::new(&profile).await {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[memory_extract] completion init failed: {e}");
-            return Ok(Vec::new());
-        }
+    let Some((current, prior)) = receipt else {
+        return Ok(vec![]);
     };
-    let raw = match client
-        .generate(SYSTEM_PROMPT, &prompt, Some(memory_schema()), 512)
-        .await
-    {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("[memory_extract] completion failed: {e}");
-            return Ok(Vec::new());
-        }
+    let profile = current.receipt.profile.clone();
+    let cancel = current.receipt.cancel.clone();
+    let job = {
+        let conn = db.lock().map_err(|_| "storageError")?;
+        Extraction::prepare(&conn, current, prior)
+    };
+    let Some(job) = job else { return Ok(vec![]) };
+    let generate = async {
+        let mut client = Completion::new(&profile).await?;
+        client
+            .generate_checked(
+                SYSTEM_PROMPT,
+                &job.prompt,
+                Some(memory_schema()),
+                512,
+                || {
+                    let conn = db.lock().map_err(|_| "storageError")?;
+                    job.allowed(&conn).then_some(()).ok_or("extractionDenied")
+                },
+            )
+            .await
+    };
+    let raw = tokio::select! {
+        biased;
+        _=cancel.cancelled()=>return Ok(vec![]),
+        result=generate=>match result {Ok(text)=>text,Err(_)=>return Ok(vec![])},
     };
     let candidates = parse_candidates(&raw);
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    storage.with_db_mut(
-        &window,
-        || "storageError",
-        || "storageError",
-        || "storageError",
-        |db| Ok(persist_candidates(db, chat, step, &scope_id, &question, &candidates)),
-    )
+    let mut conn = db.lock().map_err(|_| "storageError")?;
+    Ok(permissions.store(&job, &mut conn, &candidates))
 }
 
 #[cfg(test)]
@@ -352,23 +442,20 @@ mod tests {
             .unwrap();
         let question = "情侣 从杭州去香港大概3天";
         let body = json!({ "question": question, "answer": "好的", "model": "mock" }).to_string();
-        db.execute(
-            "INSERT INTO turns(chat,step,body) VALUES(0,1,?1)",
-            [&body],
-        )
-        .unwrap();
+        db.execute("INSERT INTO turns(chat,step,body) VALUES(0,1,?1)", [&body])
+            .unwrap();
         let cands = vec![Candidate {
             kind: "event".into(),
             title: "香港 3 天旅行".into(),
             body: "和伴侣从杭州去香港旅游约 3 天".into(),
             due: None,
         }];
-        let created = persist_candidates(&mut db, 0, 1, "personal", question, &cands);
+        let created = persist_candidates(&mut db, 0, 1, "personal", question, &cands, &[]);
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].title, "香港 3 天旅行");
 
         // Re-running with the same op_id does not create a duplicate.
-        let retry = persist_candidates(&mut db, 0, 1, "personal", question, &cands);
+        let retry = persist_candidates(&mut db, 0, 1, "personal", question, &cands, &[]);
         assert!(retry.is_empty());
 
         // Undo via forget clears the record cleanly.

@@ -41,6 +41,7 @@ pub enum SourceRef {
 pub enum ModelCallKind {
     ChatTurn,
     CompactionSummary,
+    MemoryExtraction,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +95,7 @@ pub struct RunApproval {
     pub scope_seq: i64,
     approved_sources: HashSet<SourceRef>,
     compaction_approved: bool,
+    extraction: Option<(String, Vec<SourceRef>)>,
 }
 
 impl RunApproval {
@@ -103,6 +105,7 @@ impl RunApproval {
             scope_seq,
             approved_sources: HashSet::new(),
             compaction_approved: false,
+            extraction: None,
         }
     }
 
@@ -119,11 +122,30 @@ impl RunApproval {
         self.approved_sources.extend(sources);
     }
 
+    pub fn grant_extraction(&mut self, destination: String, sources: Vec<SourceRef>) {
+        self.extraction = Some((destination, sources));
+    }
+
     pub fn authorize_model_call(
         &self,
         db: &Connection,
         req: &OutboundModelRequest,
     ) -> GateDecision {
+        if req.kind == ModelCallKind::MemoryExtraction {
+            let allowed = self
+                .extraction
+                .as_ref()
+                .is_some_and(|(destination, sources)| {
+                    destination == &req.destination
+                        && sources == &req.active_sources
+                        && !sources.is_empty()
+                });
+            if !allowed {
+                return GateDecision::Deny {
+                    reason: "extractionDenied",
+                };
+            }
+        }
         for source in &req.active_sources {
             if let Err(reason) = verify_source(db, source, req.is_local) {
                 return GateDecision::Deny { reason };
@@ -144,6 +166,9 @@ impl RunApproval {
             return GateDecision::Deny {
                 reason: "scopeChanged",
             };
+        }
+        if req.kind == ModelCallKind::MemoryExtraction {
+            return GateDecision::Allow;
         }
         let added_sources: Vec<SourceRef> = req
             .active_sources
@@ -270,7 +295,7 @@ fn verify_material(db: &Connection, id: &str, is_local: bool) -> Result<(), &'st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::compaction::{record_summary, NewSummary, SummarySource, SourceKind};
+    use crate::memory::compaction::{record_summary, NewSummary, SourceKind, SummarySource};
     use crate::memory::service::execute;
     use crate::storage::open;
     use serde_json::json;
@@ -361,9 +386,7 @@ mod tests {
             id: mem2,
             version: 1,
         };
-        let mat_ref = SourceRef::Material {
-            id: "doc-1".into(),
-        };
+        let mat_ref = SourceRef::Material { id: "doc-1".into() };
 
         let mut approval = RunApproval::capture(&db, "personal".into()).unwrap();
 
@@ -422,7 +445,11 @@ mod tests {
         assert_eq!(
             approval.authorize_model_call(
                 &db,
-                &request(ModelCallKind::ChatTurn, false, vec![mem_ref.clone(), sum_ref.clone()])
+                &request(
+                    ModelCallKind::ChatTurn,
+                    false,
+                    vec![mem_ref.clone(), sum_ref.clone()]
+                )
             ),
             GateDecision::Allow
         );
@@ -439,19 +466,15 @@ mod tests {
         );
 
         assert_eq!(
-            approval.authorize_model_call(
-                &db,
-                &request(ModelCallKind::ChatTurn, false, vec![sum_ref])
-            ),
+            approval
+                .authorize_model_call(&db, &request(ModelCallKind::ChatTurn, false, vec![sum_ref])),
             GateDecision::Deny {
                 reason: "summaryInvalidated"
             }
         );
         assert_eq!(
-            approval.authorize_model_call(
-                &db,
-                &request(ModelCallKind::ChatTurn, false, vec![mem_ref])
-            ),
+            approval
+                .authorize_model_call(&db, &request(ModelCallKind::ChatTurn, false, vec![mem_ref])),
             GateDecision::Deny {
                 reason: "sourceUnavailable"
             }
@@ -478,7 +501,11 @@ mod tests {
         assert_eq!(
             approval.authorize_model_call(
                 &db,
-                &request(ModelCallKind::ChatTurn, true, vec![mem_ref.clone(), sum_ref.clone()])
+                &request(
+                    ModelCallKind::ChatTurn,
+                    true,
+                    vec![mem_ref.clone(), sum_ref.clone()]
+                )
             ),
             GateDecision::Allow
         );
@@ -495,19 +522,15 @@ mod tests {
         );
 
         assert_eq!(
-            approval.authorize_model_call(
-                &db,
-                &request(ModelCallKind::ChatTurn, true, vec![sum_ref])
-            ),
+            approval
+                .authorize_model_call(&db, &request(ModelCallKind::ChatTurn, true, vec![sum_ref])),
             GateDecision::Deny {
                 reason: "summaryInvalidated"
             }
         );
         assert_eq!(
-            approval.authorize_model_call(
-                &db,
-                &request(ModelCallKind::ChatTurn, true, vec![mem_ref])
-            ),
+            approval
+                .authorize_model_call(&db, &request(ModelCallKind::ChatTurn, true, vec![mem_ref])),
             GateDecision::Deny {
                 reason: "sourceUnavailable"
             }
