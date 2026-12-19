@@ -33,6 +33,8 @@
 
 每个 Agent 都负责在自己的主题分支上执行以下流程，草稿 PR 也适用。并行开发前约定共享接口的负责人。
 
+本地 `main` 仅用于同步。在 `main` 上确认工作区干净后执行 `git pull --ff-only origin main`。编辑前从刚拉取的 `origin/main` 创建主题分支或独立 worktree。禁止在 `main` 上提交开发改动或创建合并提交。若发生分叉，先将本地提交和改动保存在独立分支，再处理分叉，禁止为拉取成功而丢弃改动。
+
 1. **拉取最新状态。** 开工前、每次推送前和宣布 PR 就绪前执行 `git fetch origin main`。新分支从 `origin/main` 创建。已有分支执行 `git merge-base --is-ancestor origin/main HEAD`，返回 0 表示已同步，1 表示需要合入 main，其他错误先排查。
 2. **在主题分支合入 main。** 用 `git status --short --branch` 核对分支，保留无关改动。落后时在干净的工作区执行 `git merge --no-edit origin/main`。禁止强推或改写共享历史。
 3. **解决冲突。** 用 `git diff --name-only --diff-filter=U` 列出冲突，检查双方改动。保留双方需求，同步处理调用方、测试和翻译。源文件解决后重新生成派生文件。逐个暂存已解决的文件，确认无未合并路径，检查 `git diff --cached --check` 的结果，再完成合并提交。若需求互斥，报告涉及的文件和待决问题，禁止擅自丢弃任一方的改动。
