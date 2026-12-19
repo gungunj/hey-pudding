@@ -33,6 +33,8 @@ For docs, check relative links, translation parity and decision status. As code 
 
 Every agent owns this loop for its topic branch, including draft PRs. Agree on shared interface ownership before parallel work.
 
+Keep local `main` for synchronization only. With a clean tree, run `git pull --ff-only origin main` on `main`. Create a topic branch or worktree from the fetched `origin/main` before editing. Never commit development work or create merge commits on `main`. If it diverges, preserve local commits and edits on a separate branch before reconciliation. Never discard them to make a pull succeed.
+
 1. **Fetch.** Run `git fetch origin main` before starting, before every push and before declaring a PR ready. Start new branches from `origin/main`. On an existing branch, check `git merge-base --is-ancestor origin/main HEAD`. Exit 0 means current, 1 means integrate main. Investigate other errors.
 2. **Integrate on the topic branch.** Check `git status --short --branch` and preserve unrelated work. With a clean tree, run `git merge --no-edit origin/main` when behind. Never force-push or rewrite shared history.
 3. **Resolve conflicts.** Inspect `git diff --name-only --diff-filter=U` and both changes. Preserve both requirements, including callers, tests and translations. Regenerate derived files from resolved sources. Stage resolved paths individually, verify no unmerged paths remain, review `git diff --cached --check` and finish the merge commit. If requirements conflict, report the files and decision needed. Never silently discard either side.
