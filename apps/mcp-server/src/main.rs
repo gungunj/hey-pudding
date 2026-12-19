@@ -467,4 +467,47 @@ mod tests {
         .unwrap();
         assert!(call(&mut db, reader, "recall_wiki", &q).is_err());
     }
+
+    #[test]
+    fn mcp_personal_space_requires_explicit_sharing() {
+        let mut db = agent_core::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "p-mem-1",
+                "kind": "preference",
+                "title": "Reply",
+                "body": "Prefer concise SQLite notes"
+            }),
+        )
+        .unwrap();
+        let mem_id = mem["memory_id"].as_str().unwrap();
+        let token = grant(&mut db, "personal", true, false)["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let q = json!({"query": "SQLite"});
+        // Zero sharing by default.
+        assert_eq!(call(&mut db, &token, "fetch_memory", &q).unwrap()["hits"], json!([]));
+        // Explicit share makes only the selected memory visible.
+        execute(
+            &mut db,
+            &json!({
+                "action": "mcp_share",
+                "scope_id": "personal",
+                "kind": "memory",
+                "id": mem_id,
+                "revision": "1",
+                "shared": true
+            }),
+        )
+        .unwrap();
+        let hits = call(&mut db, &token, "fetch_memory", &q).unwrap()["hits"]
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(hits, 1);
+    }
 }

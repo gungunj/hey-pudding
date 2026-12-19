@@ -31,7 +31,7 @@ export function connectionConfig(client: string, c: Credential) {
 
 export function McpSettings({ space }: { space?: Scope }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [client, setClient] = useState("Codex");
@@ -40,8 +40,7 @@ export function McpSettings({ space }: { space?: Scope }) {
   const [credential, setCredential] = useState<Credential>();
   const config = credential ? connectionConfig(client, credential) : "";
   const [notice, setNotice] = useState("");
-  const allowed =
-    space?.kind === "project" && space.visibility !== "local_only";
+  const allowed = !!space && space.visibility !== "local_only";
   const scope_id = space?.id;
 
   useEffect(() => {
@@ -125,6 +124,7 @@ export function McpSettings({ space }: { space?: Scope }) {
   return (
     <details
       className="backups mcp"
+      open
       onToggle={(e) => {
         setOpen(e.currentTarget.open);
         if (!e.currentTarget.open) setCredential(undefined);

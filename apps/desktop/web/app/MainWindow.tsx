@@ -189,11 +189,7 @@ export function MainWindow({
     setShowSettings(true);
     dialog.current?.showModal();
   }
-  const recent = chats.filter(
-    (c) =>
-      (c.scope ?? "personal") === (active.scope ?? "personal") &&
-      (c.turns.length || c.draft),
-  );
+  const recent = chats.filter((c) => c.turns.length || c.draft);
   const [quickSurface, setQuickSurface] = useState(false);
   const [compact, setCompact] = useState(
     () => matchMedia("(max-width: 720px)").matches,
