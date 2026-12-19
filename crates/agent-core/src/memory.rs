@@ -1,5 +1,6 @@
 //! Desktop personal memory. All changes share the transaction of their source turns.
 pub mod chunks;
+pub mod compaction;
 pub mod service;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -11,28 +12,7 @@ use sha2::{Digest, Sha256};
 const INVALID: rusqlite::Error = rusqlite::Error::InvalidQuery;
 
 pub fn initialize(db: &mut Connection) -> Result<()> {
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let version = tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
-    match version {
-        0 => {
-            if tx.query_row("SELECT revision FROM workspace", [], |r| r.get::<_, i64>(0))? != 0 {
-                return Err(INVALID);
-            }
-            tx.execute_batch(include_str!("memory/migrations/001_schema.sql"))?;
-        }
-        1..=3 => (),
-        v if v == crate::storage::CURRENT_SCHEMA_VERSION => return tx.commit(),
-        _ => return Err(INVALID),
-    }
-    if version < 2 {
-        tx.execute_batch(include_str!("memory/migrations/002_service.sql"))?;
-    }
-    if version < 3 {
-        tx.execute_batch(include_str!("memory/migrations/003_chunks.sql"))?;
-        chunks::backfill(&tx)?;
-    }
-    tx.execute_batch(include_str!("memory/migrations/004_mcp.sql"))?;
-    tx.commit()
+    crate::migrations::run(db)
 }
 
 #[derive(Deserialize)]

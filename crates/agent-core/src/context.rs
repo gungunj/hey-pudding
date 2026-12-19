@@ -1,5 +1,6 @@
 //! A single text-only turn. No tool execution or access to other sessions.
 mod budget;
+pub mod gate;
 mod prompt;
 
 pub use budget::{Context, Reference, Turn};

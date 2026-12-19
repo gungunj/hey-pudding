@@ -93,6 +93,18 @@ impl<'a> Completion<'a> {
         schema: Option<Value>,
         limit: u32,
     ) -> Result<String> {
+        self.generate_checked(system, user, schema, limit, || Ok(()))
+            .await
+    }
+
+    pub(crate) async fn generate_checked(
+        &mut self,
+        system: &str,
+        user: &str,
+        schema: Option<Value>,
+        limit: u32,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<String> {
         let mut body = json!({
             "model": self.profile.model, "stream": false,
             "messages": [{"role":"system","content":system},{"role":"user","content":user}]
@@ -102,6 +114,7 @@ impl<'a> Completion<'a> {
             if let Some(format) = schema {
                 body["format"] = format;
             }
+            check()?;
             let reply = self
                 .http
                 .post("http://127.0.0.1:11434/api/chat")
@@ -135,6 +148,7 @@ impl<'a> Completion<'a> {
             if schema.is_some() && !self.options.plain {
                 request["response_format"] = json!({"type":"json_object"});
             }
+            check()?;
             let response = self
                 .http
                 .post(&destination)
@@ -243,10 +257,22 @@ mod tests {
                 |_, _| unreachable!(),
             )
             .unwrap();
+        let checks = std::cell::Cell::new(0);
+        assert_eq!(
+            client
+                .generate_checked("JSON", "must not send", None, 10, || Err(
+                    "extractionDenied"
+                ))
+                .await,
+            Err("extractionDenied")
+        );
         for _ in 0..2 {
             assert_eq!(
                 client
-                    .generate("JSON", "sample text", Some(json!({})), 10)
+                    .generate_checked("JSON", "sample text", Some(json!({})), 10, || {
+                        checks.set(checks.get() + 1);
+                        Ok(())
+                    })
                     .await
                     .unwrap(),
                 "ok"
@@ -257,6 +283,7 @@ mod tests {
             .unwrap()
             .update(&profile, None, true, |_, _| unreachable!())
             .unwrap();
+        assert_eq!(checks.get(), 3, "each retry must revalidate the request");
         server.join().unwrap();
     }
 

@@ -1,6 +1,7 @@
 mod backup;
 mod harness;
 mod knowledge;
+mod memory_extract;
 mod notes;
 mod providers;
 mod storage;
@@ -141,7 +142,10 @@ fn configure_menu(app: AppHandle, labels: [String; 5]) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(backup::Paths::new(app.path().app_data_dir()?));
+            let data_dir = app.path().app_data_dir()?;
+            providers::init_credentials_dir(data_dir.clone());
+            app.manage(memory_extract::Permissions::new(data_dir.clone()));
+            app.manage(backup::Paths::new(data_dir));
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             Ok(())
@@ -187,6 +191,9 @@ pub fn run() {
             forward_pet_drop,
             configure_menu,
             providers::configure_model,
+            providers::list_saved_accounts,
+            memory_extract::permission::memory_extraction_permission,
+            memory_extract::extract_turn_memories,
             harness::prepare_turn,
             harness::run_turn,
             harness::cancel_turn

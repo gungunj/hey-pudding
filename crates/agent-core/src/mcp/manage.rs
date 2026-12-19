@@ -6,7 +6,9 @@ use serde_json::{json, Value as V};
 
 pub fn manage(db: &Connection, r: &V, space: &V, require_binary: bool) -> R<V> {
     let s = string(space, "id")?;
-    if space["kind"] != "project" || space["visibility"] == "local_only" {
+    if !matches!(space["kind"].as_str(), Some("personal" | "project"))
+        || space["visibility"] == "local_only"
+    {
         return Err(unavailable());
     }
     match string(r, "action")? {

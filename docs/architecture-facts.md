@@ -4,13 +4,14 @@
 
 [English](en/ARCHITECTURE.md) · [简体中文](zh-CN/ARCHITECTURE.md)
 
-## crates (3)
+## crates (4)
 
 - `agent-core @ crates/agent-core`
+- `agent-runtime @ crates/agent-runtime`
 - `pudding @ apps/desktop/native`
 - `pudding-mcp @ apps/mcp-server`
 
-## dependencies (28)
+## dependencies (36)
 
 - `agent-core -> chrono`
 - `agent-core -> chrono-tz`
@@ -20,7 +21,14 @@
 - `agent-core -> sha2`
 - `agent-core -> tempfile`
 - `agent-core -> toml`
+- `agent-runtime -> agent-core`
+- `agent-runtime -> rusqlite`
+- `agent-runtime -> serde`
+- `agent-runtime -> serde_json`
+- `agent-runtime -> tokio`
+- `agent-runtime -> tokio-util`
 - `pudding -> agent-core`
+- `pudding -> agent-runtime`
 - `pudding -> base64`
 - `pudding -> chrono`
 - `pudding -> objc2`
@@ -35,6 +43,7 @@
 - `pudding -> tauri`
 - `pudding -> tempfile`
 - `pudding -> tokio`
+- `pudding -> tokio-util`
 - `pudding -> zeroize`
 - `pudding-mcp -> agent-core`
 - `pudding-mcp -> rusqlite`
@@ -93,7 +102,7 @@
 ## cycles (0)
 
 
-## commands (35)
+## commands (38)
 
 - `backup::create_backup`
 - `backup::delete_backup`
@@ -123,10 +132,13 @@
 - `knowledge::wiki::save_wiki_revision`
 - `knowledge::wiki::undo_wiki`
 - `knowledge::wiki::wiki_revisions`
+- `memory_extract::extract_turn_memories`
+- `memory_extract::permission::memory_extraction_permission`
 - `notes::list_notes`
 - `notes::save_note`
 - `open_surface`
 - `providers::configure_model`
+- `providers::list_saved_accounts`
 - `storage::load_workspace`
 - `storage::memory_request`
 - `storage::save_workspace`

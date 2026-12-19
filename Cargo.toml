@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/agent-core",
+    "crates/agent-runtime",
     "apps/mcp-server",
     "apps/desktop/native",
 ]

@@ -10,8 +10,15 @@ vi.stubGlobal("localStorage", {
   getItem: (key: string) => store.get(key),
   setItem: (key: string, value: string) => store.set(key, value),
 });
-const { useModel, saveProfile, loadProfile } =
-  await import("@agent-runtime/pi/models");
+const {
+  useModel,
+  saveProfile,
+  loadProfile,
+  inferProviderKind,
+  loadProviderEntries,
+  memoryExtractionPermission,
+  saveProviderEntries,
+} = await import("@agent-runtime/pi/models");
 const { submitModel, stop, generate } = await import("@agent-runtime/pi/turn");
 const { useSession } = await import("@desktop/chat/session");
 const state = useSession.getState;
@@ -59,13 +66,10 @@ it.each(["openai", "deepseek", "custom"] as const)(
     expect(useModel.getState().run).toBeUndefined();
   },
 );
-it("keeps the storage preference but never writes the temporary secret to WebView storage", async () => {
-  await saveProfile(
-    { ...loadProfile("openai"), sessionOnly: true },
-    "temporary-test-value",
-  );
-  expect(loadProfile("openai").sessionOnly).toBe(true);
-  expect(invoke.mock.calls[0][1].profile.sessionOnly).toBe(true);
+it("never writes the API key to WebView storage", async () => {
+  await saveProfile(loadProfile("openai"), "temporary-test-value");
+  expect(invoke.mock.calls[0][1].profile).not.toHaveProperty("sessionOnly");
+  expect(invoke.mock.calls[0][1].key).toBe("temporary-test-value");
   expect([...store.values()].join("")).not.toContain("temporary-test-value");
 });
 it("cancels an optional automatic reference review and keeps the draft", async () => {
@@ -458,4 +462,66 @@ it("saves cloud indexing separately from chat retrieval and other providers", as
   expect(loadProfile("deepseek").autoWiki).toBeFalsy();
   await saveProfile({ ...loadProfile("openai"), autoWiki: false }, "");
   expect(loadProfile("openai").autoWiki).toBe(false);
+});
+
+it("merges user models in localStorage without injecting predefined presets or leaking into Rust IPC", async () => {
+  await saveProfile(
+    {
+      ...loadProfile("deepseek"),
+      model: "deepseek-v4-custom",
+      models: ["deepseek-chat", "deepseek-v4-custom", "deepseek-chat"],
+    },
+    "sk-test-catalog",
+  );
+  const loaded = loadProfile("deepseek");
+  expect(loaded.model).toBe("deepseek-v4-custom");
+  expect(loaded.models).toEqual(["deepseek-chat", "deepseek-v4-custom"]);
+  expect(loadProfile("openai").models).toEqual(["gpt-4.1-mini"]);
+  expect(invoke.mock.calls[0][1].profile).not.toHaveProperty("models");
+});
+
+it("infers provider kind from base URL and defaults to a single active entry", () => {
+  expect(inferProviderKind("https://api.deepseek.com/")).toBe("deepseek");
+  expect(inferProviderKind("https://api.openai.com/v1")).toBe("openai");
+  expect(inferProviderKind("http://127.0.0.1:11434/v1")).toBe("ollama");
+  expect(inferProviderKind("https://gateway.example.com/v1")).toBe("custom");
+  expect(loadProviderEntries()).toHaveLength(1);
+  saveProviderEntries([
+    {
+      id: "custom-1",
+      name: "My Gateway",
+      provider: "custom",
+      base: "https://gateway.example.com/v1",
+      model: "my-model",
+      models: ["my-model"],
+    },
+  ]);
+  expect(loadProviderEntries().map((e) => e.name)).toEqual(["My Gateway"]);
+});
+
+it("keeps explicit service permissions separate from provider selection", async () => {
+  const profile = loadProfile("openai");
+  await saveProfile(profile, "", false, true);
+  await saveProfile(profile, "", false, false);
+  await saveProfile(profile, "");
+  expect(invoke.mock.calls.map(([, payload]) => payload.memoryExtraction))
+    .toEqual([true, false, null]);
+});
+
+it.each([true, false])("only queues a native-authorized turn (permission %s)", async (extraction) => {
+  await saveProfile(loadProfile("openai"), "");
+  invoke.mockResolvedValueOnce({ local: false, extraction }).mockResolvedValueOnce("OK");
+  await submitModel();
+  const turn = state().chats[0].turns[0];
+  expect(turn.extractionId).toBe(extraction ? invoke.mock.calls[1][1].id : undefined);
+});
+
+it("defaults the editor to checked without granting and preserves a saved opt-out", async () => {
+  const profile = loadProfile("openai");
+  invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(false);
+  expect(await memoryExtractionPermission(profile)).toBe(true);
+  expect(await memoryExtractionPermission(profile)).toBe(false);
+  expect(invoke.mock.calls.every(([name, args]) =>
+    name === "memory_extraction_permission" && args.revoke === false,
+  )).toBe(true);
 });

@@ -41,7 +41,7 @@ pub fn list_json(db: &Connection, sql: &str, scope_id: &str) -> R<Vec<V>> {
 pub fn access(db: &Connection, token: &str) -> R<Grant> {
     db.query_row(
         "SELECT g.id,g.scope_id,g.client,g.can_read,g.can_suggest FROM mcp_grants g JOIN memory_scopes s ON s.id=g.scope_id
-        WHERE g.token_hash=? AND s.kind='project' AND s.visibility='shared'",
+        WHERE g.token_hash=? AND s.kind IN ('personal','project') AND s.visibility='shared'",
         [digest(&json!(token))],
         |r| {
             Ok(Grant {

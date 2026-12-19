@@ -82,6 +82,7 @@ pub fn sequence(db: &Connection, s: &str) -> rusqlite::Result<i64> {
 }
 
 pub fn execute_desktop(db: &mut Connection, r: &V) -> R<V> {
+    if r.get("context_origins").is_some() { return Err(invalid()); }
     execute_bound(db, r, true)
 }
 

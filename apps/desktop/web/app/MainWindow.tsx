@@ -14,7 +14,6 @@ import {
   ArrowLeft,
   PanelLeft,
 } from "lucide-react";
-import i18n from "../shared/i18n";
 import { useSession, chatTitle } from "../chat/session";
 import { Character } from "../companion/Character";
 import { native, win, openSurface } from "../shared/desktop";
@@ -26,14 +25,14 @@ import { RecallStrip } from "../memory/RecallStrip";
 import { spaceLabel } from "@agent-runtime/memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { wikiEnabled } from "../knowledge/wikiPolicy";
-import { CaptureBar, CaptureTray } from "./CaptureBanner";
+import { CaptureBar, CaptureTray, MemoryNoticeBar } from "./CaptureBanner";
+import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
+import { request } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
 import { stop, submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
 import { Approval } from "../chat/Approval";
-import { McpSettings } from "./settings/McpSettings";
-import { BackupSettings } from "./settings/BackupSettings";
-import { ModelSettings } from "@desktop/app/settings/ModelSettings";
+import { SettingsDialog } from "@desktop/app/settings/SettingsDialog";
 import { Markdown } from "../shared/Markdown";
 
 import type { Citation, Note } from "../notes/notes";
@@ -120,6 +119,20 @@ export function MainWindow({
   }, []);
   const active = chats.find((c) => c.id === selected)!;
   const { profile, run } = useModel();
+  const memoryNotice = useMemoryNotice((s) => s.items);
+  const clearMemoryNotice = useMemoryNotice((s) => s.clear);
+  async function undoMemoryNotice(items: typeof memoryNotice) {
+    clearMemoryNotice();
+    for (const item of items) {
+      await request("forget", {
+        scope_id: item.scopeId,
+        op_id: `undo-notice-${crypto.randomUUID()}`,
+        memory_id: item.id,
+        expected_version: item.version,
+      }).catch(() => {});
+    }
+    void syncMemory(true).catch(() => {});
+  }
   const [refs, setRefs] = useState<Reference[]>();
   useEffect(() => setRefs(undefined), [selected, profile]);
   const [trayOver, setTrayOver] = useState(false);
@@ -176,11 +189,7 @@ export function MainWindow({
     setShowSettings(true);
     dialog.current?.showModal();
   }
-  const recent = chats.filter(
-    (c) =>
-      (c.scope ?? "personal") === (active.scope ?? "personal") &&
-      (c.turns.length || c.draft),
-  );
+  const recent = chats.filter((c) => c.turns.length || c.draft);
   const [quickSurface, setQuickSurface] = useState(false);
   const [compact, setCompact] = useState(
     () => matchMedia("(max-width: 720px)").matches,
@@ -668,6 +677,15 @@ export function MainWindow({
                     }}
                     onDismiss={() => setCaptureNotice(undefined)}
                   />
+                  <MemoryNoticeBar
+                    items={memoryNotice}
+                    onView={(id) => {
+                      clearMemoryNotice();
+                      openMemory(id);
+                    }}
+                    onUndo={(items) => void undoMemoryNotice(items)}
+                    onDismiss={clearMemoryNotice}
+                  />
                   {composer}
                   <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
                 </section>
@@ -705,6 +723,15 @@ export function MainWindow({
                       void removeMaterial(id).then(() => refreshWiki());
                     }}
                     onDismiss={() => setCaptureNotice(undefined)}
+                  />
+                  <MemoryNoticeBar
+                    items={memoryNotice}
+                    onView={(id) => {
+                      clearMemoryNotice();
+                      openMemory(id);
+                    }}
+                    onUndo={(items) => void undoMemoryNotice(items)}
+                    onDismiss={clearMemoryNotice}
                   />
                   {composer}
                   <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
@@ -782,45 +809,21 @@ export function MainWindow({
           </button>
         </div>
       </dialog>
-      <dialog ref={dialog} onClose={() => setShowSettings(false)}>
-        <h2>{t(capabilities ? "capabilities" : "settings")}</h2>
-        {!native && <p>{t("previewPrivacy")}</p>}
-        {!capabilities && (
-          <>
-            <label>
-              {t("language")}
-              <select
-                value={i18n.language}
-                onChange={(e) => {
-                  localStorage.setItem("language", e.target.value);
-                  void i18n.changeLanguage(e.target.value);
-                }}
-              >
-                <option value="zh-CN">简体中文</option>
-                <option value="en">English</option>
-              </select>
-            </label>
-            <label>
-              {t("pause")}
-              <input type="checkbox" checked={paused} onChange={toggle} />
-            </label>
-            {native && showSettings && (
-              <>
-                <McpSettings key={space?.id} space={space} />
-                <BackupSettings blocked={!!run || !!captureNotice?.busy} />
-              </>
-            )}
-          </>
-        )}
-        {native ? (
-          showSettings && (
-            <ModelSettings close={() => dialog.current?.close()} />
-          )
-        ) : (
-          <form method="dialog">
-            <button>{t("close")}</button>
-          </form>
-        )}
+      <dialog
+        className="settings-dialog"
+        ref={dialog}
+        onClose={() => setShowSettings(false)}
+      >
+        <SettingsDialog
+          open={showSettings}
+          initialTab={native && capabilities ? "models" : "general"}
+          native={native}
+          paused={paused}
+          togglePaused={toggle}
+          space={space}
+          backupBlocked={!!run || !!captureNotice?.busy}
+          close={() => dialog.current?.close()}
+        />
       </dialog>
     </div>
   );

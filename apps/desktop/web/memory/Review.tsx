@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelLeft, Plus, Search, X } from "lucide-react";
+import { PanelLeft, Search, X } from "lucide-react";
 import { scopeOf, useSession } from "../chat/session";
 import { useDisk } from "../chat/workspace";
 import { syncMemory, useProjection } from "@agent-runtime/memory/projection";
 import { useModel } from "@agent-runtime/pi/models";
 import type { Note } from "../notes/notes";
-import { spaceLabel, tripId, type Source } from "@agent-runtime/memory/memory";
+import { tripId, type Source } from "@agent-runtime/memory/memory";
 import { errorCode } from "@agent-runtime/ipc";
 import {
   mutate,
   request,
-  type Scope,
   type Page,
   type Passage,
   type Detail,
@@ -34,11 +33,8 @@ type KindFilter = "" | "decision" | "event" | "preference";
 export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const { t } = useTranslation();
   const scope_id = useSession(scopeOf);
-  const { current, epoch, includePrefs } = useProjection();
+  const { current, epoch } = useProjection();
   const disabled = !!useDisk((s) => s.error) || !!useModel((s) => s.run);
-  const [spaces, setSpaces] = useState<Scope[]>([]);
-  const [creatingSpace, setCreatingSpace] = useState(false);
-  const [newSpaceName, setNewSpaceName] = useState("");
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<KindFilter>("");
   const [page, setPage] = useState<Page>();
@@ -74,15 +70,11 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     let live = true;
     const timer = setTimeout(
       () => {
-        void Promise.all([
-          request<Page>("fetch", search),
-          request<{ scopes: Scope[] }>("list_scopes"),
-        ]).then(
-          ([p, l]) => {
+        void request<Page>("fetch", search).then(
+          (p) => {
             if (!live) return;
             setPage(p);
             setSelectedPassage(p.hits.length ? undefined : p.passages[0]);
-            setSpaces(l.scopes);
             if (
               !reload &&
               initial === "trip" &&
@@ -130,18 +122,6 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     };
   }, [ready, scope_id, id, epoch, reload, busy]);
 
-  function switchTo(s: string) {
-    if (disabled || s === scope_id) return;
-    setFocus("");
-    setDetail(undefined);
-    setPage(undefined);
-    setSelectedPassage(undefined);
-    setEditInitial(false);
-    setQuery("");
-    setNotice("");
-    useSession.getState().start(s);
-  }
-
   const save: Save = async (action, fields) => {
     if (disabled || busy || scopeOf(useSession.getState()) !== scope_id) return;
     setBusy(true);
@@ -149,15 +129,9 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     try {
       await syncMemory();
       const result = await mutate(action, {
-        ...(action === "create_scope" ? {} : { scope_id }),
+        scope_id,
         ...fields,
       });
-      if (action === "create_scope" && result.scope) {
-        setCreatingSpace(false);
-        setNewSpaceName("");
-        switchTo(result.scope.id);
-        return result;
-      }
       setEditInitial(false);
       setFocus(
         ["forget", "reject", "undo"].includes(action)
@@ -232,86 +206,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             {page.hits.length + page.passages.length}
           </span>
         )}
-        <div className="memory-header-actions">
-          {spaces.length > 1 && (
-            <select
-              className="memory-space-select"
-              aria-label={t("memorySpace")}
-              title={t("claimScopeHint")}
-              value={scope_id}
-              disabled={disabled || busy}
-              onChange={(e) => switchTo(e.target.value)}
-            >
-              {spaces.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {spaceLabel(s, t)}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            className="btn-icon"
-            disabled={disabled || busy}
-            aria-label={t("newSpace")}
-            title={t("newSpace")}
-            onClick={() => setCreatingSpace((v) => !v)}
-          >
-            <Plus size={15} />
-          </button>
-        </div>
       </header>
-
-      {creatingSpace && (
-        <form
-          className="memory-inline-bar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const label = newSpaceName.trim();
-            if (!label) return;
-            void save("create_scope", { label, visibility: "private" });
-          }}
-        >
-          <input
-            autoFocus
-            required
-            maxLength={100}
-            aria-label={t("spaceName")}
-            placeholder={t("spaceName")}
-            value={newSpaceName}
-            onChange={(e) => setNewSpaceName(e.target.value)}
-          />
-          <button className="btn-primary" disabled={disabled || busy}>
-            {t("saveClaim")}
-          </button>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              setCreatingSpace(false);
-              setNewSpaceName("");
-            }}
-          >
-            {t("cancel")}
-          </button>
-        </form>
-      )}
-
-      {scope_id !== "personal" && (
-        <label className="memory-subbar">
-          <input
-            type="checkbox"
-            checked={!!includePrefs}
-            disabled={disabled || busy}
-            onChange={(e) =>
-              useProjection.setState({
-                includePrefs: e.target.checked,
-                preferences: [],
-              })
-            }
-          />
-          <span>{t("includePrefs")}</span>
-        </label>
-      )}
 
       {notice && (
         <div className="memory-toast" role="status">
