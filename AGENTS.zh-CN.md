@@ -28,3 +28,7 @@
 3. Commit 和 PR 标题采用 `type(scope): summary`，写清行为和结果，例如 `fix(memory): invalidate summaries when their last source is forgotten`。独立改动拆分提交，重要动机和取舍写入提交正文。
 4. 完成一个模块或可独立评审的里程碑后，推送主题分支，创建或更新目标为 `main` 的草稿 PR。适用于新增模块、较大功能或重构，以及共享契约、权限或存储变更。推送前对照 `origin/main` 检查全部提交和差异，排除无关提交。不要自动合并。
 5. 通过命令行或 API 创建 PR 也要填写 [PR 模板](.github/pull_request_template.md)。检查整个分支对架构和文档的影响。交付时附上提交哈希、检查结果和适用的 PR 链接。交付受阻时说明未完成项和原因。
+
+## 并行变更
+
+并行开发前约定共享接口的负责人。交付前和集成 main 后执行 `pnpm arch:check`。架构事实变化时执行 `pnpm arch:docs`，审阅差异，行为变化同步更新中英文架构文档，再次检查。发现新循环时排查原因，避免放宽检查。详见[架构检查](docs/zh-CN/ARCHITECTURE.md#架构检查)。

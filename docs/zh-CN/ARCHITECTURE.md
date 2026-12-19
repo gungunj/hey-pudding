@@ -80,3 +80,13 @@ Task + approved excerpts → Agent loop → Adapter → Result draft
 读取活动、发送给云端模型、写入目录、向外部 Agent 委派分别授权。预览实际外发内容和目的地。模型不可用时仍支持阅读、编辑和本地搜索。日志默认省略原始标题、对话与密钥。
 
 任务经过提议、授权、执行和结果审阅。循环有步数与时间上限。提交后连接中断时显示「结果未知」，先查询任务 ID，避免重复执行。只有收到终止确认才能显示「已取消」。具体集成和预算留待原型验证。
+
+## 架构检查
+
+中英文共用[自动生成的架构清单](../architecture-facts.md)。结构变更后执行 `pnpm arch:docs`，审阅差异，再执行 `pnpm arch:check` 和 `pnpm arch:test`。需要完整 Git 历史、已安装的 pnpm 依赖和稳定版 Cargo。本地默认与当前分支和 `origin/main` 的共同祖先比较，也可用 `ARCH_BASE` 指定基准提交。
+
+- 清单列出工作区 crate、直接生产依赖名称、TypeScript 模块及导入（含类型）、文件循环和桌面命令注册表。扫描范围包括 Web 应用和 packages 下使用字符串字面量的导入、再导出和动态导入。文件循环不计显式的 `import type` 和 `export type` 声明。
+- CI 对比合并结果和目标提交，检查新增的文件或模块循环边、过期清单、本文失效的相对链接，以及 Apple Silicon macOS 上 agent-core 和 pudding-mcp 禁止引入的传递生产依赖。允许逐步减少已有循环边。在任务摘要中审查新增依赖和命令变化。
+- 权限、职责归属和行为变化需要对照双语文档人工复核。自动生成的事实无法证明文字说明、授权和业务逻辑正确。并行任务使用独立 worktree，开发前协调共享接口。解决冲突后重新生成清单。
+
+目标为 main 的 PR 会检查非合并提交的标题、PR 标题和[模板](../../.github/pull_request_template.md)的四个部分。要强制执行集成检查，需在仓库规则中将 **Architecture Diff**、**Commit and PR checks** 和原有测试任务设为必需，并要求分支保持最新或使用合并队列。治理规则变更应单独评审。工作流文件不会自动配置仓库规则。

@@ -28,3 +28,7 @@ For docs, check relative links, translation parity and decision status. As code 
 3. Use `type(scope): summary` for commits and PR titles. Name the behavior and outcome, for example `fix(memory): invalidate summaries when their last source is forgotten`. Split independent changes. Explain non-obvious reasons and trade-offs in the commit body.
 4. When a module or independently reviewable milestone is complete, push the topic branch and open or update a draft PR targeting `main`. This includes a new module, a substantial feature or refactor, or a change to shared contracts, permissions or storage. Check the full commit list and diff against `origin/main` first. Exclude unrelated commits. Do not merge automatically.
 5. Fill in the [PR template](.github/pull_request_template.md) even when using a CLI or API. Review the whole branch for architecture and documentation impact. Report the commit IDs, checks and PR link when applicable. If delivery is blocked, state what remains and why.
+
+## Concurrent changes
+
+Before parallel development, agree on ownership of shared interfaces. Run `pnpm arch:check` before delivery and after integrating main. If facts changed, run `pnpm arch:docs`, review the diff, update both architecture documents for behavior changes and rerun the check. Investigate new cycles instead of relaxing the check. See [architecture checks](docs/en/ARCHITECTURE.md#architecture-checks).
