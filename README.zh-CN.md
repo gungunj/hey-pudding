@@ -140,6 +140,7 @@ cargo test -p pudding local_wiki -- --ignored
 | 用户确认了哪些方向，哪些还在讨论？ | [产品愿景与决策](docs/zh-CN/PRODUCT.md) |
 | 分阶段里程碑要验证什么？ | [MVP 范围与验收](docs/zh-CN/MVP.md) |
 | 布丁如何使用资料、更新 Wiki、委派任务？ | [架构提案](docs/zh-CN/ARCHITECTURE.md) |
+| Rust Agent Runtime、上下文压缩与记忆图谱如何演进？ | [Runtime 与记忆图谱提案](docs/zh-CN/RUNTIME.md) |
 | 角色、小屋和工作空间如何配合？ | [交互设计](docs/zh-CN/DESIGN.md) |
 | 如何用英文界面、中文对话和双语笔记？ | [国际化规范](docs/zh-CN/I18N.md) |
 | 代码助手如何参与开发？ | [协作约定](AGENTS.zh-CN.md) |

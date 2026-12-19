@@ -140,6 +140,7 @@ cargo test -p pudding local_wiki -- --ignored
 | Which decisions are settled? | [Product direction](docs/en/PRODUCT.md) |
 | What should the staged milestones prove? | [MVP scope and acceptance](docs/en/MVP.md) |
 | How does Pudding handle data, Wiki edits and delegated work? | [Architecture proposal](docs/en/ARCHITECTURE.md) |
+| How will the Rust agent runtime, compaction and memory graph evolve? | [Runtime & memory graph proposal](docs/en/RUNTIME.md) |
 | How do the companion, Home and Workspace fit together? | [Interaction design](docs/en/DESIGN.md) |
 | Can I chat in Chinese while using an English interface? | [Internationalization](docs/en/I18N.md) |
 | How should coding agents work here? | [Working agreements](AGENTS.md) |
