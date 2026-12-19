@@ -1,0 +1,58 @@
+name: Governance
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  delivery:
+    name: Commit and PR checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check original commits and PR metadata
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          script=tools/architecture/delivery.mjs
+          if git cat-file -e "$BASE:$script"; then
+            git show "$BASE:$script" > "$RUNNER_TEMP/delivery.mjs"
+            script="$RUNNER_TEMP/delivery.mjs"
+          fi
+          node "$script"
+      - if: github.event_name == 'merge_group'
+        run: echo "PR metadata checked on individual pull requests."
+
+  architecture:
+    name: Architecture Diff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test tools/architecture/*.checks.mjs
+      - name: Compare merged code with the target branch
+        env:
+          ARCH_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: node tools/architecture/check.mjs
