@@ -254,7 +254,7 @@ pub async fn restore_backup(window: WebviewWindow, id: String, recovery: bool) -
         // The old directory is retained regardless of whether a snapshot is possible.
         if !recovery {
             capture(
-                guard.as_ref().ok_or(ERROR)?,
+                guard.ok_or(ERROR)?,
                 &notes::library(&window)?,
                 &dir,
             )?;

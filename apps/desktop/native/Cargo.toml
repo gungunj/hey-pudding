@@ -9,10 +9,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 agent-core = { path = "../../../crates/agent-core" }
+agent-runtime = { path = "../../../crates/agent-runtime" }
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
 tokio = { version = "1", features = ["macros", "time", "sync", "process", "io-util"] }
+tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }
 security-framework = "3"
 zeroize = "1"

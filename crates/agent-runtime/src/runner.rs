@@ -1,7 +1,7 @@
 //! Linear Tokio turn runner with mandatory SecurityGate enforcement and overflow retry.
 use crate::error::RuntimeError;
 use crate::middleware::{ModelMiddleware, OverflowAction, RunContext, ToolMiddleware};
-use crate::provider::{ModelProvider, ModelResponse};
+use crate::provider::{DeltaSink, ModelProvider, ModelResponse};
 use crate::security::SecurityGate;
 use agent_core::context::gate::{GateDecision, OutboundModelRequest};
 use std::sync::Arc;
@@ -32,7 +32,16 @@ impl AgentRuntime {
     pub async fn run_turn(
         &self,
         ctx: &mut RunContext,
+        req: OutboundModelRequest,
+    ) -> Result<ModelResponse, RuntimeError> {
+        self.run_turn_stream(ctx, req, None).await
+    }
+
+    pub async fn run_turn_stream(
+        &self,
+        ctx: &mut RunContext,
         mut req: OutboundModelRequest,
+        on_delta: Option<DeltaSink>,
     ) -> Result<ModelResponse, RuntimeError> {
         if ctx.cancel.is_cancelled() {
             return Err(RuntimeError::Cancelled);
@@ -46,7 +55,11 @@ impl AgentRuntime {
         let mut retried = false;
         let mut resp = loop {
             self.enforce_gate(ctx, &req).await?;
-            match self.provider.complete(&req, ctx.cancel.clone()).await {
+            match self
+                .provider
+                .complete_stream(&req, ctx.cancel.clone(), on_delta.clone())
+                .await
+            {
                 Ok(resp) => break resp,
                 Err(RuntimeError::ContextOverflow) if !retried => {
                     retried = true;

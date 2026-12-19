@@ -2497,6 +2497,7 @@ name = "pudding"
 version = "0.3.0"
 dependencies = [
  "agent-core",
+ "agent-runtime",
  "base64 0.22.1",
  "chrono",
  "objc2",
@@ -2512,6 +2513,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+ "tokio-util",
  "zeroize",
 ]
 

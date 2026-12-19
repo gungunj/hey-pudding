@@ -415,3 +415,79 @@ async fn overflow_triggers_compact_and_retry() {
     assert_eq!(summarizer.calls.load(Ordering::SeqCst), 1);
     assert_eq!(chat_provider.calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn streaming_provider_delivers_deltas_through_runtime() {
+    use agent_runtime::provider::DeltaSink;
+
+    struct StreamingMock;
+    impl ModelProvider for StreamingMock {
+        fn complete<'a>(
+            &'a self,
+            req: &'a OutboundModelRequest,
+            cancel: CancellationToken,
+        ) -> BoxFuture<'a, Result<ModelResponse, RuntimeError>> {
+            self.complete_stream(req, cancel, None)
+        }
+
+        fn complete_stream<'a>(
+            &'a self,
+            _req: &'a OutboundModelRequest,
+            cancel: CancellationToken,
+            on_delta: Option<DeltaSink>,
+        ) -> BoxFuture<'a, Result<ModelResponse, RuntimeError>> {
+            Box::pin(async move {
+                let mut out = String::new();
+                for chunk in ["Hel", "lo ", "Pudding"] {
+                    if cancel.is_cancelled() {
+                        return Err(RuntimeError::Cancelled);
+                    }
+                    if let Some(sink) = &on_delta {
+                        sink(chunk.to_string())?;
+                    }
+                    out.push_str(chunk);
+                }
+                Ok(ModelResponse {
+                    text: out,
+                    tool_calls: Vec::new(),
+                    finish_reason: FinishReason::Stop,
+                })
+            })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Mutex::new(open(dir.path()).unwrap()));
+    let approval = Arc::new(Mutex::new(
+        RunApproval::capture(&db.lock().unwrap(), "personal".into()).unwrap(),
+    ));
+    let gate: Arc<dyn SecurityGate> = Arc::new(DbSecurityGate::new(db.clone(), approval));
+    let runtime = AgentRuntime::new(gate, Arc::new(StreamingMock), vec![], vec![]);
+    let mut ctx = RunContext {
+        chat: 0,
+        scope_id: "personal".into(),
+        cancel: CancellationToken::new(),
+        db,
+        compactions: 0,
+    };
+    let req = OutboundModelRequest {
+        kind: ModelCallKind::ChatTurn,
+        destination: "http://127.0.0.1:11434".into(),
+        is_local: true,
+        messages: vec![TaggedMessage {
+            origin: ContentOrigin::User,
+            content: "hi".into(),
+            sources: vec![],
+        }],
+        active_sources: vec![],
+    };
+    let received = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink_buf = received.clone();
+    let sink: DeltaSink = Arc::new(move |chunk| {
+        sink_buf.lock().unwrap().push(chunk);
+        Ok(())
+    });
+    let resp = runtime.run_turn_stream(&mut ctx, req, Some(sink)).await.unwrap();
+    assert_eq!(resp.text, "Hello Pudding");
+    assert_eq!(*received.lock().unwrap(), vec!["Hel", "lo ", "Pudding"]);
+}

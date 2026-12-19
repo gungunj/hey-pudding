@@ -5,9 +5,24 @@ use crate::{
 };
 use agent_core::{
     context as agent,
-    context::{Reference, Turn},
+    context::{
+        gate::{
+            ContentOrigin, GateDecision, ModelCallKind, OutboundModelRequest, ScreenOutcome,
+            ToolCallRequest,
+        },
+        Reference, Turn,
+    },
     memory::service::outbound,
 };
+use agent_runtime::{
+    error::RuntimeError,
+    middleware::RunContext,
+    provider::{DeltaSink, FinishReason, ModelProvider, ModelResponse},
+    runner::AgentRuntime,
+    security::SecurityGate,
+    BoxFuture,
+};
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -16,7 +31,7 @@ use std::{
     time::Duration,
 };
 use tauri::{ipc::Channel, State};
-use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 const PREVIEW_TTL: Duration = Duration::from_secs(300);
 #[derive(Serialize, Clone)]
@@ -28,6 +43,8 @@ pub struct Preview {
 }
 struct Prepared {
     guard: Option<outbound::Guard>,
+    chat: i64,
+    scope_id: String,
     expires: std::time::Instant,
     profile: Profile,
     preview: Preview,
@@ -35,7 +52,104 @@ struct Prepared {
 #[derive(Default)]
 pub struct Harness {
     pending: Arc<Mutex<Option<Prepared>>>,
-    running: Mutex<Option<(String, oneshot::Sender<()>)>>,
+    running: Mutex<Option<(String, CancellationToken)>>,
+}
+
+struct DesktopSecurityGate {
+    db: Arc<Mutex<Connection>>,
+    guard: outbound::Guard,
+}
+
+impl SecurityGate for DesktopSecurityGate {
+    fn authorize_model_call<'a>(
+        &'a self,
+        _ctx: &'a RunContext,
+        _req: &'a OutboundModelRequest,
+    ) -> BoxFuture<'a, std::result::Result<GateDecision, RuntimeError>> {
+        Box::pin(async move {
+            let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+            Ok(match self.guard.check(&db) {
+                Ok(()) => GateDecision::Allow,
+                Err(_) => GateDecision::Deny {
+                    reason: "referenceError",
+                },
+            })
+        })
+    }
+
+    fn authorize_tool<'a>(
+        &'a self,
+        _ctx: &'a RunContext,
+        _call: &'a ToolCallRequest,
+    ) -> BoxFuture<'a, std::result::Result<GateDecision, RuntimeError>> {
+        Box::pin(async {
+            Ok(GateDecision::Deny {
+                reason: "referenceError",
+            })
+        })
+    }
+
+    fn screen_input<'a>(
+        &'a self,
+        _origin: ContentOrigin,
+        _text: &'a str,
+    ) -> BoxFuture<'a, std::result::Result<ScreenOutcome, RuntimeError>> {
+        Box::pin(async { Ok(ScreenOutcome::Pass) })
+    }
+}
+
+struct DesktopStreamingProvider {
+    profile: Profile,
+    destination: String,
+    request: Value,
+}
+
+impl ModelProvider for DesktopStreamingProvider {
+    fn complete<'a>(
+        &'a self,
+        req: &'a OutboundModelRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'a, std::result::Result<ModelResponse, RuntimeError>> {
+        self.complete_stream(req, cancel, None)
+    }
+
+    fn complete_stream<'a>(
+        &'a self,
+        _req: &'a OutboundModelRequest,
+        cancel: CancellationToken,
+        on_delta: Option<DeltaSink>,
+    ) -> BoxFuture<'a, std::result::Result<ModelResponse, RuntimeError>> {
+        let profile = self.profile.clone();
+        let destination = self.destination.clone();
+        let request = self.request.clone();
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err(RuntimeError::Cancelled);
+            }
+            let text = providers::generate(profile, &destination, &request, |chunk| {
+                if cancel.is_cancelled() {
+                    return Err("cancelled");
+                }
+                if let Some(sink) = &on_delta {
+                    sink(chunk).map_err(|_| "cancelled")?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|code| {
+                if code == "cancelled" {
+                    RuntimeError::Cancelled
+                } else {
+                    RuntimeError::Provider(code.to_owned())
+                }
+            })?;
+            Ok(ModelResponse {
+                text,
+                tool_calls: Vec::new(),
+                finish_reason: FinishReason::Stop,
+            })
+        })
+    }
 }
 
 fn prepare(
@@ -56,6 +170,8 @@ fn prepare(
     };
     Ok(Prepared {
         guard: None,
+        chat: 0,
+        scope_id: "personal".into(),
         expires: std::time::Instant::now() + PREVIEW_TTL,
         profile,
         preview,
@@ -90,6 +206,11 @@ pub async fn prepare_turn(
     pending_slot.take();
     let mut plan = prepare(id.clone(), profile, history, question, references)?;
     plan.guard = Some(guard);
+    plan.chat = bindings["chat"].as_i64().unwrap_or(0);
+    plan.scope_id = bindings["scope_id"]
+        .as_str()
+        .unwrap_or("personal")
+        .to_owned();
     let preview = plan.preview.clone();
     *pending_slot = Some(plan);
     drop(pending_slot);
@@ -115,8 +236,8 @@ pub fn cancel_turn(state: State<Harness>, id: String) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take_if(|p| p.preview.id == id);
-    if let Some((_, tx)) = slot.take_if(|(run, _)| *run == id) {
-        let _ = tx.send(());
+    if let Some((_, cancel)) = slot.take_if(|(run, _)| *run == id) {
+        cancel.cancel();
     }
 }
 
@@ -142,30 +263,85 @@ pub async fn run_turn(
     id: String,
     approved: bool,
     channel: Channel<String>,
-) -> Result<String> {
-    let (tx, rx) = oneshot::channel();
-    let plan = {
+) -> std::result::Result<String, String> {
+    let cancel = CancellationToken::new();
+    let (plan, db) = {
         let mut running = state.running.lock().unwrap_or_else(|e| e.into_inner());
         if running.is_some() {
-            return Err("busy");
+            return Err("busy".into());
         }
         crate::storage::require_main_window(&window, "referenceError")?;
         let plan = state.take_plan(&id, approved)?;
-        storage.with_db(&window, "storageError", |db| {
+        let db = storage
+            .shared_db(&window, "storageError")
+            .map_err(|e| e.to_owned())?;
+        {
+            let conn = db.lock().map_err(|_| "storageError".to_owned())?;
             plan.guard
                 .as_ref()
                 .ok_or("referenceError")?
-                .check(db)
-                .map_err(|_| "referenceError")
-        })?;
-        *running = Some((id.clone(), tx));
-        plan
+                .check(&conn)
+                .map_err(|_| "referenceError".to_owned())?;
+        }
+        *running = Some((id.clone(), cancel.clone()));
+        (plan, db)
     };
+    let guard = match plan.guard {
+        Some(g) => g,
+        None => {
+            state
+                .running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take_if(|(run, _)| *run == id);
+            return Err("referenceError".into());
+        }
+    };
+    let gate: Arc<dyn SecurityGate> = Arc::new(DesktopSecurityGate {
+        db: db.clone(),
+        guard,
+    });
+    let provider: Arc<dyn ModelProvider> = Arc::new(DesktopStreamingProvider {
+        profile: plan.profile,
+        destination: plan.preview.destination.clone(),
+        request: plan.preview.request.clone(),
+    });
+    let runtime = AgentRuntime::new(gate, provider, vec![], vec![]);
+    let mut ctx = RunContext {
+        chat: plan.chat,
+        scope_id: plan.scope_id,
+        cancel: cancel.clone(),
+        db,
+        compactions: 0,
+    };
+    let outbound_req = OutboundModelRequest {
+        kind: ModelCallKind::ChatTurn,
+        destination: plan.preview.destination,
+        is_local: plan.preview.local,
+        messages: Vec::new(),
+        active_sources: Vec::new(),
+    };
+    let sink: DeltaSink = Arc::new(move |text| {
+        channel
+            .send(text)
+            .map_err(|_| RuntimeError::Cancelled)
+    });
     let result = tokio::select! {
         biased;
-        _=rx=>Err("cancelled"),
-        _=tokio::time::sleep(Duration::from_secs(120))=>Err("timedOut"),
-        result=generate(plan,|text|channel.send(text).map_err(|_|"cancelled"))=>result,
+        _ = cancel.cancelled() => Err("cancelled".into()),
+        _ = tokio::time::sleep(Duration::from_secs(120)) => {
+            cancel.cancel();
+            Err("timedOut".into())
+        }
+        res = runtime.run_turn_stream(&mut ctx, outbound_req, Some(sink)) => match res {
+            Ok(resp) => Ok(resp.text),
+            Err(RuntimeError::Cancelled) => Err("cancelled".into()),
+            Err(RuntimeError::Denied(reason)) => Err(reason.to_owned()),
+            Err(RuntimeError::ApprovalRequired { .. }) => Err("referenceError".into()),
+            Err(RuntimeError::ContextOverflow) => Err("inputLimit".into()),
+            Err(RuntimeError::Provider(msg)) => Err(msg),
+            Err(RuntimeError::Storage(_)) => Err("storageError".into()),
+        },
     };
     state
         .running
@@ -174,7 +350,7 @@ pub async fn run_turn(
         .take_if(|(run, _)| *run == id);
     result
 }
-
+#[cfg(test)]
 async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Result<String> {
     providers::generate(
         plan.profile,
@@ -184,6 +360,7 @@ async fn generate(plan: Prepared, emit: impl FnMut(String) -> Result<()>) -> Res
     )
     .await
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
