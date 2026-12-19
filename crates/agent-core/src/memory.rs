@@ -1,5 +1,6 @@
 //! Desktop personal memory. All changes share the transaction of their source turns.
 pub mod chunks;
+pub mod compaction;
 pub mod service;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -20,7 +21,7 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
             }
             tx.execute_batch(include_str!("memory/migrations/001_schema.sql"))?;
         }
-        1..=3 => (),
+        1..=4 => (),
         v if v == crate::storage::CURRENT_SCHEMA_VERSION => return tx.commit(),
         _ => return Err(INVALID),
     }
@@ -31,7 +32,12 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         tx.execute_batch(include_str!("memory/migrations/003_chunks.sql"))?;
         chunks::backfill(&tx)?;
     }
-    tx.execute_batch(include_str!("memory/migrations/004_mcp.sql"))?;
+    if version < 4 {
+        tx.execute_batch(include_str!("memory/migrations/004_mcp.sql"))?;
+    }
+    if version < 5 {
+        tx.execute_batch(include_str!("memory/migrations/005_runtime_compaction.sql"))?;
+    }
     tx.commit()
 }
 

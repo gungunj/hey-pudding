@@ -44,7 +44,7 @@ fn digest(path: &Path) -> Result<String> {
 fn verify(db: &Connection) -> Result<()> {
     let ok: bool = db
         .query_row(
-            "SELECT (SELECT user_version FROM pragma_user_version) IN (2,3,4)
+            "SELECT (SELECT user_version FROM pragma_user_version) IN (2,3,4,5)
         AND (SELECT integrity_check FROM pragma_integrity_check)='ok'
         AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
         AND (SELECT count(*) FROM workspace WHERE singleton=1 AND json_valid(state))=1",
