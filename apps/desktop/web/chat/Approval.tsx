@@ -82,7 +82,7 @@ export function Approval({
             className="strip-refs"
             onClick={() => {
               stop();
-              void submitModel([]);
+              void submitModel([], { noRecord: run.noRecord });
             }}
           >
             {t("reviewWithout")}

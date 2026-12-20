@@ -14,7 +14,7 @@ import { recall } from "@agent-runtime/memory/recall";
 import { tripId } from "@agent-runtime/memory/memory";
 import { isDesktop } from "@agent-runtime/ipc";
 import { useProjection, syncMemory } from "@agent-runtime/memory/projection";
-import { scopeOf, useSession } from "@desktop/chat/session";
+import { scopeOf, useSession, type TurnSentRef } from "@desktop/chat/session";
 
 import {
   matchMemories,
@@ -36,7 +36,11 @@ function fail(run: Run, error: unknown) {
 
 // Undefined uses automatic retrieval. An explicit list (including an empty one)
 // overrides it for this turn only.
-export async function submitModel(override?: Reference[]) {
+export async function submitModel(
+  override?: Reference[],
+  options?: { noRecord?: boolean },
+) {
+  const noRecord = !!options?.noRecord;
   const { profile, run } = useModel.getState();
   const session = useSession.getState();
   const active = session.chats.find((c) => c.id === session.selected)!;
@@ -73,21 +77,29 @@ export async function submitModel(override?: Reference[]) {
     )
       return;
   }
-  if (session.respondLocally(bypass, localRows)) return;
+  if (session.respondLocally(bypass, localRows, noRecord)) return;
   if (profile.provider === "demo") {
-    session.send();
+    session.send(noRecord);
     return;
   }
   const id = crypto.randomUUID();
   const controller = new AbortController();
   const { signal } = controller;
   let references: Reference[] = [];
+  let sent: TurnSentRef[] = [];
+  let localRelated: {
+    id: string;
+    scopeId: string;
+    category: string;
+    version?: number;
+  }[] = [];
   let next: Run = {
     id,
     chatId: active.id,
     question,
     answer: "",
     model: profile.model,
+    ...(noRecord ? { noRecord: true } : {}),
     references,
     controller,
   };
@@ -145,9 +157,23 @@ export async function submitModel(override?: Reference[]) {
         } catch {
           lookupFailed = true;
         }
+        const matched = native
+          ? await recall(lookup, false)
+          : matchMemories(lookup, useSession.getState().memories);
         const records = native
-          ? (await recall(lookup, false)).filter((m) => m.outbound).slice(0, 2)
-          : matchMemories(lookup, useSession.getState().memories).slice(0, 2);
+          ? matched.filter((m) => m.outbound).slice(0, 2)
+          : matched.slice(0, 2);
+        localRelated = native
+          ? matched
+              .filter((m) => !m.outbound)
+              .slice(0, 5)
+              .map((m) => ({
+                id: m.id,
+                scopeId: m.personal ? "personal" : scope_id,
+                category: m.category,
+                ...(m.version ? { version: m.version } : {}),
+              }))
+          : [];
         references.unshift(...records.map(memoryRef));
         const trip = tripMatch(query, useSession.getState().trip);
         if (trip) references.unshift(trip);
@@ -160,12 +186,44 @@ export async function submitModel(override?: Reference[]) {
     async request(input, delta) {
       const live = useSession.getState();
       const prefs = useProjection.getState();
+      if (live.selected !== active.id) throw "referenceError";
+      // The persisted audit and the native authorization must use one snapshot.
+      sent = references.map((r) => {
+        if (r.kind === "wiki") {
+          return {
+            kind: "wiki" as const,
+            title: r.title,
+            version: r.version,
+            ...(r.sources ? { sources: [...r.sources] } : {}),
+          };
+        }
+        if (r.kind === "trip") {
+          if (!live.trip || (native && !live.trip.version)) throw "referenceError";
+          return {
+            kind: "trip" as const,
+            id: tripId(live.trip.source),
+            scopeId: scope_id,
+            version: live.trip.version ?? 1,
+          };
+        }
+        const m =
+          live.memories.find((item) => item.id === r.id) ??
+          prefs.preferences?.find((item) => item.id === r.id);
+        if (!m || (native && !m.version)) throw "referenceError";
+        return {
+          kind: "memory" as const,
+          id: r.id,
+          scopeId: m.personal ? "personal" : scope_id,
+          category: r.category,
+          version: m.version ?? 1,
+        };
+      });
       const bindings = native
         ? {
             chat: active.id,
             scope_id,
             preferences: !!prefs.includePrefs,
-            references: references.map((r) => {
+            references: sent.map((r) => {
               if (r.kind === "wiki")
                 return {
                   page: r.title
@@ -175,20 +233,7 @@ export async function submitModel(override?: Reference[]) {
                     .replace(/\s+/g, " "),
                   sources: r.sources ?? [],
                 };
-              if (r.kind === "trip")
-                return {
-                  id: live.trip ? tripId(live.trip.source) : "trip:undefined:undefined",
-                  scope_id,
-                  version: live.trip?.version,
-                };
-              const m =
-                live.memories.find((m) => m.id === r.id) ??
-                prefs.preferences?.find((m) => m.id === r.id);
-              return {
-                scope_id: m?.personal ? "personal" : scope_id,
-                id: r.id,
-                version: m?.version,
-              };
+              return { id: r.id, scope_id: r.scopeId, version: r.version };
             }),
           }
         : undefined;
@@ -196,6 +241,7 @@ export async function submitModel(override?: Reference[]) {
         id,
         profile,
         question: input,
+        ...(noRecord ? { noRecord: true } : {}),
         ...(bindings ? { bindings } : {}),
         references: references.map((r) =>
           r.kind === "memory"
@@ -250,7 +296,7 @@ export async function submitModel(override?: Reference[]) {
       signal.throwIfAborted();
       const channel = new Channel<string>();
       channel.onmessage = delta;
-      if (preview.extraction) extractionId = id;
+      if (preview.extraction && !noRecord) extractionId = id;
       return invoke<string>("run_turn", {
         id,
         approved: !preview.local,
@@ -270,13 +316,14 @@ export async function submitModel(override?: Reference[]) {
       useSession.getState().complete(active.id, {
         question,
         answer,
+        ...(noRecord ? { noRecord: true } : {}),
         ...(extractionId ? { extractionId } : {}),
         model: profile.model,
         lookupFailed: next.lookupFailed,
-        memoryIds: references
+        memoryIds: sent
           .filter((r) => r.kind === "memory")
           .map((r) => r.id),
-        references: references
+        references: sent
           .filter((r) => r.kind !== "memory")
           .map((r) =>
             r.kind === "trip"
@@ -288,6 +335,10 @@ export async function submitModel(override?: Reference[]) {
                   sources: r.sources,
                 },
           ),
+        context: {
+          sent,
+          ...(localRelated.length ? { localRelated } : {}),
+        },
       });
       useModel.setState({ run: undefined });
     })

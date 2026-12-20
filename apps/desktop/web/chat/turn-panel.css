@@ -145,3 +145,42 @@ dialog.turn-panel {
   font-size: 12px;
   line-height: 1.4;
 }
+.panel-memory-card.muted {
+  background: #f5f2ec;
+  color: var(--muted);
+}
+.panel-memory-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.panel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eee7dc;
+  color: #5c5044;
+  font-size: 11px;
+  font-weight: 500;
+}
+.panel-pill.cited {
+  background: #e3f1e9;
+  color: #1c6b47;
+}
+.panel-change-group {
+  margin-top: 10px;
+}
+.panel-change-group h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+.panel-dates {
+  display: block;
+  color: var(--accent);
+  margin-top: 4px;
+}

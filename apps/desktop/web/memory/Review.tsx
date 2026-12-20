@@ -36,14 +36,18 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const { current, epoch } = useProjection();
   const disabled = !!useDisk((s) => s.error) || !!useModel((s) => s.run);
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState<KindFilter>("");
+  const [kind, setKind] = useState<KindFilter>(
+    initial === "pending" ? "pending" : "",
+  );
   const [page, setPage] = useState<Page>();
   const [selectedPassage, setSelectedPassage] = useState<Passage>();
   const passage =
     selectedPassage && page?.passages.includes(selectedPassage)
       ? selectedPassage
       : undefined;
-  const [focus, setFocus] = useState(initial === "trip" ? "" : initial);
+  const [focus, setFocus] = useState(
+    initial === "trip" || initial === "pending" ? "" : initial,
+  );
   const [detail, setDetail] = useState<Detail>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,7 +55,8 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const [editInitial, setEditInitial] = useState(!!autoEdit);
 
   useEffect(() => {
-    setFocus(initial === "trip" ? "" : initial);
+    setFocus(initial === "trip" || initial === "pending" ? "" : initial);
+    if (initial === "pending") setKind("pending");
     setEditInitial(!!autoEdit);
   }, [initial, autoEdit]);
 

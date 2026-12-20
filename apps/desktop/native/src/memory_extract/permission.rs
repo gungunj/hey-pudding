@@ -510,4 +510,32 @@ mod tests {
         let after = record(&db, &policy, &cloud, 4, "下周三开会").unwrap();
         assert!(!after.prompt.contains("偏好深蓝色主题"));
     }
+
+    #[test]
+    fn no_record_turn_is_rejected_and_excluded_from_subsequent_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db();
+        let policy = Permissions::new(dir.path().into());
+        let p = profile("first");
+        let hidden = "secret-no-record-fact";
+        let id = "run-0";
+        let body = json!({
+            "extractionId": id,
+            "model": p.model,
+            "question": hidden,
+            "answer": "ok",
+            "noRecord": true
+        });
+        db.execute(
+            "INSERT INTO turns(chat,step,body) VALUES(0,0,?)",
+            [body.to_string()],
+        )
+        .unwrap();
+        let receipt = policy.prepare(&p, id, "personal", 0, hidden).unwrap();
+        policy.completed(receipt);
+        assert!(policy.take(&db, id, 0, 0, "personal").is_none());
+
+        let next = record(&db, &policy, &p, 1, "ordinary follow-up").unwrap();
+        assert!(!next.prompt.contains(hidden));
+    }
 }

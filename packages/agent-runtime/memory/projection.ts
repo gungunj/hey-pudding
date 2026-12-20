@@ -28,6 +28,8 @@ export type MemoryNoticeItem = {
   body: string;
   version: number;
   scopeId: string;
+  chat: number;
+  step: number;
 };
 
 export const useMemoryNotice = create<{

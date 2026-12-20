@@ -96,7 +96,7 @@ fn execute_bound(db: &mut Connection, r: &V, desktop: bool) -> R<V> {
     let action = string(r, "action")?;
     let read = matches!(
         action,
-        "fetch" | "inspect" | "changes_since" | "list_scopes" | "projection"
+        "fetch" | "inspect" | "turn_context" | "changes_since" | "list_scopes" | "projection"
     );
     let tx = db.transaction_with_behavior(if read {
         TransactionBehavior::Deferred
@@ -157,7 +157,7 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
     let space = scope(db, s)?;
     if matches!(
         action,
-        "changes_since" | "projection" | "fetch" | "store" | "confirm"
+        "changes_since" | "projection" | "fetch" | "turn_context" | "store" | "confirm"
     ) {
         expire(db, s)?;
     }
@@ -167,12 +167,18 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
         }
         "fetch" => query::fetch(db, r, &space),
         "inspect" => query::inspect(db, r, s),
+        "turn_context" => query::turn_context(db, r, s),
         "changes_since" => query::changes(db, r, s),
         "projection" => {
             if s != selected(db)? {
                 return Err(unavailable());
             }
-            let mut v = json!({"scope":space,"snapshot_seq":sequence(db,s)?});
+            let pending_count: i64 = db.query_row(
+                "SELECT count(*) FROM memories m WHERE scope_id=? AND status='active' AND confirmation='pending' AND EXISTS(SELECT 1 FROM memory_evidence WHERE memory_id=m.id)",
+                [s],
+                |row| row.get(0),
+            )?;
+            let mut v = json!({"scope":space,"snapshot_seq":sequence(db,s)?,"pending_count":pending_count});
             super::project(db, &mut v)?;
             Ok(v)
         }
@@ -185,7 +191,14 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
 pub(super) fn automatic(db: &Connection, s: &str, r: &V, id: &str) -> R<V> {
     write::run(db, r, s, "rule", Some(id))
 }
-pub(super) fn logged(db: &Connection, s: &str, action: &str, id: &str, inverse: V) -> R<()> {
+pub(super) fn logged(
+    db: &Connection,
+    s: &str,
+    action: &str,
+    id: &str,
+    inverse: V,
+    turn_key: Option<String>,
+) -> R<()> {
     write::log(
         db,
         s,
@@ -194,7 +207,7 @@ pub(super) fn logged(db: &Connection, s: &str, action: &str, id: &str, inverse: 
         "",
         action,
         &[id],
-        json!({"memory_id":id}),
+        json!({"memory_id":id,"turn_key":turn_key}),
         inverse,
     )?;
     Ok(())
@@ -237,7 +250,7 @@ pub fn expire(db: &Connection, s: &str) -> rusqlite::Result<()> {
             params![now(), id],
         )?;
         db.execute("UPDATE memory_changes SET inverse=NULL WHERE scope_id=? AND ? IN (SELECT value FROM json_each(affected_ids))",params![s,id])?;
-        logged(db, s, "expired", &id, V::Null).map_err(|_| super::INVALID)?;
+        logged(db, s, "expired", &id, V::Null, None).map_err(|_| super::INVALID)?;
     }
     Ok(())
 }

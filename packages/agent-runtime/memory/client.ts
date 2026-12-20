@@ -16,6 +16,7 @@ export type MemoryStatus = "active" | "superseded" | "withdrawn" | "expired" | "
 export type MemoryQueryAction =
   | "fetch"
   | "inspect"
+  | "turn_context"
   | "changes_since"
   | "list_scopes"
   | "projection"
@@ -51,6 +52,7 @@ export type Projection = {
   trip?: Trip;
   scope: Scope;
   snapshot_seq: number;
+  pending_count?: number;
 };
 export type Hit = {
   outbound: boolean;
@@ -124,6 +126,48 @@ export type Detail = {
   history: Change[];
   next_before_seq?: number;
 };
+export type TurnContextMemory = {
+  id: string;
+  scope_id: string;
+  status: "current" | "historical" | "unavailable" | "forgotten" | "expired";
+  kind?: Category;
+  title?: string;
+  body?: string;
+  version?: number | null;
+  current_version?: number;
+  confirmation?: ConfirmationState | string;
+  event?: {
+    start_date?: string;
+    end_date?: string;
+    due_date?: string;
+    zone?: string;
+    route_open?: boolean;
+  } | null;
+  source?: { chat: number; step: number } | null;
+};
+
+export type TurnContextChange = {
+  id: string;
+  scope_id: string;
+  change_kind: "created" | "updated" | "pending";
+  kind: Category;
+  title: string;
+  body: string;
+  version: number;
+  confirmation: ConfirmationState | string;
+  status: MemoryStatus | string;
+  event?: TurnContextMemory["event"];
+  source?: { chat: number; step: number } | null;
+  undo_seq?: number | null;
+  undo_versions?: Record<string, number> | null;
+};
+
+export type TurnContextResponse = {
+  sent_memories: TurnContextMemory[];
+  local_memories: TurnContextMemory[];
+  changes: TurnContextChange[];
+};
+
 export type Receipt = Change & {
   scope?: Scope;
   memory_id?: string;

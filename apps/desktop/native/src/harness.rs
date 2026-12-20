@@ -194,6 +194,7 @@ pub async fn prepare_turn(
     history: Vec<Turn>,
     question: String,
     references: Option<Vec<Reference>>,
+    no_record: Option<bool>,
 ) -> Result<Preview> {
     crate::storage::require_main_window(&window, "referenceError")?;
     let references = references.unwrap_or_default();
@@ -208,9 +209,17 @@ pub async fn prepare_turn(
     }
     let mut pending_slot = state.pending.lock().unwrap_or_else(|e| e.into_inner());
     pending_slot.take();
-    let extraction = tauri::Manager::state::<crate::memory_extract::Permissions>(&window)
-        .prepare(&profile, &id, bindings["scope_id"].as_str().unwrap_or_default(),
-            bindings["chat"].as_i64().unwrap_or(-1), &question);
+    let extraction = if no_record == Some(true) {
+        None
+    } else {
+        tauri::Manager::state::<crate::memory_extract::Permissions>(&window).prepare(
+            &profile,
+            &id,
+            bindings["scope_id"].as_str().unwrap_or_default(),
+            bindings["chat"].as_i64().unwrap_or(-1),
+            &question,
+        )
+    };
     let mut plan = prepare(id.clone(), profile, history, question, references)?;
     plan.guard = Some(guard);
     plan.preview.extraction = extraction.is_some();

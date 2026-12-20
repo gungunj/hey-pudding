@@ -325,7 +325,8 @@ impl Source {
             params![r.chat,self.step,r.scope,local],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
         let turn: Value = serde_json::from_str(&body).ok()?;
         let question = turn["question"].as_str()?;
-        if turn["extractionId"] != r.id
+        if turn["noRecord"] == true
+            || turn["extractionId"] != r.id
             || turn["model"] != r.profile.model
             || turn["local"] == true
             || format!("{:x}", Sha256::digest(question)) != r.revision

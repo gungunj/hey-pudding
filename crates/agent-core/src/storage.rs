@@ -343,6 +343,83 @@ mod tests {
         assert_eq!(write(&mut db, old), Err(ERROR));
     }
 
+    fn turn_changes(db: &mut Connection, step: i64) -> Value {
+        crate::memory::service::execute_desktop(
+            db,
+            &json!({"action":"turn_context","scope_id":"personal","chat":0,"step":step}),
+        )
+        .unwrap()["changes"]
+            .clone()
+    }
+
+    #[test]
+    fn pending_trip_does_not_claim_the_next_skipped_or_unrelated_turn() {
+        for skipped in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut db = open(dir.path()).unwrap();
+            let mut initial = patch(
+                0,
+                json!([{"action":"trip","source":{"chat":0,"step":0},
+                    "start":"2099-01-01","end":"2099-01-02","zone":"UTC",
+                    "routeOpen":true,"confirmed":false,"askedAt":0}]),
+            );
+            initial.changes.push(turn("Coastal trip"));
+            write(&mut db, initial).unwrap();
+            let mut next = patch(1, json!([]));
+            let mut reply = turn("Other topic");
+            reply.offset = 1;
+            reply.turns[0]["noRecord"] = json!(skipped);
+            next.changes.push(reply);
+            write(&mut db, next).unwrap();
+            assert_eq!(turn_changes(&mut db, 0)[0]["change_kind"], "pending");
+            assert_eq!(turn_changes(&mut db, 1), json!([]));
+        }
+    }
+
+    #[test]
+    fn trip_undo_is_bound_to_the_write_and_never_targets_a_later_manual_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(dir.path()).unwrap();
+        let trip = |version: Option<i64>, start: &str| {
+            json!([{"action":"trip","version":version,"source":{"chat":0,"step":0},
+                "start":start,"end":"2099-01-09","zone":"UTC",
+                "routeOpen":true,"confirmed":version.is_some(),"askedAt":0}])
+        };
+        let mut initial = patch(0, trip(None, "2099-01-01"));
+        initial.changes.push(turn("Coastal trip"));
+        write(&mut db, initial).unwrap();
+        let mut confirm = patch(1, trip(Some(1), "2099-01-01"));
+        confirm.changes.push(Change { offset: 1, ..turn("yes") });
+        write(&mut db, confirm).unwrap();
+        assert!(turn_changes(&mut db, 0)[0]["undo_seq"].is_null());
+        let confirmation = turn_changes(&mut db, 1);
+        assert!(confirmation[0]["undo_seq"].is_number());
+        assert_eq!(confirmation[0]["change_kind"], "updated");
+
+        let mut edit = patch(2, trip(Some(2), "2099-01-02"));
+        let mut reply = turn("Move trip to January 2");
+        reply.offset = 2;
+        reply.turns[0]["local"] = json!(true);
+        reply.turns[0]["context"] = json!({"tripChangeId":"trip:0:0"});
+        edit.changes.push(reply);
+        write(&mut db, edit).unwrap();
+        let update = turn_changes(&mut db, 2);
+        assert!(update[0]["undo_seq"].is_number());
+        assert_ne!(update[0]["undo_seq"], confirmation[0]["undo_seq"]);
+
+        write(&mut db, patch(3, trip(Some(3), "2099-01-03"))).unwrap();
+        for step in 0..=2 {
+            let changes = turn_changes(&mut db, step);
+            assert_eq!(changes.as_array().unwrap().len(), 1);
+            assert!(changes[0]["undo_seq"].is_null());
+            assert!(changes[0]["undo_versions"].is_null());
+        }
+        let stale = json!({"action":"undo","op_id":"stale","scope_id":"personal",
+            "target_seq":update[0]["undo_seq"],"expected_versions":update[0]["undo_versions"]});
+        assert!(crate::memory::service::execute_desktop(&mut db, &stale).is_err());
+        assert_eq!(read(&mut db).unwrap()["state"]["trip"]["start"], "2099-01-03");
+    }
+
     #[test]
     fn trip_confirmation_conflict_restart_and_source_removal() {
         let dir = tempfile::tempdir().unwrap();
@@ -391,5 +468,51 @@ mod tests {
             );
         }
         assert!(read(&mut db).unwrap()["state"].get("trip").is_none());
+    }
+
+    #[test]
+    fn no_record_turn_saves_chat_but_rejects_rule_memory_and_trip_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(dir.path()).unwrap();
+        let no_record_turn = Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"我们决定使用 SQLite","answer":"ok","created":1,"noRecord":true})],
+        };
+        let mut bad_store = patch(
+            0,
+            json!([{"action":"store","id":"0-0-0","category":"decision","text":"我们决定使用 SQLite","source":{"chat":0,"step":0}}]),
+        );
+        bad_store.changes.push(Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"我们决定使用 SQLite","answer":"ok","created":1,"noRecord":true})],
+        });
+        assert_eq!(write(&mut db, bad_store), Err(ERROR));
+
+        let mut bad_trip = patch(
+            0,
+            json!([{"action":"trip","version":null,"source":{"chat":0,"step":0},
+            "start":"2099-01-01","end":"2099-01-02","zone":"Asia/Shanghai",
+            "routeOpen":true,"confirmed":false,"askedAt":0}]),
+        );
+        bad_trip.changes.push(Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"去海边旅行","answer":"ok","created":1,"noRecord":true})],
+        });
+        assert_eq!(write(&mut db, bad_trip), Err(ERROR));
+
+        let mut ok_chat = patch(0, json!([]));
+        ok_chat.changes.push(no_record_turn);
+        write(&mut db, ok_chat).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM turns"), 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM memories"), 0);
     }
 }

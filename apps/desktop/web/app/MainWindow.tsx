@@ -5,16 +5,13 @@ import {
   Network,
   FilePlus2,
   Trash2,
-  MessageCircle,
   Settings,
-  Sun,
-  Lightbulb,
   Map,
   ChevronRight,
-  ArrowLeft,
+  Maximize2,
   PanelLeft,
 } from "lucide-react";
-import { useSession, chatTitle } from "../chat/session";
+import { useSession } from "../chat/session";
 import { Character } from "../companion/Character";
 import { native, win, openSurface } from "../shared/desktop";
 import { Composer } from "../chat/Composer";
@@ -22,12 +19,19 @@ import type { Reference } from "@agent-runtime/context/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { Review } from "../memory/Review";
 import { RecallStrip } from "../memory/RecallStrip";
-import { spaceLabel } from "@agent-runtime/memory/memory";
+import { spaceLabel, tripId } from "@agent-runtime/memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { wikiEnabled } from "../knowledge/wikiPolicy";
 import { CaptureBar, CaptureTray, MemoryNoticeBar } from "./CaptureBanner";
+import { EmptyChat } from "./EmptyChat";
+import {
+  dismissHintKey,
+  loadDismissedHints,
+  pickOpenHint,
+} from "../chat/openHint";
+import { sentCounts } from "../chat/turnContext";
 import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
-import { request } from "@agent-runtime/memory/client";
+import { request, mutate, type TurnContextResponse } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
 import { stop, submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
@@ -67,15 +71,18 @@ export function MainWindow({
   onCapturing: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { chats, selected, select, start, remove, trip, memories, forget } =
+  const { chats, selected, select, start, remove, trip, memories } =
     useSession();
   const libraryControls =
     useRef<import("../knowledge/Library").LibraryControls>(null);
   const [library, setLibrary] = useState(false);
-  const [chat, setChat] = useState(false);
   const disk = useDisk();
   const prefs = useProjection((s) => s.preferences);
   const space = useProjection((s) => s.current?.scope);
+  const pendingCount = useProjection((s) => s.current?.pending_count ?? 0);
+  const [dismissedHints, setDismissedHints] = useState(() =>
+    loadDismissedHints(),
+  );
   const [notes, setNotes] = useState<{
     source?: Citation;
     initialNote?: Note;
@@ -102,7 +109,6 @@ export function MainWindow({
     setMemory(undefined);
     setPoint(undefined);
     select(source.chat);
-    setChat(true);
     setSidebar(false);
     setTarget({ ...source });
   }
@@ -121,20 +127,61 @@ export function MainWindow({
   const { profile, run } = useModel();
   const memoryNotice = useMemoryNotice((s) => s.items);
   const clearMemoryNotice = useMemoryNotice((s) => s.clear);
-  async function undoMemoryNotice(items: typeof memoryNotice) {
-    clearMemoryNotice();
-    for (const item of items) {
-      await request("forget", {
-        scope_id: item.scopeId,
-        op_id: `undo-notice-${crypto.randomUUID()}`,
-        memory_id: item.id,
-        expected_version: item.version,
-      }).catch(() => {});
+  async function undoMemoryNotice(
+    items: Pick<
+      (typeof memoryNotice)[number],
+      "id" | "scopeId" | "chat" | "step" | "version"
+    >[],
+  ) {
+    const first = items[0];
+    if (!first || !native || first.chat !== selected) return;
+    try {
+      const { changes } = await request<TurnContextResponse>("turn_context", {
+        scope_id: first.scopeId,
+        chat: first.chat,
+        step: first.step,
+      });
+      for (const item of items) {
+        const change = changes.find(
+          (c) => c.id === item.id && c.version === item.version,
+        );
+        if (!change?.undo_seq || !change.undo_versions)
+          throw Error("undoConflict");
+        await mutate("undo", {
+          scope_id: item.scopeId,
+          target_seq: change.undo_seq,
+          expected_versions: change.undo_versions,
+        });
+      }
+      if (useMemoryNotice.getState().items === items) clearMemoryNotice();
+    } catch {
+      if (useSession.getState().selected === first.chat) {
+        setCaptureNotice({ error: "claimProblem" });
+      }
+    } finally {
+      void syncMemory(true).catch(() => {});
     }
-    void syncMemory(true).catch(() => {});
   }
   const [refs, setRefs] = useState<Reference[]>();
+  const [noRecordByChat, setNoRecordByChat] = useState<Record<number, boolean>>(
+    {},
+  );
+  const noRecord = !!noRecordByChat[active.id];
+  const prevTurnCounts = useRef<Record<number, number>>({});
   useEffect(() => setRefs(undefined), [selected, profile]);
+  useEffect(() => {
+    setPoint(undefined);
+  }, [selected, space?.id]);
+  useEffect(() => {
+    const prev = prevTurnCounts.current[active.id];
+    const next = active.turns.length;
+    prevTurnCounts.current[active.id] = next;
+    if (prev !== undefined && next > prev) {
+      setNoRecordByChat((state) =>
+        state[active.id] ? { ...state, [active.id]: false } : state,
+      );
+    }
+  }, [active.id, active.turns.length]);
   const [trayOver, setTrayOver] = useState(false);
   const dragDepth = useRef(0);
   const [captureNotice, setCaptureNotice] = useState<{
@@ -211,40 +258,32 @@ export function MainWindow({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const focus = () => requestAnimationFrame(() => input.current?.focus());
-  function navigate(toChat: boolean) {
+  function navigateToChat() {
     setLibrary(false);
     setMemory(undefined);
     setPoint(undefined);
-    setChat(toChat);
     setSidebar(false);
     focus();
   }
-  function home() {
-    if (quick && native) {
-      void openSurface(false);
-      return;
-    }
-    if (active.turns.length) start();
-    navigate(false);
-  }
   function resume(id: number) {
     select(id);
-    navigate(true);
+    navigateToChat();
+  }
+  function startNewChat() {
+    start();
+    navigateToChat();
   }
   function submit() {
     if (!active.draft.trim() || run) return;
-    void submitModel(refs);
+    void submitModel(refs, { noRecord });
     setRefs(undefined);
-    navigate(true);
+    navigateToChat();
   }
   useEffect(() => {
     if (!win) return;
     const listener = win.listen<boolean>("surface", ({ payload }) => {
       setQuickSurface(payload);
-      const s = useSession.getState();
-      if (!payload && s.chats.find((c) => c.id === s.selected)?.turns.length)
-        s.start();
-      navigate(payload);
+      navigateToChat();
     });
     return () => {
       void listener.then((fn) => fn());
@@ -253,19 +292,19 @@ export function MainWindow({
   useEffect(() => {
     if (!native) return;
     void invoke("configure_menu", {
-      labels: ["home", "chat", "hide", "restore", "quit"].map((k) => t(k)),
+      labels: ["openMain", "chat", "hide", "restore", "quit"].map((k) => t(k)),
     });
   }, [t]);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [active.turns, chat, library, pending?.answer, pending?.preview]);
+  }, [active.turns, library, pending?.answer, pending?.preview]);
   useEffect(() => {
-    if (!target || !chat || target.chat !== selected) return;
+    if (!target || library || memory || target.chat !== selected) return;
     const source = document.getElementById("turn-" + target.step);
     source?.scrollIntoView({ block: "center" });
     source?.focus({ preventScroll: true });
     setTarget(undefined);
-  }, [target, chat, selected]);
+  }, [target, library, memory, selected]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.isComposing || document.querySelector("dialog[open]")) return;
@@ -276,11 +315,10 @@ export function MainWindow({
           if (!libraryControls.current?.escape()) setLibrary(false);
         } else if (memory) setMemory(undefined);
         else if (point) closePanel();
-        else if (chat && pending?.preview) {
+        else if (pending?.preview) {
           stop();
           focus();
         } else if (win) void win.hide();
-        else setChat(false);
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -294,8 +332,7 @@ export function MainWindow({
       }
       if (e.metaKey && e.key === "n") {
         e.preventDefault();
-        start();
-        navigate(true);
+        startNewChat();
       }
       if (e.metaKey && e.key === ",") {
         e.preventDefault();
@@ -304,23 +341,27 @@ export function MainWindow({
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sidebar, start, point, library, memory, quick, chat, pending?.preview]);
+  }, [sidebar, start, point, library, memory, quick, pending?.preview]);
   const settings = (iconOnly = false) => (
     <button onClick={settingsOpen} title={t("settings")}>
       <Settings />
       {!iconOnly && t("settings")}
     </button>
   );
-  const composer = pending?.preview ? (
-    chat ? null : (
-      <button onClick={() => resume(active.id)}>{t("returnToReview")}</button>
-    )
-  ) : (
+  const openHint =
+    !pending && !active.turns.length
+      ? pickOpenHint(chats, active.id, trip, memories, dismissedHints)
+      : undefined;
+  const composer = pending?.preview ? null : (
     <Composer
       active={active}
       input={input}
       refs={refs}
       setRefs={setRefs}
+      noRecord={noRecord}
+      setNoRecord={(value) =>
+        setNoRecordByChat((state) => ({ ...state, [active.id]: value }))
+      }
       resume={resume}
       submit={submit}
       settingsOpen={settingsOpen}
@@ -334,11 +375,18 @@ export function MainWindow({
       <Sidebar
         paused={paused}
         current={
-          library ? "library" : memory ? "memory" : chat ? selected : "home"
+          library
+            ? "library"
+            : memory
+              ? "memory"
+              : active.turns.length
+                ? selected
+                : "new"
         }
         recent={recent}
-        home={home}
+        pendingCount={pendingCount}
         inspect={inspect}
+        openPending={() => openMemory("pending")}
         resume={resume}
         settings={settings()}
         showLibrary={() => {
@@ -346,14 +394,13 @@ export function MainWindow({
           setMemory(undefined);
           setLibrary(true);
         }}
-        showCapabilities={() => {
-          settingsOpen();
-          setCapabilities(true);
+        showSearch={() => {
+          setSidebar(false);
+          setMemory(undefined);
+          setLibrary(true);
+          requestAnimationFrame(() => libraryControls.current?.focusSearch());
         }}
-        newChat={() => {
-          start();
-          navigate(true);
-        }}
+        newChat={startNewChat}
       />
       <main
         className={trayOver ? "main-drop-over" : undefined}
@@ -422,18 +469,13 @@ export function MainWindow({
               >
                 <PanelLeft />
               </button>
-              {chat && !quick && (
-                <button title={t("home")} onClick={home}>
-                  <ArrowLeft />
-                </button>
-              )}
               <strong className="truncate">
                 {space && space.id !== "personal"
                   ? spaceLabel(space, t) + " · "
                   : ""}
-                {chat ? active.turns[0]?.question || t("chat") : t("home")}
+                {active.turns[0]?.question || t("newChat")}
               </strong>
-              {chat && !pending && active.turns.length > 0 && (
+              {!pending && active.turns.length > 0 && (
                 <button
                   aria-label={t("distillChat")}
                   title={t("distillChat")}
@@ -456,30 +498,37 @@ export function MainWindow({
                   <FilePlus2 />
                 </button>
               )}
-              {chat &&
-                !pending &&
-                (active.turns.length > 0 || active.draft) && (
-                  <button
-                    className="delete-chat"
-                    aria-label={t("removeChat")}
-                    title={t("removeChat")}
-                    onClick={() => deleteDialog.current?.showModal()}
-                  >
-                    <Trash2 />
-                  </button>
-                )}
+              {!pending && (active.turns.length > 0 || active.draft) && (
+                <button
+                  className="delete-chat"
+                  aria-label={t("removeChat")}
+                  title={t("removeChat")}
+                  onClick={() => deleteDialog.current?.showModal()}
+                >
+                  <Trash2 />
+                </button>
+              )}
+              {quick && native && (
+                <button
+                  aria-label={t("expandWindow")}
+                  title={t("expandWindow")}
+                  onClick={() => void openSurface(false)}
+                >
+                  <Maximize2 />
+                </button>
+              )}
               {quick && settings(true)}
             </header>
-            {chat ? (
-              <div className="chat-layout">
-                <section className="conversation">
-                  <div className="log" ref={log} role="log">
-                    {!pending && !active.turns.length && (
-                      <div className="welcome">
-                        <Character />
-                        {t("welcome")}
-                      </div>
-                    )}
+            <div className="chat-layout">
+              <section className="conversation">
+                <div className="log" ref={log} role="log">
+                  {!pending && !active.turns.length && (
+                    <EmptyChat
+                      hint={openHint}
+                      onContinue={(hint) => resume(hint.sourceChatId)}
+                      onDismiss={(key) => setDismissedHints(dismissHintKey(key))}
+                    />
+                  )}
                     {active.turns.map((turn, i) => (
                       <article key={i} id={"turn-" + i} tabIndex={-1}>
                         <p>{turn.question}</p>
@@ -517,15 +566,23 @@ export function MainWindow({
                                     </button>
                                     <button
                                       className="memory-notice-act"
-                                      disabled={!!disk.error}
-                                      onClick={() => forget(m.id)}
+                                      disabled={
+                                        !native || !!disk.error || !!run || m.version !== 1
+                                      }
+                                      onClick={() => void undoMemoryNotice([{
+                                        id: m.id,
+                                        chat: active.id,
+                                        step: i,
+                                        scopeId: active.scope ?? "personal",
+                                        version: 1,
+                                      }])}
                                     >
                                       {t("undoCapture")}
                                     </button>
                                   </div>
                                 </div>
                               ))}
-                            {!!turn.memoryIds?.length && (
+                            {!!turn.memoryIds?.length && turn.local && (
                               <RecallStrip
                                 items={turn.memoryIds
                                   .map(
@@ -540,8 +597,7 @@ export function MainWindow({
                               />
                             )}
                             {trip?.confirmed &&
-                              trip.source.chat === active.id &&
-                              (trip.askedAt ?? trip.source.step) + 1 === i && (
+                              turn.context?.tripChangeId === tripId(trip.source) && (
                                 <button className="source" onClick={inspect}>
                                   <Map />
                                   {t("reviewTrip")}
@@ -552,23 +608,32 @@ export function MainWindow({
                               {turn.local
                                 ? t("memory")
                                 : turn.model || t("demo")}
+                              {turn.noRecord && ` · ${t("notRecordedTurn")}`}
                             </small>
                             {turn.lookupFailed && (
                               <small role="status">{t("lookupFailed")}</small>
                             )}
-                            {!!turn.references?.length && (
-                              <small className="ref-trace">
-                                {t("attachedRefs")} ·{" "}
-                                {turn.references
-                                  .map((r) =>
-                                    r.kind === "trip"
-                                      ? t("tripRef")
-                                      : r.title +
-                                        (r.version ? " v" + r.version : ""),
-                                  )
-                                  .join(" · ")}
-                              </small>
-                            )}
+                            {(() => {
+                              const counts = sentCounts(turn);
+                              if (turn.local || counts.total === 0) return null;
+                              const parts: string[] = [];
+                              if (counts.memories > 0)
+                                parts.push(
+                                  t("sentMemoriesCount", {
+                                    count: counts.memories,
+                                  }),
+                                );
+                              if (counts.trip > 0) parts.push(t("tripRef"));
+                              if (counts.wiki > 0)
+                                parts.push(
+                                  t("sentWikiCount", { count: counts.wiki }),
+                                );
+                              return (
+                                <small className="ref-trace">
+                                  {t("attachedRefs")} · {parts.join(" · ")}
+                                </small>
+                              );
+                            })()}
                             <div className="turn-actions">
                               {!quick && (
                                 <button
@@ -691,7 +756,7 @@ export function MainWindow({
                 </section>
                 {point && !quick && point.chat === selected && (
                   <TurnPanel
-                    key={point.chat + "-" + point.step}
+                    key={`${point.chat}-${point.step}-${space?.id ?? ""}`}
                     point={point}
                     close={closePanel}
                     jump={jump}
@@ -702,78 +767,6 @@ export function MainWindow({
                   />
                 )}
               </div>
-            ) : (
-              <section className="home">
-                <div className="canvas">
-                  <Character />
-                  <h1>{t("greeting")}</h1>
-                  <p>{t("intro")}</p>
-                  {trip?.confirmed && (
-                    <button className="trip-summary" onClick={inspect}>
-                      <Map />
-                      {t("tripEvent")} · {trip.start} – {trip.end}
-                      <ChevronRight />
-                    </button>
-                  )}
-                  <CaptureBar
-                    notice={captureNotice}
-                    onUndo={(id) => {
-                      cancelWiki(id);
-                      setCaptureNotice(undefined);
-                      void removeMaterial(id).then(() => refreshWiki());
-                    }}
-                    onDismiss={() => setCaptureNotice(undefined)}
-                  />
-                  <MemoryNoticeBar
-                    items={memoryNotice}
-                    onView={(id) => {
-                      clearMemoryNotice();
-                      openMemory(id);
-                    }}
-                    onUndo={(items) => void undoMemoryNotice(items)}
-                    onDismiss={clearMemoryNotice}
-                  />
-                  {composer}
-                  <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
-                  <div className="actions">
-                    {(
-                      [
-                        ["today", "promptToday", Sun],
-                        ["idea", "promptIdea", Lightbulb],
-                        ["trip", "promptTrip", Map],
-                      ] as const
-                    ).map(([label, prompt, Icon]) => (
-                      <button
-                        key={label}
-                        onClick={() => {
-                          if (active.draft) start();
-                          useSession.getState().edit(t(prompt));
-                          navigate(true);
-                        }}
-                      >
-                        <Icon />
-                        {t(label)}
-                      </button>
-                    ))}
-                  </div>
-                  {recent.some((c) => c.turns.length > 0) && (
-                    <div className="suggestions">
-                      <h2>{t("next")}</h2>
-                      {recent
-                        .filter((c) => c.turns.length)
-                        .slice(0, 2)
-                        .map((c) => (
-                          <button key={c.id} onClick={() => resume(c.id)}>
-                            <MessageCircle />
-                            <span className="truncate">{chatTitle(c)}</span>
-                            <ChevronRight />
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
           </>
         )}
       </main>
@@ -801,8 +794,8 @@ export function MainWindow({
             onClick={() => {
               deleteDialog.current?.close();
               remove(active.id);
-              start();
-              navigate(quick);
+              setPoint(undefined);
+              focus();
             }}
           >
             {t("removeChat")}

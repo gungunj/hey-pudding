@@ -8,7 +8,7 @@
 
 **Development branch.** `56a921a` adds tasks, facts, procedures and a local synthetic data tool alongside decisions, events and preferences. These changes are outside the snapshot above. Verify type support separately from extraction quality in real conversations.
 
-**Next.** The [design](DESIGN.md) puts Home inside the New chat empty state. Main still has a separate Home entry. The unified composer, per-turn recording control, full timeline and memory map await product acceptance.
+**Next.** The unified chat entry (removing standalone Home, merging the empty state with a single dismissible open-item hint, sidebar search and pending badge), per-turn no-record mode, and separated turn context (provided to model / local only / memory changes) with version and forget checks are implemented and covered by automated tests on the topic branch. Desktop manual acceptance (`C01–C02`, `M02`, `M06`, `M08`), full change timeline, one-off exceptions, conflict protection and the memory map remain pending.
 
 **V0.4’s third increment adds scoped `Pudding/` Markdown writes, multi-turn chat distillation, and Wiki conflict diff recovery.** The bundle still reports V0.3.0. With an Obsidian vault mounted, users can explicitly sync local Wiki pages into the isolated `Pudding/` subfolder without touching external originals; externally edited files are skipped on conflict, and unmodified exports can be undone in one click. Chats can be distilled across turns into structured notes (preserving provenance and separating facts from replies) and queued into the local Wiki. Concurrent Wiki edits now show a line diff against the latest version for safe rebasing.
 

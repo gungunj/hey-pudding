@@ -238,8 +238,14 @@ export async function initialize() {
             if (desktop) {
               for (const change of patch.changes) {
                 change.turns.forEach((turn, idx) => {
-                  if (!turn.extractionId || !turn.model || turn.local) return;
-                  const call = invoke<Omit<MemoryNoticeItem, "scopeId">[]>(
+                  if (
+                    !turn.extractionId ||
+                    !turn.model ||
+                    turn.local ||
+                    turn.noRecord
+                  )
+                    return;
+                  const call = invoke<Omit<MemoryNoticeItem, "scopeId" | "chat" | "step">[]>(
                     "extract_turn_memories",
                     {
                       id: turn.extractionId,
@@ -251,13 +257,20 @@ export async function initialize() {
                   if (call && typeof call.then === "function") {
                     void call
                       .then((items) => {
-                        if (Array.isArray(items) && items.length > 0) {
+                        if (
+                          Array.isArray(items) &&
+                          items.length > 0 &&
+                          useSession.getState().selected === change.id &&
+                          scopeOf(useSession.getState()) === change.scope
+                        ) {
                           useMemoryNotice
                             .getState()
                             .set(
                               items.map((m) => ({
                                 ...m,
                                 scopeId: change.scope,
+                                chat: change.id,
+                                step: change.offset + idx,
                               })),
                             );
                         }
@@ -291,12 +304,14 @@ export async function initialize() {
     }
     useSession.subscribe((s) => {
       if (applying) return;
-      if (latest.selected !== s.selected)
+      if (latest.selected !== s.selected) {
+        useMemoryNotice.getState().clear();
         useProjection.setState({
           includePrefs: false,
           preferences: [],
           ...(scopeOf(latest) !== scopeOf(s) ? { current: undefined } : {}),
         });
+      }
       const tail = pending.at(-1);
       if (
         tail &&

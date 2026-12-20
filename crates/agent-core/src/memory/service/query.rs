@@ -103,6 +103,246 @@ pub(super) fn inspect(db: &Connection, r: &V, s: &str) -> R<V> {
     out["history"] = json!(rows);
     Ok(out)
 }
+
+fn first_turn_source(db: &Connection, scope: &str, id: &str) -> R<Option<V>> {
+    let row: Option<(i64, i64)> = db
+        .query_row(
+            "SELECT s.chat, s.step FROM memory_evidence v
+             JOIN memory_sources s ON s.id = v.source_id
+             WHERE v.memory_id = ? AND s.scope_id = ? AND s.state = 'active' AND s.kind = 'turn'
+               AND s.chat IS NOT NULL AND s.step IS NOT NULL
+             ORDER BY v.rowid LIMIT 1",
+            params![id, scope],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(chat, step)| json!({"chat": chat, "step": step})))
+}
+
+fn resolve_memory_at_version(db: &Connection, current_scope: &str, item: &V) -> R<V> {
+    let id = string(item, "id")?;
+    let item_scope = item["scope_id"].as_str().unwrap_or(current_scope);
+    let expected_version = item["version"].as_i64().filter(|v| *v > 0);
+    if item_scope != current_scope && item_scope != "personal" {
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": "unavailable",
+            "version": expected_version
+        }));
+    }
+    let row: Option<V> = db
+        .query_row(
+            "SELECT json_object(
+                'id', m.id,
+                'scope_id', m.scope_id,
+                'kind', m.kind,
+                'semantic_key', m.semantic_key,
+                'title', m.title,
+                'body', m.body,
+                'confirmation', m.confirmation,
+                'status', m.status,
+                'version', m.version,
+                'event', CASE WHEN e.memory_id IS NOT NULL THEN json_object(
+                    'start_date', e.start_date,
+                    'end_date', e.end_date,
+                    'due_date', e.due_date,
+                    'zone', e.zone,
+                    'route_open', json(CASE e.route_open WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END)
+                ) END
+            )
+            FROM memories m LEFT JOIN memory_events e ON e.memory_id = m.id
+            WHERE m.scope_id = ? AND m.id = ?",
+            params![item_scope, id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .map(decode)
+        .transpose()?;
+    let Some(mut m) = row else {
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": "forgotten",
+            "version": expected_version
+        }));
+    };
+    if item_scope != current_scope && m["kind"] != "preference" {
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": "unavailable",
+            "version": expected_version
+        }));
+    }
+    // Never leak body, title, or event data for a forgotten memory.
+    if m["status"] == "forgotten" {
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": "forgotten",
+            "version": expected_version
+        }));
+    }
+    if expired(&m["event"]) {
+        m["status"] = json!("expired");
+    }
+    let current_version = num(&m, "version")?;
+    let is_current = expected_version.is_none_or(|v| v == current_version)
+        && (expected_version.is_some() || m["status"] == "active");
+    if is_current {
+        let source = first_turn_source(db, item_scope, id)?;
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": if m["status"] == "expired" { "expired" } else { "current" },
+            "kind": m["kind"],
+            "title": m["title"],
+            "body": m["body"],
+            "version": current_version,
+            "confirmation": m["confirmation"],
+            "event": m["event"],
+            "source": source
+        }));
+    }
+    let want = expected_version.unwrap_or(current_version);
+    if m["status"] == "superseded" && current_version == want + 1 {
+        let source = first_turn_source(db, item_scope, id)?;
+        return Ok(json!({
+            "id": id,
+            "scope_id": item_scope,
+            "status": "historical",
+            "kind": m["kind"],
+            "title": m["title"],
+            "body": m["body"],
+            "version": want,
+            "current_version": current_version,
+            "confirmation": m["confirmation"],
+            "event": m["event"],
+            "source": source
+        }));
+    }
+    // Check if the immediately following reschedule holds the historical event snapshot.
+    let mut stmt = db.prepare(
+        "SELECT versions, inverse FROM memory_changes
+         WHERE scope_id = ?1 AND action = 'reschedule' AND inverse IS NOT NULL
+           AND ?2 IN (SELECT value FROM json_each(affected_ids))
+         ORDER BY seq ASC",
+    )?;
+    let mut rows = stmt.query(params![item_scope, id])?;
+    while let Some(row) = rows.next()? {
+        let versions = decode(row.get::<_, String>(0)?)?;
+        if versions.get(id).and_then(V::as_i64) != Some(want + 1) {
+            continue;
+        }
+        let inv = decode(row.get::<_, String>(1)?)?;
+        if inv["event"].is_object() {
+            let source = first_turn_source(db, item_scope, id)?;
+            return Ok(json!({
+                "id": id,
+                "scope_id": item_scope,
+                "status": "historical",
+                "kind": m["kind"],
+                "title": m["title"],
+                "body": m["body"],
+                "version": want,
+                "current_version": current_version,
+                "confirmation": m["confirmation"],
+                "event": inv["event"],
+                "source": source
+            }));
+        }
+    }
+    // Never substitute current content when the historical version cannot be reconstructed.
+    Ok(json!({
+        "id": id,
+        "scope_id": item_scope,
+        "status": "unavailable",
+        "kind": m["kind"],
+        "version": want,
+        "current_version": current_version
+    }))
+}
+
+pub(super) fn turn_context(db: &Connection, r: &V, s: &str) -> R<V> {
+    let chat = num(r, "chat")?;
+    let step = num(r, "step")?;
+    let read_list = |key: &str| -> R<Vec<V>> {
+        let Some(arr) = r.get(key) else {
+            return Ok(vec![]);
+        };
+        if arr.is_null() {
+            return Ok(vec![]);
+        }
+        let list = arr.as_array().ok_or_else(invalid)?;
+        if list.len() > 20 {
+            return Err(invalid());
+        }
+        let mut out = Vec::with_capacity(list.len());
+        for item in list {
+            out.push(resolve_memory_at_version(db, s, item)?);
+        }
+        Ok(out)
+    };
+    let sent_memories = read_list("sent_memories")?;
+    let local_memories = read_list("local_memories")?;
+
+    // Evidence can be reused across turns. Bind undo to the original receipt,
+    // never to the most recent edit of the same memory.
+    let mut stmt = db.prepare(
+        "SELECT m.id, log.seq, log.versions, log.inverse IS NOT NULL, log.action,
+                json_extract(log.result,'$.outcome')
+         FROM memory_changes log
+         JOIN memories m ON m.id=json_extract(log.result,'$.memory_id') AND m.scope_id=log.scope_id
+         JOIN chats c ON c.id=?2 AND c.scope_id=log.scope_id
+         JOIN turns t ON t.chat=c.id AND t.step=?3
+         WHERE log.scope_id=?1 AND json_extract(log.result,'$.turn_key')=?4
+           AND coalesce(json_extract(t.body,'$.noRecord'),0)=0
+           AND m.status IN ('active','superseded') AND m.confirmation!='rejected'
+         ORDER BY log.seq DESC LIMIT 50",
+    )?;
+    let mut rows = stmt.query(params![s, chat, step, format!("{chat}:{step}")])?;
+    let mut changes = vec![];
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let m = record(db, s, &id)?;
+        let versions = decode(row.get(2)?)?;
+        let action: String = row.get(4)?;
+        let outcome: Option<String> = row.get(5)?;
+        let change_kind = if m["confirmation"] == "pending" && m["status"] == "active" {
+            "pending"
+        } else if action == "store" && outcome.as_deref() != Some("evidence_added") {
+            "created"
+        } else {
+            "updated"
+        };
+        let can_undo = row.get::<_, bool>(3)?
+            && m["status"] == "active"
+            && versions.get(&id) == m.get("version");
+        let undo_seq = can_undo.then_some(row.get::<_, i64>(1)?);
+        let undo_versions = can_undo.then_some(versions);
+        changes.push(json!({
+            "id": id,
+            "scope_id": s,
+            "change_kind": change_kind,
+            "kind": m["kind"],
+            "title": m["title"],
+            "body": m["body"],
+            "version": m["version"],
+            "confirmation": m["confirmation"],
+            "status": m["status"],
+            "event": m["event"],
+            "source": {"chat": chat, "step": step},
+            "undo_seq": undo_seq,
+            "undo_versions": undo_versions
+        }));
+    }
+    Ok(json!({
+        "sent_memories": sent_memories,
+        "local_memories": local_memories,
+        "changes": changes
+    }))
+}
 pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let s = string(space, "id")?;
     let seq = sequence(db, s)?;

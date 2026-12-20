@@ -30,6 +30,115 @@
 .run-dot[data-waiting="true"] {
   background: #c8741e;
 }
+.sidebar-memory-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sidebar-memory-row > button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pending-badge {
+  flex: none;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  justify-content: center;
+  background: #f3e0c2;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+}
+.pending-badge:hover {
+  background: #ebd0a7;
+}
+.empty-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 20px 12px 12px;
+  text-align: center;
+  box-sizing: border-box;
+}
+.empty-chat > .character {
+  width: clamp(96px, 20vh, 148px);
+}
+.empty-chat h1 {
+  font-size: clamp(22px, 3vw, 28px);
+  letter-spacing: -0.03em;
+  font-weight: 650;
+  margin: 10px 0 4px;
+}
+.empty-chat > p {
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 0;
+  max-width: 460px;
+}
+.open-hint-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 520px;
+  margin-top: 22px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #faf5ec;
+  border: 1px solid #eadcc6;
+  text-align: left;
+}
+.open-hint-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.open-hint-body > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.open-hint-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.open-hint-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #32291f;
+  overflow-wrap: anywhere;
+}
+.open-hint-text small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.open-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.open-hint-continue {
+  padding: 6px 10px;
+  font-size: 12px;
+  gap: 4px;
+  background: #fffefa;
+  border: 1px solid #e4d4bd;
+  color: var(--accent);
+}
+.open-hint-dismiss {
+  padding: 6px;
+  color: var(--muted);
+}
 .trip-summary {
   margin: 12px auto;
   color: var(--accent);
