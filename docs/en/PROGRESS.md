@@ -2,9 +2,13 @@
 
 [简体中文](../zh-CN/PROGRESS.md) · [Overview](../../README.md) · [MVP acceptance](MVP.md) · [Product decisions](PRODUCT.md)
 
-**2026-12-17 · macOS V0.3.0 · Based on `9b5f7ce`**
+**2026-12-20 · macOS V0.3.0 · Main snapshot `228c48a`**
 
-**V0.3 implements three local memory types. Live cloud inference remains unverified.** The development build starts a separate workspace without importing previous trips or chats. English and Chinese rules read user statements from completed turns and can miss or misclassify them. No backfill, automatic conflict resolution or reminders.
+**On main.** A global switch controls model extraction after successful turns. Space, source and service permissions still apply. Matching text and event times allow deduplication with additional sources. Memory groups pending items by space. Compare evidence, edit and merge, keep both or ignore. Pending candidates stay out of ordinary recall. See [architecture](ARCHITECTURE.md).
+
+**Development branch.** `56a921a` adds tasks, facts, procedures and a local synthetic data tool alongside decisions, events and preferences. These changes are outside the snapshot above. Verify type support separately from extraction quality in real conversations.
+
+**Next.** The [design](DESIGN.md) puts Home inside the New chat empty state. Main still has a separate Home entry. The unified composer, per-turn recording control, full timeline and memory map await product acceptance.
 
 **V0.4’s third increment adds scoped `Pudding/` Markdown writes, multi-turn chat distillation, and Wiki conflict diff recovery.** The bundle still reports V0.3.0. With an Obsidian vault mounted, users can explicitly sync local Wiki pages into the isolated `Pudding/` subfolder without touching external originals; externally edited files are skipped on conflict, and unmodified exports can be undone in one click. Chats can be distilled across turns into structured notes (preserving provenance and separating facts from replies) and queued into the local Wiki. Concurrent Wiki edits now show a line diff against the latest version for safe rebasing.
 
@@ -15,7 +19,7 @@ Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export fo
 | Area | Implemented | Remaining work or verification |
 | --- | --- | --- |
 | Desktop and character | Drag, hide and restore the companion, open quick chat and Home. Enlarging quick chat past 720 px shows the sidebar. Smaller windows use a drawer. Six SVG poses exist. Trips, model runs, saving and indexing trigger pose changes | Connect study mode and verify pose priority, reduced motion and text labels |
-| Chat and models | Pi runs in the WebView. Rust assembles context and streams requests. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
+| Chat and models | The WebView starts turns and retrieves local context. Rust checks requests and handles streaming. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
 | Permissions and data | One action sends ordinary messages and manual references. Optional cloud lookup requires inline review only for matches. Keys are reused per provider and URL, with Keychain and session-only modes | The workspace database has no separate encryption and personal notes are plain text. Observation, delegation and external writes still need separate permissions |
 | Memory and links | M1.1 supports scoped decisions, events and preferences, multiple citations, confirmation, rejection, correction, rescheduling, undo and forgetting. One trip per space | Expand language coverage. Complex graphs deferred |
 | Personal notes | Create, append or distill multi-turn chats (separating recorded decisions/events from replies) into Markdown, preview, compare edits, search, trace sources, save a copy on conflict and add saved notes to the local Wiki | Longer cross-session project synthesis via local models |
@@ -24,16 +28,18 @@ Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export fo
 | Retrieval | Direct recall shows up to 5 entries. Automatic model context can include 1 trip, 2 memories and 2 Wiki excerpts. Manual selection, opt-out and revalidation at approval | Ranking uses project names, term rarity, titles, passage matches and local quote overlap. No vector index or full chat archive search |
 | Languages | Simplified Chinese and English interfaces | Run core flows in both languages and verify that switching preserves memories, sources, notes and citations |
 
-## Suggested development order (product-first)
+## Suggested development order
 
-Version numbers are provisional. Prioritize refining the core daily-use loop—local-first, read-only sources, auditable outbound calls, and traceable/reversible memory and Wiki—before public promotion. See [MVP scope and acceptance](MVP.md) for acceptance criteria.
+Versions are provisional. Track merge, automated checks and desktop validation separately against [MVP acceptance](MVP.md). See the verification record below for existing Wiki, Obsidian and MCP work.
 
 | Stage | Goal | Focus and suggested demo |
 | --- | --- | --- |
-| V0.3 | Live cloud models + general long-term memory | Verify live streaming and outbound payload previews for OpenAI, DeepSeek and custom endpoints. Upgrade single-trip rules to **3 structured memory types (project decisions, events/tasks, personal preferences)**. Restart and recover exact sources in a new chat, with one-click jump-back, rescheduling and forgetting (prioritize list and retrieval over graph UI) |
-| V0.4 | Read-only Obsidian mount + deeper Wiki retrieval | Mount an approved Obsidian vault as strictly read-only while writing only to an isolated `Pudding/` subfolder. Improve hybrid retrieval ranking, multi-turn decision synthesis, and fact/suggestion/conflict separation while keeping undo non-destructive |
+| V0.3.x · P0 | Validate existing memory | Test OpenAI, DeepSeek and custom endpoints live. Check outbound previews, extraction, deduplication and space isolation (M01, M08) |
+| V0.4.x · P0 | Unify chat entry | Remove standalone Home. Test direct send, resuming and expanding quick chat. Separate reads from writes and allow skipping recording (C01–C02, M02, M06) |
+| V0.4.x · P0 | Memory changes | Default list, original statements and timeline. Verify rescheduling, one-off exceptions, confirmed edits and restart after forgetting (M03–M05, M07) |
+| V0.4.x · P1 | Explore connections | Trace memories to Wiki and read-only originals and back before trying a one-hop graph in Chat |
 | V0.5 | Low-friction capture loop + open-source release | **Phase 1**: Safe URL web capture & archiving, quick-chat drag-and-drop capture, `study` pose integration and 6-pose priority; **Phase 2**: One-click removable 30-second sample pack, bilingual EN/ZH verification, reduced motion and standalone `.dmg` installer; **Phase 3**: 15-second demo GIF, polished bilingual README with architecture notes and GitHub Release |
-| V0.6+ (deferred for evaluation) | Reminders, desktop awareness and external delegation | Defer macOS desktop awareness (avoids early intrusive permission prompts), external Agent delegation (evaluating Codex first), memory-driven reminders and complex memory graphs until the core memory + Wiki loop is proven in daily use |
+| V0.6+ (deferred for evaluation) | Reminders, desktop awareness and external delegation | Defer macOS desktop awareness (avoids early intrusive permission prompts), external Agent delegation (evaluating Codex first), memory-driven reminders and the global memory map until the core memory + Wiki loop is proven in daily use |
 
 See the [MVP plan](MVP.md) for further deferred work, including browser clipping, broader tool orchestration and multi-device sync.
 
