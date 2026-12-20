@@ -518,3 +518,18 @@ it.each([true, false])("only queues a native-authorized turn (permission %s)", a
   const turn = state().chats[0].turns[0];
   expect(turn.extractionId).toBe(extraction ? invoke.mock.calls[1][1].id : undefined);
 });
+
+it("forwards noRecord to prepare_turn, suppresses extractionId, and marks the saved turn", async () => {
+  await saveProfile(loadProfile("openai"), "");
+  state().edit("我们决定本周不记录这个草稿");
+  invoke
+    .mockResolvedValueOnce({ local: false, extraction: true })
+    .mockResolvedValueOnce("OK");
+  await submitModel(undefined, { noRecord: true });
+  const prepareArgs = invoke.mock.calls.find(([name]) => name === "prepare_turn")![1];
+  expect(prepareArgs.noRecord).toBe(true);
+  const turn = state().chats[0].turns[0];
+  expect(turn.noRecord).toBe(true);
+  expect(turn.extractionId).toBeUndefined();
+  expect(state().memories).toHaveLength(0);
+});

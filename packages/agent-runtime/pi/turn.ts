@@ -36,7 +36,11 @@ function fail(run: Run, error: unknown) {
 
 // Undefined uses automatic retrieval. An explicit list (including an empty one)
 // overrides it for this turn only.
-export async function submitModel(override?: Reference[]) {
+export async function submitModel(
+  override?: Reference[],
+  options?: { noRecord?: boolean },
+) {
+  const noRecord = !!options?.noRecord;
   const { profile, run } = useModel.getState();
   const session = useSession.getState();
   const active = session.chats.find((c) => c.id === session.selected)!;
@@ -73,9 +77,9 @@ export async function submitModel(override?: Reference[]) {
     )
       return;
   }
-  if (session.respondLocally(bypass, localRows)) return;
+  if (session.respondLocally(bypass, localRows, noRecord)) return;
   if (profile.provider === "demo") {
-    session.send();
+    session.send(noRecord);
     return;
   }
   const id = crypto.randomUUID();
@@ -88,6 +92,7 @@ export async function submitModel(override?: Reference[]) {
     question,
     answer: "",
     model: profile.model,
+    ...(noRecord ? { noRecord: true } : {}),
     references,
     controller,
   };
@@ -196,6 +201,7 @@ export async function submitModel(override?: Reference[]) {
         id,
         profile,
         question: input,
+        ...(noRecord ? { noRecord: true } : {}),
         ...(bindings ? { bindings } : {}),
         references: references.map((r) =>
           r.kind === "memory"
@@ -250,7 +256,7 @@ export async function submitModel(override?: Reference[]) {
       signal.throwIfAborted();
       const channel = new Channel<string>();
       channel.onmessage = delta;
-      if (preview.extraction) extractionId = id;
+      if (preview.extraction && !noRecord) extractionId = id;
       return invoke<string>("run_turn", {
         id,
         approved: !preview.local,
@@ -270,6 +276,7 @@ export async function submitModel(override?: Reference[]) {
       useSession.getState().complete(active.id, {
         question,
         answer,
+        ...(noRecord ? { noRecord: true } : {}),
         ...(extractionId ? { extractionId } : {}),
         model: profile.model,
         lookupFailed: next.lookupFailed,

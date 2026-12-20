@@ -195,6 +195,7 @@ export type Run = {
   question: string;
   answer: string;
   model: string;
+  noRecord?: boolean;
   preview?: Preview;
   controller: AbortController;
   approve?: () => Promise<void>;

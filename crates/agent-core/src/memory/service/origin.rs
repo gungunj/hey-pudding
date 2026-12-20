@@ -59,6 +59,9 @@ pub(super) fn resolve(db: &Connection, s: &str, r: &V, body: &str, rule: bool) -
                 return Err(invalid());
             }
             let turn=decode(db.query_row("SELECT t.body FROM turns t JOIN chats c ON c.id=t.chat WHERE c.scope_id=? AND chat=? AND step=?",params![s,chat,step],|r|r.get(0)).optional()?.ok_or_else(unavailable)?)?;
+            if rule && turn["noRecord"] == true {
+                return Err(err("invalidState"));
+            }
             let field = match string(&loc, "role")? {
                 "user" => "question",
                 "assistant" => {

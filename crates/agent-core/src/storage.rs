@@ -392,4 +392,50 @@ mod tests {
         }
         assert!(read(&mut db).unwrap()["state"].get("trip").is_none());
     }
+
+    #[test]
+    fn no_record_turn_saves_chat_but_rejects_rule_memory_and_trip_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(dir.path()).unwrap();
+        let no_record_turn = Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"我们决定使用 SQLite","answer":"ok","created":1,"noRecord":true})],
+        };
+        let mut bad_store = patch(
+            0,
+            json!([{"action":"store","id":"0-0-0","category":"decision","text":"我们决定使用 SQLite","source":{"chat":0,"step":0}}]),
+        );
+        bad_store.changes.push(Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"我们决定使用 SQLite","answer":"ok","created":1,"noRecord":true})],
+        });
+        assert_eq!(write(&mut db, bad_store), Err(ERROR));
+
+        let mut bad_trip = patch(
+            0,
+            json!([{"action":"trip","version":null,"source":{"chat":0,"step":0},
+            "start":"2099-01-01","end":"2099-01-02","zone":"Asia/Shanghai",
+            "routeOpen":true,"confirmed":false,"askedAt":0}]),
+        );
+        bad_trip.changes.push(Change {
+            scope: None,
+            id: 0,
+            offset: 0,
+            draft: String::new(),
+            turns: vec![json!({"question":"去海边旅行","answer":"ok","created":1,"noRecord":true})],
+        });
+        assert_eq!(write(&mut db, bad_trip), Err(ERROR));
+
+        let mut ok_chat = patch(0, json!([]));
+        ok_chat.changes.push(no_record_turn);
+        write(&mut db, ok_chat).unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM turns"), 1);
+        assert_eq!(count(&db, "SELECT count(*) FROM memories"), 0);
+    }
 }

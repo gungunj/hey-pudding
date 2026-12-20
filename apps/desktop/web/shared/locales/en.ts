@@ -503,6 +503,10 @@ export const en = {
   openHintTrip: "Your trip route is still undecided",
   continueHint: "Continue chat",
   hideHint: "Hide",
+  noRecord: "Don’t record",
+  noRecordHint:
+    "Still saves chat history, reads approved memories, and keeps send permissions unchanged.",
+  notRecordedTurn: "Not recorded",
   welcome: "Hi! What would you like to talk about?",
   online: "Keeping you company",
   reply: "What part of that would you like to explore first?",

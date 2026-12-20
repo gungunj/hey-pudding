@@ -26,6 +26,7 @@ export function fixture(text: string) {
 
 export type Turn = {
   extractionId?: string;
+  noRecord?: boolean;
   source?: Source;
   memoryIds?: string[];
   local?: boolean;
@@ -59,11 +60,15 @@ type Session = {
   reschedule: (start: string, end: string) => boolean;
   forgetTrip: () => void;
   remove: (id: number) => void;
-  respondLocally: (skipLocalRecall?: boolean, candidates?: Memory[]) => boolean;
+  respondLocally: (
+    skipLocalRecall?: boolean,
+    candidates?: Memory[],
+    noRecord?: boolean,
+  ) => boolean;
   select: (id: number) => void;
   start: (scope?: string) => void;
   edit: (draft: string) => void;
-  send: () => void;
+  send: (noRecord?: boolean) => void;
   complete: (id: number, turn: Turn, change?: { trip?: Trip }) => void;
 };
 export function scopeOf(state: { chats: Chat[]; selected: number }) {
@@ -119,7 +124,7 @@ export const useSession = create<Session>((set, get) => ({
         trip: s.trip?.source.chat === id ? undefined : s.trip,
       };
     }),
-  respondLocally: (skipLocalRecall = false, candidates) => {
+  respondLocally: (skipLocalRecall = false, candidates, noRecord = false) => {
     const { trip, selected, chats, complete } = get();
     const chat = chats.find((c) => c.id === selected)!;
     const question = chat.draft.trim();
@@ -134,6 +139,7 @@ export const useSession = create<Session>((set, get) => ({
       complete(selected, {
         question,
         local: true,
+        ...(noRecord ? { noRecord: true } : {}),
         memoryIds: matches.map((m) => m.id),
         answer: matches
           .map(
@@ -151,7 +157,8 @@ export const useSession = create<Session>((set, get) => ({
     if (
       !reply ||
       (skipLocalRecall &&
-        (reply.key === "recallRoute" || reply.key === "recallTrip"))
+        (reply.key === "recallRoute" || reply.key === "recallTrip")) ||
+      (noRecord && reply.key !== "recallRoute" && reply.key !== "recallTrip")
     )
       return false;
     const chinese = /\p{Script=Han}/u.test(question);
@@ -167,8 +174,14 @@ export const useSession = create<Session>((set, get) => ({
     }
     complete(
       selected,
-      { question, answer, local: true, source: reply.source },
-      { trip: reply.trip },
+      {
+        question,
+        answer,
+        local: true,
+        ...(noRecord ? { noRecord: true } : {}),
+        source: reply.source,
+      },
+      noRecord ? undefined : { trip: reply.trip },
     );
     return true;
   },
@@ -196,12 +209,16 @@ export const useSession = create<Session>((set, get) => ({
     set((s) => ({
       chats: s.chats.map((c) => (c.id === s.selected ? { ...c, draft } : c)),
     })),
-  send: () => {
+  send: (noRecord = false) => {
     const { selected, chats } = get();
     const current = chats.find((c) => c.id === selected)!;
     const question = current.draft.trim();
     if (!question) return;
-    get().complete(selected, { question, answer: fixture(question) });
+    get().complete(selected, {
+      question,
+      answer: fixture(question),
+      ...(noRecord ? { noRecord: true } : {}),
+    });
   },
   complete: (id, turn, change) =>
     set((s) => {
@@ -209,15 +226,16 @@ export const useSession = create<Session>((set, get) => ({
       if (!chat) return s;
       const created = Date.now();
       const otherScope = (chat.scope ?? "personal") !== scopeOf(s);
-      const trip = otherScope
-        ? s.trip
-        : change
-          ? change.trip
-          : s.trip?.confirmed
-            ? s.trip
-            : undefined;
+      const trip =
+        otherScope || turn.noRecord
+          ? s.trip
+          : change
+            ? change.trip
+            : s.trip?.confirmed
+              ? s.trip
+              : undefined;
       const additions =
-        turn.local || otherScope
+        turn.local || turn.noRecord || otherScope
           ? []
           : extract(turn.question, { chat: id, step: chat.turns.length });
       const memories = [...s.memories];

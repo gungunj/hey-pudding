@@ -139,7 +139,22 @@ export function MainWindow({
     void syncMemory(true).catch(() => {});
   }
   const [refs, setRefs] = useState<Reference[]>();
+  const [noRecordByChat, setNoRecordByChat] = useState<Record<number, boolean>>(
+    {},
+  );
+  const noRecord = !!noRecordByChat[active.id];
+  const prevTurnCounts = useRef<Record<number, number>>({});
   useEffect(() => setRefs(undefined), [selected, profile]);
+  useEffect(() => {
+    const prev = prevTurnCounts.current[active.id];
+    const next = active.turns.length;
+    prevTurnCounts.current[active.id] = next;
+    if (prev !== undefined && next > prev) {
+      setNoRecordByChat((state) =>
+        state[active.id] ? { ...state, [active.id]: false } : state,
+      );
+    }
+  }, [active.id, active.turns.length]);
   const [trayOver, setTrayOver] = useState(false);
   const dragDepth = useRef(0);
   const [captureNotice, setCaptureNotice] = useState<{
@@ -233,7 +248,7 @@ export function MainWindow({
   }
   function submit() {
     if (!active.draft.trim() || run) return;
-    void submitModel(refs);
+    void submitModel(refs, { noRecord });
     setRefs(undefined);
     navigateToChat();
   }
@@ -316,6 +331,10 @@ export function MainWindow({
       input={input}
       refs={refs}
       setRefs={setRefs}
+      noRecord={noRecord}
+      setNoRecord={(value) =>
+        setNoRecordByChat((state) => ({ ...state, [active.id]: value }))
+      }
       resume={resume}
       submit={submit}
       settingsOpen={settingsOpen}
@@ -555,6 +574,7 @@ export function MainWindow({
                               {turn.local
                                 ? t("memory")
                                 : turn.model || t("demo")}
+                              {turn.noRecord && ` · ${t("notRecordedTurn")}`}
                             </small>
                             {turn.lookupFailed && (
                               <small role="status">{t("lookupFailed")}</small>

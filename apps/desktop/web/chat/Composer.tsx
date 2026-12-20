@@ -1,6 +1,6 @@
 import type { Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUp, ShieldCheck } from "lucide-react";
+import { ArrowUp, EyeOff, ShieldCheck } from "lucide-react";
 import { useModel } from "@agent-runtime/pi/models";
 import { stop } from "@agent-runtime/pi/turn";
 import type { Reference } from "@agent-runtime/context/references";
@@ -14,6 +14,8 @@ type ComposerProps = {
   input: Ref<HTMLTextAreaElement>;
   refs?: Reference[];
   setRefs: (refs?: Reference[]) => void;
+  noRecord: boolean;
+  setNoRecord: (next: boolean) => void;
   resume: (id: number) => void;
   submit: () => void;
   settingsOpen: () => void;
@@ -24,6 +26,8 @@ export function Composer({
   input,
   refs,
   setRefs,
+  noRecord,
+  setNoRecord,
   resume,
   submit,
   settingsOpen,
@@ -86,7 +90,12 @@ export function Composer({
           }
         }}
       />
-      <div className="flex items-center justify-between">
+      {noRecord && (
+        <small className="no-record-hint" role="status">
+          {t("noRecordHint")}
+        </small>
+      )}
+      <div className="flex items-center justify-between gap-2">
         <button
           className="badge"
           onClick={settingsOpen}
@@ -99,26 +108,39 @@ export function Composer({
               : profile.provider + " · " + profile.model}
           </span>
         </button>
-        {!run && profile.provider !== "demo" && (
-          <ReferencePicker
-            key={active.id}
-            question={active.draft}
-            value={refs}
-            onChange={setRefs}
-          />
-        )}
-        {pending ? (
-          <button onClick={stop}>{t("stop")}</button>
-        ) : (
+        <div className="flex items-center gap-1">
           <button
-            className="send"
-            disabled={!active.draft.trim() || !!run}
-            onClick={submit}
-            aria-label={t("send")}
+            type="button"
+            className="badge no-record-toggle"
+            aria-pressed={noRecord}
+            title={t("noRecordHint")}
+            disabled={!!pending}
+            onClick={() => setNoRecord(!noRecord)}
           >
-            <ArrowUp />
+            <EyeOff size={14} />
+            <span>{t("noRecord")}</span>
           </button>
-        )}
+          {!run && profile.provider !== "demo" && (
+            <ReferencePicker
+              key={active.id}
+              question={active.draft}
+              value={refs}
+              onChange={setRefs}
+            />
+          )}
+          {pending ? (
+            <button onClick={stop}>{t("stop")}</button>
+          ) : (
+            <button
+              className="send"
+              disabled={!active.draft.trim() || !!run}
+              onClick={submit}
+              aria-label={t("send")}
+            >
+              <ArrowUp />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

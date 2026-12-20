@@ -58,3 +58,28 @@ it("keeps deletion in the active project even when another project was used more
     "personal draft",
   ]);
 });
+
+it("skips rule extraction and trip recording on noRecord turns while keeping chat and read-only recall", () => {
+  state().edit("我们决定 Atlas 使用 SQLite");
+  state().send(true);
+  expect(state().memories).toHaveLength(0);
+  expect(state().chats[0].turns[0]).toMatchObject({
+    question: "我们决定 Atlas 使用 SQLite",
+    noRecord: true,
+  });
+
+  state().edit("周末想去海边");
+  expect(state().respondLocally(false, undefined, true)).toBe(false);
+  expect(state().trip).toBeUndefined();
+
+  // Normal turn records decision; a subsequent noRecord turn can still read it locally.
+  state().edit("我们决定数据库使用 Postgres");
+  state().send(false);
+  expect(state().memories.length).toBeGreaterThan(0);
+
+  state().edit("我们之前的决定是什么？");
+  expect(state().respondLocally(false, undefined, true)).toBe(true);
+  const last = state().chats[0].turns.at(-1)!;
+  expect(last.local).toBe(true);
+  expect(last.noRecord).toBe(true);
+});

@@ -80,6 +80,14 @@ fn question(db: &Connection, chat: u32, step: u32) -> Result<String> {
     )
 }
 
+fn turn_is_no_record(db: &Connection, chat: u32, step: u32) -> Result<bool> {
+    db.query_row(
+        "SELECT coalesce(json_extract(body,'$.noRecord'),0)=1 FROM turns WHERE chat=? AND step=?",
+        params![chat, step],
+        |r| r.get(0),
+    )
+}
+
 fn evidence(db: &Connection, scope: &str, id: &str, source: &Source, text: &str) -> Result<()> {
     let key = format!("{}:{}", source.chat, source.step);
     let origin = format!("turn:{scope}:{key}");
@@ -169,6 +177,7 @@ pub fn apply(
             } => {
                 // Automatic extraction can only refer to a turn committed in this patch.
                 if !added.contains(&(source.chat.into(), source.step.into()))
+                    || turn_is_no_record(db, source.chat, source.step)?
                     || !id.starts_with(&format!("{}-{}-", source.chat, source.step))
                     || text.trim().is_empty()
                     || text.chars().count() > 240
@@ -222,6 +231,9 @@ pub fn apply(
             } => {
                 date(&start, &zone)?;
                 date(&end, &zone)?;
+                if turn_is_no_record(db, source.chat, source.step)? {
+                    return Err(INVALID);
+                }
                 if let Some(step) = asked_at {
                     question(db, source.chat, step)?;
                 }
@@ -249,6 +261,7 @@ pub fn apply(
                         }
                     }
                     if !added.contains(&(source.chat.into(), reply.into()))
+                        || turn_is_no_record(db, source.chat, reply)?
                         || !valid_reply(&question(db, source.chat, reply)?)
                     {
                         return Err(INVALID);

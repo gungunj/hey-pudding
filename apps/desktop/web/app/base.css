@@ -369,6 +369,17 @@ textarea::placeholder {
   color: var(--muted);
   padding: 4px;
 }
+.no-record-toggle[aria-pressed="true"] {
+  background: #f5ebdc;
+  color: var(--accent);
+}
+.no-record-hint {
+  display: block;
+  text-align: left;
+  margin-bottom: 6px;
+  color: var(--accent);
+  font-size: 12px;
+}
 .actions {
   display: flex;
   justify-content: center;

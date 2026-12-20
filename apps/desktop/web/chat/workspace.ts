@@ -238,7 +238,13 @@ export async function initialize() {
             if (desktop) {
               for (const change of patch.changes) {
                 change.turns.forEach((turn, idx) => {
-                  if (!turn.extractionId || !turn.model || turn.local) return;
+                  if (
+                    !turn.extractionId ||
+                    !turn.model ||
+                    turn.local ||
+                    turn.noRecord
+                  )
+                    return;
                   const call = invoke<Omit<MemoryNoticeItem, "scopeId">[]>(
                     "extract_turn_memories",
                     {
