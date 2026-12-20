@@ -245,7 +245,7 @@ export async function initialize() {
                     turn.noRecord
                   )
                     return;
-                  const call = invoke<Omit<MemoryNoticeItem, "scopeId">[]>(
+                  const call = invoke<Omit<MemoryNoticeItem, "scopeId" | "chat" | "step">[]>(
                     "extract_turn_memories",
                     {
                       id: turn.extractionId,
@@ -260,6 +260,7 @@ export async function initialize() {
                         if (
                           Array.isArray(items) &&
                           items.length > 0 &&
+                          useSession.getState().selected === change.id &&
                           scopeOf(useSession.getState()) === change.scope
                         ) {
                           useMemoryNotice
@@ -268,6 +269,8 @@ export async function initialize() {
                               items.map((m) => ({
                                 ...m,
                                 scopeId: change.scope,
+                                chat: change.id,
+                                step: change.offset + idx,
                               })),
                             );
                         }
@@ -301,12 +304,14 @@ export async function initialize() {
     }
     useSession.subscribe((s) => {
       if (applying) return;
-      if (latest.selected !== s.selected)
+      if (latest.selected !== s.selected) {
+        useMemoryNotice.getState().clear();
         useProjection.setState({
           includePrefs: false,
           preferences: [],
           ...(scopeOf(latest) !== scopeOf(s) ? { current: undefined } : {}),
         });
+      }
       const tail = pending.at(-1);
       if (
         tail &&
