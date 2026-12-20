@@ -50,23 +50,26 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<ProviderEntry | null>(null);
-  const [choice, setChoice] = useState<{ account: string; enabled: boolean }>();
-  const account = draft ? accountKey(draft) : "";
-  const [readError, setReadError] = useState(false);
-  const draftProvider = draft?.provider;
-  const draftBase = draft?.base;
+  const [extraction, setExtraction] = useState<boolean>();
+  const [extractionError, setExtractionError] = useState(false);
   useEffect(() => {
     let live = true;
-    setChoice(undefined);
-    setReadError(false);
-    if (!draftProvider || draftProvider === "demo" || !draftBase) return;
-    void memoryExtractionPermission({ provider: draftProvider, base: draftBase, model: "" })
-      .then((saved) => {
-        if (live) setChoice({ account, enabled: saved });
-      })
-      .catch(() => { if (live) setReadError(true); });
+    void memoryExtractionPermission()
+      .then((value) => { if (live) setExtraction(value); })
+      .catch(() => { if (live) setExtractionError(true); });
     return () => { live = false; };
-  }, [account, draftProvider, draftBase, editingId]);
+  }, []);
+  const toggleExtraction = async (enabled: boolean) => {
+    setSaving(true);
+    setExtractionError(false);
+    try {
+      setExtraction(await memoryExtractionPermission(enabled));
+    } catch {
+      setExtractionError(true);
+    } finally {
+      setSaving(false);
+    }
+  };
   const [key, setKey] = useState("");
   const [search, setSearch] = useState("");
   const [addingModel, setAddingModel] = useState(false);
@@ -181,18 +184,10 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
         : draft.models,
     };
     try {
-      const original = entries.find((entry) => entry.id === normalized.id);
-      if (original && original.provider !== "demo" &&
-          accountKey(original) !== accountKey(normalized) &&
-          !entries.some((entry) => entry.id !== original.id && accountKey(entry) === accountKey(original))) {
-        await memoryExtractionPermission(original, true);
-      }
-      await saveProfile(normalized, key, forget,
-        choice?.account === accountKey(normalized) ? choice.enabled : undefined);
+      await saveProfile(normalized, key, forget);
       setKey("");
       await refreshAccounts();
       if (forget) {
-        setChoice({ account, enabled: false });
         setNotice(t("removed"));
       } else {
         const nextEntries = creating
@@ -209,20 +204,9 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
     }
   };
 
-  const deleteEntry = async (id: string) => {
+  const deleteEntry = (id: string) => {
     if (entries.length <= 1) return;
     const next = entries.filter((item) => item.id !== id);
-    const removed = entries.find((entry) => entry.id === id);
-    if (removed && removed.provider !== "demo" &&
-        !next.some((entry) => accountKey(entry) === accountKey(removed))) {
-      try {
-        await memoryExtractionPermission(removed, true);
-      } catch {
-        setNoticeId(id);
-        setNotice(t("storageError"));
-        return;
-      }
-    }
     setEntries(next);
     saveProviderEntries(next);
     resetEditor();
@@ -526,27 +510,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
           </>
         )}
 
-        {current.provider !== "demo" && current.base && (
-          <div className="model-section">
-            <label className="model-field-row">
-              <input
-                type="checkbox"
-                disabled={choice?.account !== account}
-                checked={choice?.account === account && choice.enabled}
-                aria-describedby="memory-permission"
-                onChange={(e) => setChoice({ account, enabled: e.target.checked })}
-              />{" "}
-              {t("modelMemoryExtraction")}
-            </label>
-            <small id="memory-permission">
-              {t(remote ? "cloudMemoryPermission" : "localMemoryPermission", {
-                base: current.base,
-              })}
-            </small>
-            {readError && <p role="alert">{t("storageError")}</p>}
-          </div>
-        )}
-
         {notice && noticeId === current.id && (
           <p role="status" className="model-notice">
             {notice}
@@ -573,7 +536,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
             <button
               type="button"
               className="primary"
-              disabled={current.provider !== "demo" && choice?.account !== account}
               onClick={() => saveDraft(false)}
             >
               {t("save")}
@@ -594,6 +556,21 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
           <Plus size={14} aria-hidden="true" />
           <span>{t("addProvider")}</span>
         </button>
+      </div>
+
+      <div className="model-section">
+        <label className="model-field-row">
+          <input
+            type="checkbox"
+            disabled={extraction === undefined}
+            checked={extraction === true}
+            aria-describedby="memory-permission"
+            onChange={(e) => void toggleExtraction(e.target.checked)}
+          />{" "}
+          {t("modelMemoryExtraction")}
+        </label>
+        <small id="memory-permission">{t("memoryExtractionHint")}</small>
+        {extractionError && <p role="alert">{t("storageError")}</p>}
       </div>
 
       <div className="model-cards">

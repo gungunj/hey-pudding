@@ -499,13 +499,16 @@ it("infers provider kind from base URL and defaults to a single active entry", (
   expect(loadProviderEntries().map((e) => e.name)).toEqual(["My Gateway"]);
 });
 
-it("keeps explicit service permissions separate from provider selection", async () => {
-  const profile = loadProfile("openai");
-  await saveProfile(profile, "", false, true);
-  await saveProfile(profile, "", false, false);
-  await saveProfile(profile, "");
-  expect(invoke.mock.calls.map(([, payload]) => payload.memoryExtraction))
-    .toEqual([true, false, null]);
+it("keeps the global extraction switch independent of model selection", async () => {
+  invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await memoryExtractionPermission()).toBe(true);
+  expect(await memoryExtractionPermission(false)).toBe(false);
+  await saveProfile(loadProfile("openai"), "");
+  expect(invoke.mock.calls.slice(0, 2)).toEqual([
+    ["memory_extraction_permission", { enabled: null }],
+    ["memory_extraction_permission", { enabled: false }],
+  ]);
+  expect(invoke.mock.calls[2][1]).not.toHaveProperty("memoryExtraction");
 });
 
 it.each([true, false])("only queues a native-authorized turn (permission %s)", async (extraction) => {
@@ -514,14 +517,4 @@ it.each([true, false])("only queues a native-authorized turn (permission %s)", a
   await submitModel();
   const turn = state().chats[0].turns[0];
   expect(turn.extractionId).toBe(extraction ? invoke.mock.calls[1][1].id : undefined);
-});
-
-it("defaults the editor to checked without granting and preserves a saved opt-out", async () => {
-  const profile = loadProfile("openai");
-  invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(false);
-  expect(await memoryExtractionPermission(profile)).toBe(true);
-  expect(await memoryExtractionPermission(profile)).toBe(false);
-  expect(invoke.mock.calls.every(([name, args]) =>
-    name === "memory_extraction_permission" && args.revoke === false,
-  )).toBe(true);
 });

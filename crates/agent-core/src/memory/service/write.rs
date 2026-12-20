@@ -162,12 +162,30 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
             inverse,
         ));
     }
-    let mut st=db.prepare("SELECT DISTINCT m.id,m.body,m.confirmation,EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)
- FROM memories m WHERE m.scope_id=?1 AND m.kind=?2 AND m.semantic_key IS ?3 AND m.status='active' AND m.confirmation!='rejected'
- AND (?3 IS NOT NULL OR EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4))")?;
-    let mut rows = st.query(params![s, kind, key, o.fingerprint])?;
+    // Native extraction can repeat a prior fact with a different label or source.
+    // Attach independent evidence only for exact matches. External proposals stay separate.
+    let extraction = (auto.is_some() || r["context_origins"].is_array()) && key.is_none();
+    let mut st = db.prepare(
+        "SELECT m.id,m.body,m.confirmation,EXISTS(
+            SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)
+         FROM memories m WHERE m.scope_id=?1 AND m.semantic_key IS ?3
+         AND m.status='active' AND m.confirmation!='rejected' AND (
+            (m.kind=?2 AND (?3 IS NOT NULL OR EXISTS(
+                SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)))
+            OR (?5 AND (m.kind='event')=(?2='event') AND EXISTS(
+                SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id
+                WHERE v.memory_id=m.id AND src.kind='turn' AND v.actor_kind IN ('user','rule')))
+         )",
+    )?;
+    let mut rows = st.query(params![s, kind, key, o.fingerprint, extraction])?;
+    let normalized = normalize(body);
     let mut clash = false;
     while let Some(row) = rows.next()? {
+        let existing_body: String = row.get(1)?;
+        let same_body = normalize(&existing_body) == normalized;
+        if extraction && !same_body {
+            continue;
+        }
         let id: String = row.get(0)?;
         let confirmation: String = row.get(2)?;
         let current = record(db, s, &id)?;
@@ -182,7 +200,7 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
         let same_event = ["due_date", "zone", "start_date", "end_date"]
             .iter()
             .all(|k| current["event"][k] == r["event"][k]);
-        if normalize(&row.get::<_, String>(1)?) == normalize(body) && same_event {
+        if same_body && same_event {
             let duplicate = row.get::<_, bool>(3)?;
             let mut inverse = V::Null;
             if !duplicate {
@@ -205,7 +223,12 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
         Some(v) => v.to_owned(),
         None => uid(db)?,
     };
-    let confirmation = if !clash && o.explicit {
+    let review = if extraction {
+        review::related(db, s, r)?
+    } else {
+        None
+    };
+    let confirmation = if !clash && review.is_none() && o.explicit {
         "confirmed"
     } else {
         "pending"
@@ -222,14 +245,24 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
     }
     attach(db, &id, &o)?;
     if let Some(context) = r["context_origins"].as_array() {
-        if context.len() > 3 { return Err(invalid()); }
+        if context.len() > 3 {
+            return Err(invalid());
+        }
         for source in context {
-            let extra = resolve(db, s, &json!({"op_id":r["op_id"], "origin":source}), body, false)?;
-            if source["kind"] != "turn" || extra.session != o.session { return Err(invalid()); }
+            let extra = resolve(
+                db,
+                s,
+                &json!({"op_id":r["op_id"], "origin":source}),
+                body,
+                false,
+            )?;
+            if source["kind"] != "turn" || extra.session != o.session {
+                return Err(invalid());
+            }
             attach(db, &id, &extra)?;
         }
     }
-    let result = json!({"memory_id":id,"outcome":if clash{"pending_conflict"}else{"created"},"confirmation":confirmation});
+    let result = json!({"memory_id":id,"outcome":if clash{"pending_conflict"}else if review.is_some(){"pending_review"}else{"created"},"confirmation":confirmation});
     Ok((vec![id], result, json!({"withdraw":true})))
 }
 
@@ -257,7 +290,24 @@ fn undo(db: &Connection, s: &str, r: &V) -> R<Outcome> {
         }
     }
     let id = ids.first().ok_or_else(bad)?;
-    if inv["withdraw"] == true {
+    if inv["merged"] == true {
+        let old = ids.get(1).ok_or_else(bad)?;
+        let merged = ids.get(2).ok_or_else(bad)?;
+        db.execute(
+            "UPDATE memories SET status='withdrawn' WHERE id=?",
+            [merged],
+        )?;
+        db.execute(
+            "UPDATE memories SET status='active' WHERE id IN (?,?)",
+            params![id, old],
+        )
+        .map_err(|_| bad())?;
+    } else if inv["separate"] == true {
+        db.execute(
+            "UPDATE memories SET confirmation='pending',semantic_key=? WHERE id=?",
+            params![inv["key"].as_str(), id],
+        )?;
+    } else if inv["withdraw"] == true {
         db.execute("UPDATE memories SET status='withdrawn' WHERE id=?", [id])?;
     } else if let Some(eid) = inv["detach"].as_str() {
         if db.execute(
@@ -319,6 +369,70 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
     let mut result = json!({"memory_id":id});
     let mut ids = vec![id.to_owned()];
     match action {
+        "resolve_review" if pending && !trip => {
+            let pair = review::related(db, s, &m)?.ok_or_else(unavailable)?;
+            let old = &pair["memory"];
+            let old_id = string(old, "id")?;
+            if old_id != string(r, "related_id")? || old["version"] != r["related_version"] {
+                return Err(conflict(num(old, "version")?));
+            }
+            match string(r, "choice")? {
+                "separate" => {
+                    // Only one confirmed claim can own a semantic key.
+                    db.execute(
+                        "UPDATE memories SET confirmation='confirmed',semantic_key=NULL WHERE id=?",
+                        [id],
+                    )?;
+                    inverse = json!({"separate":true,"key":m["semantic_key"]});
+                }
+                "ignore" => {
+                    // Leave shared source turns available to other memories.
+                    db.execute("UPDATE memories SET status='withdrawn' WHERE id=?", [id])?;
+                }
+                "merge" => {
+                    let body = string(r, "body")?;
+                    let new_id = uid(db)?;
+                    let mut next = m.clone();
+                    next["body"] = json!(body);
+                    next["title"] = json!(body.chars().take(48).collect::<String>());
+                    next["supersedes_id"] = json!(old_id);
+                    next["confirmation"] = json!("confirmed");
+                    next["assertion_type"] = json!("user_stated");
+                    let restricted = db.query_row("SELECT EXISTS(SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id IN (?,?) AND src.visibility='local_only')",params![id,old_id],|row|row.get::<_,bool>(0))?;
+                    next["visibility"] = json!(if restricted
+                        || old["visibility"] == "local_only"
+                        || m["visibility"] == "local_only"
+                    {
+                        "local_only"
+                    } else {
+                        "private"
+                    });
+                    db.execute(
+                        "UPDATE memories SET status='superseded' WHERE id IN (?,?)",
+                        params![id, old_id],
+                    )?;
+                    insert(db, &new_id, &next)?;
+                    if m["kind"] == "event" {
+                        let source = match string(r, "event_from")? {
+                            "existing" => old,
+                            "candidate" => &m,
+                            _ => return Err(invalid()),
+                        };
+                        event(db, &new_id, &source["event"], &V::Null)?;
+                    }
+                    db.execute("INSERT INTO memory_evidence(id,memory_id,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at)
+                     SELECT lower(hex(randomblob(16))),?1,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at
+                     FROM memory_evidence WHERE memory_id IN (?2,?3)
+                     ON CONFLICT(memory_id,fingerprint) DO NOTHING",params![new_id,id,old_id])?;
+                    origin::times(db, &new_id)?;
+                    bump(db, old_id)?;
+                    inverse = json!({"merged":true});
+                    result = json!({"memory_id":new_id,"previous_id":old_id});
+                    ids.extend([old_id.to_owned(), new_id]);
+                }
+                _ => return Err(invalid()),
+            }
+        }
         "correct" if !pending && !trip && m["confirmation"] == "confirmed" => {
             let new_id = uid(db)?;
             let body = string(r, "body")?;
@@ -414,13 +528,7 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
     Ok((ids, result, inverse))
 }
 
-pub fn run(
-    db: &Connection,
-    r: &V,
-    scope_id: &str,
-    caller: &str,
-    auto: Option<&str>,
-) -> R<V> {
+pub fn run(db: &Connection, r: &V, scope_id: &str, caller: &str, auto: Option<&str>) -> R<V> {
     let action = string(r, "action")?;
     let op = string(r, "op_id")?;
     if op.len() > 160 {

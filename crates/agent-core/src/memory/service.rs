@@ -6,6 +6,7 @@ use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
 mod origin;
 pub mod query;
+mod review;
 pub mod write;
 
 #[derive(Debug, serde::Serialize)]
@@ -82,7 +83,9 @@ pub fn sequence(db: &Connection, s: &str) -> rusqlite::Result<i64> {
 }
 
 pub fn execute_desktop(db: &mut Connection, r: &V) -> R<V> {
-    if r.get("context_origins").is_some() { return Err(invalid()); }
+    if r.get("context_origins").is_some() {
+        return Err(invalid());
+    }
     execute_bound(db, r, true)
 }
 
@@ -173,8 +176,8 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
             super::project(db, &mut v)?;
             Ok(v)
         }
-        "store" | "correct" | "reschedule" | "undo" | "reject" | "confirm" | "forget"
-        | "update_scope" => write::run(db, r, s, "desktop", None),
+        "resolve_review" | "store" | "correct" | "reschedule" | "undo" | "reject" | "confirm"
+        | "forget" | "update_scope" => write::run(db, r, s, "desktop", None),
         _ => Err(invalid()),
     }
 }

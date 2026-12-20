@@ -90,6 +90,12 @@ pub(super) fn inspect(db: &Connection, r: &V, s: &str) -> R<V> {
     };
     let mut rows = history(db, s, Some(id), before, n)?;
     let mut out = json!({"memory":m,"evidence":evidence(db,s,id,true)?});
+    if m["confirmation"] == "pending" && m["status"] == "active" {
+        if let Some(mut pair) = review::related(db, s, &m)? {
+            pair["evidence"] = json!(evidence(db, s, string(&pair["memory"], "id")?, true)?);
+            out["related"] = pair;
+        }
+    }
     if rows.len() > n as usize {
         rows.pop();
         out["next_before_seq"] = rows[n as usize - 1]["seq"].clone();
@@ -118,6 +124,10 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
         return Err(invalid());
     }
     let review = r["purpose"] == "review";
+    let pending_only = r["pending_only"] == true;
+    if pending_only && (!review || sources) {
+        return Err(invalid());
+    }
     let mut base = r.clone();
     let cursor = base.as_object_mut().ok_or_else(invalid)?.remove("cursor");
     let generation: i64 = if sources {
@@ -166,7 +176,7 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let fts = format!("\"{}\"", q.replace('"', "\"\""));
     let mut stmt=db.prepare("WITH candidates AS MATERIALIZED (
  SELECT m.id,m.title,m.body,m.kind,m.version,m.confirmation,m.semantic_key,m.updated_at,m.row_id
- FROM memories m WHERE scope_id=?1 AND (?9 IS NULL OR m.id IN (SELECT value FROM json_each(?9))) AND status='active' AND (confirmation='confirmed' OR (?2 AND confirmation='pending'))
+ FROM memories m WHERE scope_id=?1 AND (?9 IS NULL OR m.id IN (SELECT value FROM json_each(?9))) AND status='active' AND ((NOT ?10 AND confirmation='confirmed') OR (?2 AND confirmation='pending'))
  AND kind IN (SELECT value FROM json_each(?3)) AND EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id)
  ORDER BY updated_at DESC,id LIMIT ?4)
  SELECT id,title,body,kind,version,confirmation FROM candidates
@@ -186,10 +196,15 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
         long,
         fts,
         offset as i64,
-        ids
+        ids,
+        pending_only
     ])?;
     let mut hits = vec![];
     let mut out = json!({"snapshot_seq":seq,"passages":[],"truncated":false});
+    if review {
+        let count:i64=db.query_row("SELECT count(*) FROM memories m WHERE scope_id=? AND status='active' AND confirmation='pending' AND EXISTS(SELECT 1 FROM memory_evidence WHERE memory_id=m.id)",[s],|row|row.get(0))?;
+        out["pending_count"] = json!(count);
+    }
     let mut more_sources = false;
     let mut passages = vec![];
     if sources {
@@ -236,7 +251,7 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let mut more_memories = false;
     let memory_limit = n - passages.len();
     if target != "source" {
-        if short && db.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE scope_id=?1 AND status='active' AND (confirmation='confirmed' OR (?2 AND confirmation='pending')) AND kind IN (SELECT value FROM json_each(?3)) LIMIT 1 OFFSET 2000)",params![s,review,kinds.to_string()],|r|r.get::<_,bool>(0))? {out["truncated"]=json!(true);}
+        if short && db.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE scope_id=?1 AND status='active' AND ((NOT ?4 AND confirmation='confirmed') OR (?2 AND confirmation='pending')) AND kind IN (SELECT value FROM json_each(?3)) LIMIT 1 OFFSET 2000)",params![s,review,kinds.to_string(),pending_only],|r|r.get::<_,bool>(0))? {out["truncated"]=json!(true);}
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let m = record(db, s, &id)?;
@@ -270,6 +285,14 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
                 budget = budget.saturating_sub(1)
             }
             let mut hit = json!({"memory_id":id,"version":m["version"],"title":m["title"],"kind":m["kind"],"status":"active","confirmation":m["confirmation"],"citations":evidence(db,s,&id,false)?,"excerpt":""});
+            // Full provenance is available via inspect. Long evidence lists
+            // must not push an item beyond the review page byte budget.
+            if review && hit["citations"].as_array().is_some_and(|v| v.len() > 5) {
+                let citations = hit["citations"].as_array_mut().ok_or_else(invalid)?;
+                let count = citations.len();
+                citations.truncate(5);
+                hit["evidence_count"] = json!(count);
+            }
             hit["outbound"] = json!(super::outbound::eligible(db, s, &id).is_ok());
             let body = m["body"].as_str().ok_or_else(invalid)?;
             if hit.to_string().len() >= budget {

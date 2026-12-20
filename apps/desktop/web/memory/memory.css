@@ -152,6 +152,7 @@
 }
 
 .memory-tabs {
+  flex-wrap: wrap;
   display: flex;
   gap: 2px;
   padding: 0 2px 6px;
@@ -802,4 +803,39 @@
 }
 .passage-detail img {
   max-width: 100%;
+}
+
+.memory-comparison {
+  overflow-wrap: anywhere;
+}
+.memory-comparison textarea,
+.memory-comparison select {
+  display: block;
+  width: 100%;
+  margin: 6px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+.memory-comparison textarea {
+  resize: vertical;
+  min-height: 90px;
+}
+.memory-comparison small {
+  display: block;
+  color: var(--muted);
+  margin: 6px 0;
+}
+
+.memory-tabs .memory-count {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #f5ead9;
+  color: #78430f;
+  font-size: 11px;
 }
