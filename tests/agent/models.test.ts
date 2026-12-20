@@ -533,3 +533,56 @@ it("forwards noRecord to prepare_turn, suppresses extractionId, and marks the sa
   expect(turn.extractionId).toBeUndefined();
   expect(state().memories).toHaveLength(0);
 });
+
+it("keeps the prepared memory and trip versions when the chat switches mid-stream", async () => {
+  await saveProfile(loadProfile("openai"), "");
+  const trip = {
+    source: { chat: 0, step: 2 },
+    version: 4,
+    confirmed: true,
+    routeOpen: true,
+    start: "2099-01-01",
+    end: "2099-01-02",
+    zone: "UTC",
+  };
+  useSession.setState({
+    memories: [
+      { id: "db", category: "decision", text: "Use SQLite", version: 3 },
+    ],
+    trip,
+  });
+  invoke
+    .mockResolvedValueOnce({ local: false })
+    .mockImplementationOnce(async () => {
+      state().start("other");
+      return "OK";
+    });
+  vi.stubGlobal("window", {});
+  try {
+    await submitModel([
+      { kind: "memory", id: "db", category: "decision", excerpt: "Use SQLite" },
+      { kind: "trip", start: trip.start, end: trip.end, zone: trip.zone },
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(
+    invoke.mock.calls.find(([name]) => name === "prepare_turn")?.[1].bindings
+      .references,
+  ).toEqual([
+    { id: "db", scope_id: "personal", version: 3 },
+    { id: "trip:0:2", scope_id: "personal", version: 4 },
+  ]);
+  expect(
+    state().chats.find((c) => c.id === 0)?.turns[0]?.context?.sent,
+  ).toEqual([
+    {
+      kind: "memory",
+      id: "db",
+      category: "decision",
+      scopeId: "personal",
+      version: 3,
+    },
+    { kind: "trip", id: "trip:0:2", scopeId: "personal", version: 4 },
+  ]);
+});

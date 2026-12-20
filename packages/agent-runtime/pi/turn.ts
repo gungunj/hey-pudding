@@ -14,7 +14,7 @@ import { recall } from "@agent-runtime/memory/recall";
 import { tripId } from "@agent-runtime/memory/memory";
 import { isDesktop } from "@agent-runtime/ipc";
 import { useProjection, syncMemory } from "@agent-runtime/memory/projection";
-import { scopeOf, useSession } from "@desktop/chat/session";
+import { scopeOf, useSession, type TurnSentRef } from "@desktop/chat/session";
 
 import {
   matchMemories,
@@ -86,6 +86,7 @@ export async function submitModel(
   const controller = new AbortController();
   const { signal } = controller;
   let references: Reference[] = [];
+  let sent: TurnSentRef[] = [];
   let localRelated: {
     id: string;
     scopeId: string;
@@ -185,12 +186,44 @@ export async function submitModel(
     async request(input, delta) {
       const live = useSession.getState();
       const prefs = useProjection.getState();
+      if (live.selected !== active.id) throw "referenceError";
+      // The persisted audit and the native authorization must use one snapshot.
+      sent = references.map((r) => {
+        if (r.kind === "wiki") {
+          return {
+            kind: "wiki" as const,
+            title: r.title,
+            version: r.version,
+            ...(r.sources ? { sources: [...r.sources] } : {}),
+          };
+        }
+        if (r.kind === "trip") {
+          if (!live.trip || (native && !live.trip.version)) throw "referenceError";
+          return {
+            kind: "trip" as const,
+            id: tripId(live.trip.source),
+            scopeId: scope_id,
+            version: live.trip.version ?? 1,
+          };
+        }
+        const m =
+          live.memories.find((item) => item.id === r.id) ??
+          prefs.preferences?.find((item) => item.id === r.id);
+        if (!m || (native && !m.version)) throw "referenceError";
+        return {
+          kind: "memory" as const,
+          id: r.id,
+          scopeId: m.personal ? "personal" : scope_id,
+          category: r.category,
+          version: m.version ?? 1,
+        };
+      });
       const bindings = native
         ? {
             chat: active.id,
             scope_id,
             preferences: !!prefs.includePrefs,
-            references: references.map((r) => {
+            references: sent.map((r) => {
               if (r.kind === "wiki")
                 return {
                   page: r.title
@@ -200,20 +233,7 @@ export async function submitModel(
                     .replace(/\s+/g, " "),
                   sources: r.sources ?? [],
                 };
-              if (r.kind === "trip")
-                return {
-                  id: live.trip ? tripId(live.trip.source) : "trip:undefined:undefined",
-                  scope_id,
-                  version: live.trip?.version,
-                };
-              const m =
-                live.memories.find((m) => m.id === r.id) ??
-                prefs.preferences?.find((m) => m.id === r.id);
-              return {
-                scope_id: m?.personal ? "personal" : scope_id,
-                id: r.id,
-                version: m?.version,
-              };
+              return { id: r.id, scope_id: r.scopeId, version: r.version };
             }),
           }
         : undefined;
@@ -293,36 +313,6 @@ export async function submitModel(
   })
     .then((answer) => {
       if (!current(id)) return;
-      const live = useSession.getState();
-      const prefs = useProjection.getState();
-      const sent = references.map((r) => {
-        if (r.kind === "wiki") {
-          return {
-            kind: "wiki" as const,
-            title: r.title,
-            version: r.version,
-            ...(r.sources ? { sources: r.sources } : {}),
-          };
-        }
-        if (r.kind === "trip") {
-          return {
-            kind: "trip" as const,
-            id: live.trip ? tripId(live.trip.source) : "trip:undefined:undefined",
-            scopeId: scope_id,
-            version: live.trip?.version ?? 1,
-          };
-        }
-        const m =
-          live.memories.find((item) => item.id === r.id) ??
-          prefs.preferences?.find((item) => item.id === r.id);
-        return {
-          kind: "memory" as const,
-          id: r.id,
-          scopeId: m?.personal ? "personal" : scope_id,
-          category: r.category,
-          version: m?.version ?? 1,
-        };
-      });
       useSession.getState().complete(active.id, {
         question,
         answer,
@@ -330,10 +320,10 @@ export async function submitModel(
         ...(extractionId ? { extractionId } : {}),
         model: profile.model,
         lookupFailed: next.lookupFailed,
-        memoryIds: references
+        memoryIds: sent
           .filter((r) => r.kind === "memory")
           .map((r) => r.id),
-        references: references
+        references: sent
           .filter((r) => r.kind !== "memory")
           .map((r) =>
             r.kind === "trip"
