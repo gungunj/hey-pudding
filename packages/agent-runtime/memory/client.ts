@@ -51,6 +51,7 @@ export type Projection = {
   trip?: Trip;
   scope: Scope;
   snapshot_seq: number;
+  pending_count?: number;
 };
 export type Hit = {
   outbound: boolean;

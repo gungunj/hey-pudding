@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
   ChevronRight,
-  House,
   Network,
   NotebookPen,
   Plus,
-  ShieldCheck,
+  Search,
+  SquarePen,
 } from "lucide-react";
 import { Character, Pose, statusLabel } from "../companion/Character";
 import { useModel } from "@agent-runtime/pi/models";
@@ -15,12 +15,13 @@ import { chatTitle, type Chat } from "../chat/session";
 
 type SidebarProps = {
   paused: boolean;
-  current: "home" | "library" | "memory" | number;
+  current: "new" | "library" | "memory" | number;
   recent: Chat[];
-  home: () => void;
+  pendingCount: number;
   showLibrary: () => void;
+  showSearch: () => void;
   inspect: () => void;
-  showCapabilities: () => void;
+  openPending: () => void;
   newChat: () => void;
   resume: (id: number) => void;
   settings: ReactNode;
@@ -30,10 +31,11 @@ export function Sidebar({
   paused,
   current,
   recent,
-  home,
+  pendingCount,
   showLibrary,
+  showSearch,
   inspect,
-  showCapabilities,
+  openPending,
   newChat,
   resume,
   settings,
@@ -44,7 +46,7 @@ export function Sidebar({
   const run = useModel((s) => s.run);
   return (
     <aside id="workspace-sidebar">
-      <button className="brand" onClick={home}>
+      <button className="brand" onClick={newChat}>
         <Character />
         <span>
           Pudding
@@ -53,9 +55,17 @@ export function Sidebar({
           </small>
         </span>
       </button>
-      <button className={current === "home" ? "active" : ""} onClick={home}>
-        <House />
-        {t("home")}
+      <button
+        className={current === "new" ? "active" : ""}
+        aria-current={current === "new" ? "page" : undefined}
+        onClick={newChat}
+      >
+        <SquarePen />
+        {t("newChat")}
+      </button>
+      <button onClick={showSearch}>
+        <Search />
+        {t("search")}
       </button>
       <button
         onClick={showLibrary}
@@ -65,18 +75,26 @@ export function Sidebar({
         <NotebookPen />
         {t("library")}
       </button>
-      <button
-        onClick={inspect}
-        className={current === "memory" ? "active" : ""}
-        aria-current={current === "memory" ? "page" : undefined}
-      >
-        <Network />
-        {t("memory")}
-      </button>
-      <button onClick={showCapabilities}>
-        <ShieldCheck />
-        {t("capabilities")}
-      </button>
+      <div className="sidebar-memory-row">
+        <button
+          onClick={inspect}
+          className={current === "memory" ? "active" : ""}
+          aria-current={current === "memory" ? "page" : undefined}
+        >
+          <Network />
+          <span>{t("memory")}</span>
+        </button>
+        {pendingCount > 0 && (
+          <button
+            className="pending-badge"
+            aria-label={t("pendingBadgeLabel", { count: pendingCount })}
+            title={t("pendingBadgeLabel", { count: pendingCount })}
+            onClick={openPending}
+          >
+            {pendingCount > 99 ? "99+" : pendingCount}
+          </button>
+        )}
+      </div>
       <div className="group">
         <button
           aria-expanded={expanded}

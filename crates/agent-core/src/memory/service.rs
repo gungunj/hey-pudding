@@ -172,7 +172,12 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
             if s != selected(db)? {
                 return Err(unavailable());
             }
-            let mut v = json!({"scope":space,"snapshot_seq":sequence(db,s)?});
+            let pending_count: i64 = db.query_row(
+                "SELECT count(*) FROM memories m WHERE scope_id=? AND status='active' AND confirmation='pending' AND EXISTS(SELECT 1 FROM memory_evidence WHERE memory_id=m.id)",
+                [s],
+                |row| row.get(0),
+            )?;
+            let mut v = json!({"scope":space,"snapshot_seq":sequence(db,s)?,"pending_count":pending_count});
             super::project(db, &mut v)?;
             Ok(v)
         }
