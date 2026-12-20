@@ -287,82 +287,40 @@ pub(super) fn turn_context(db: &Connection, r: &V, s: &str) -> R<V> {
     let sent_memories = read_list("sent_memories")?;
     let local_memories = read_list("local_memories")?;
 
+    // Evidence can be reused across turns. Bind undo to the original receipt,
+    // never to the most recent edit of the same memory.
     let mut stmt = db.prepare(
-        "SELECT DISTINCT m.id
-         FROM memories m
-         JOIN memory_evidence v ON v.memory_id = m.id
-         JOIN memory_sources src ON src.id = v.source_id
-         LEFT JOIN memory_events e ON e.memory_id = m.id
-         WHERE m.scope_id = ?1
-           AND m.status IN ('active', 'superseded')
-           AND m.confirmation != 'rejected'
-           AND (
-             (src.kind = 'turn' AND src.scope_id = ?1 AND src.chat = ?2 AND src.step = ?3 AND src.state = 'active')
-             OR (m.semantic_key = 'trip' AND e.asked_at + 1 = ?3 AND src.kind = 'turn' AND src.chat = ?2 AND src.state = 'active')
-           )
-         ORDER BY m.row_id DESC
-         LIMIT 50",
+        "SELECT m.id, log.seq, log.versions, log.inverse IS NOT NULL, log.action,
+                json_extract(log.result,'$.outcome')
+         FROM memory_changes log
+         JOIN memories m ON m.id=json_extract(log.result,'$.memory_id') AND m.scope_id=log.scope_id
+         JOIN chats c ON c.id=?2 AND c.scope_id=log.scope_id
+         JOIN turns t ON t.chat=c.id AND t.step=?3
+         WHERE log.scope_id=?1 AND json_extract(log.result,'$.turn_key')=?4
+           AND coalesce(json_extract(t.body,'$.noRecord'),0)=0
+           AND m.status IN ('active','superseded') AND m.confirmation!='rejected'
+         ORDER BY log.seq DESC LIMIT 50",
     )?;
-    let ids: Vec<String> = stmt
-        .query_map(params![s, chat, step], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut rows = stmt.query(params![s, chat, step, format!("{chat}:{step}")])?;
     let mut changes = vec![];
-    for id in ids {
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
         let m = record(db, s, &id)?;
-        if m["status"] == "forgotten" {
-            continue;
-        }
-        let earliest_turn: Option<(i64, i64)> = db
-            .query_row(
-                "SELECT src.chat, src.step FROM memory_evidence v
-                 JOIN memory_sources src ON src.id = v.source_id
-                 WHERE v.memory_id = ? AND src.state = 'active'
-                 ORDER BY v.rowid LIMIT 1",
-                [&id],
-                |row| match (row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?) {
-                    (Some(c), Some(st)) => Ok(Some((c, st))),
-                    _ => Ok(None),
-                },
-            )
-            .optional()?
-            .flatten();
-        let evidence_count: i64 = db.query_row(
-            "SELECT count(*) FROM memory_evidence WHERE memory_id = ?",
-            [&id],
-            |row| row.get(0),
-        )?;
+        let versions = decode(row.get(2)?)?;
+        let action: String = row.get(4)?;
+        let outcome: Option<String> = row.get(5)?;
         let change_kind = if m["confirmation"] == "pending" && m["status"] == "active" {
             "pending"
-        } else if m["confirmation"] == "confirmed"
-            && m["version"] == 1
-            && earliest_turn == Some((chat, step))
-            && evidence_count <= 4
-        {
+        } else if action == "store" && outcome.as_deref() != Some("evidence_added") {
             "created"
         } else {
             "updated"
         };
-        let undo: Option<(i64, String)> = db
-            .query_row(
-                "SELECT seq, versions FROM memory_changes
-                 WHERE scope_id = ?1 AND inverse IS NOT NULL
-                   AND ?2 IN (SELECT value FROM json_each(affected_ids))
-                 ORDER BY seq DESC LIMIT 1",
-                params![s, id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let (undo_seq, undo_versions) = match undo {
-            Some((seq, vers)) => {
-                let decoded = decode(vers)?;
-                if decoded.get(&id).and_then(V::as_i64) == m["version"].as_i64() {
-                    (json!(seq), decoded)
-                } else {
-                    (V::Null, V::Null)
-                }
-            }
-            None => (V::Null, V::Null),
-        };
+        let can_undo = row.get::<_, bool>(3)?
+            && m["status"] == "active"
+            && versions.get(&id) == m.get("version");
+        let undo_seq = can_undo.then_some(row.get::<_, i64>(1)?);
+        let undo_versions = can_undo.then_some(versions);
         changes.push(json!({
             "id": id,
             "scope_id": s,
@@ -374,7 +332,7 @@ pub(super) fn turn_context(db: &Connection, r: &V, s: &str) -> R<V> {
             "confirmation": m["confirmation"],
             "status": m["status"],
             "event": m["event"],
-            "source": earliest_turn.map(|(c, st)| json!({"chat": c, "step": st})),
+            "source": {"chat": chat, "step": step},
             "undo_seq": undo_seq,
             "undo_versions": undo_versions
         }));

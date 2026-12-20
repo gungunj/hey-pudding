@@ -14,33 +14,21 @@ export function isExplicitlyCited(
     | { kind: "memory"; title?: string; body?: string; dates?: string }
     | { kind: "trip"; dates?: string },
 ): boolean {
-  const text = answer.trim();
-  if (!text) return false;
-  const lower = text.toLowerCase();
-  if (item.kind === "wiki") {
-    const title = item.title.trim();
-    if (!title) return false;
+  const lower = answer.toLowerCase();
+  const labels =
+    item.kind === "wiki"
+      ? [item.title]
+      : item.kind === "trip"
+        ? [item.dates]
+        : [item.title, item.body, item.dates];
+  return labels.some((value) => {
+    const label = value?.trim().toLowerCase();
+    if (!label) return false;
     return (
-      lower.includes(`[[${title.toLowerCase()}]]`) ||
-      lower.includes(`《${title.toLowerCase()}》`) ||
-      lower.includes(title.toLowerCase())
+      lower.includes(`[[${label}]]`) ||
+      (item.kind === "wiki" && lower.includes(`《${label}》`))
     );
-  }
-  if (item.kind === "trip") {
-    if (!item.dates) return false;
-    const parts = item.dates.split(/\s*[–—]\s*|\s+-\s+/).filter(Boolean);
-    return parts.some((p) => p.length >= 8 && text.includes(p));
-  }
-  if (item.dates && text.includes(item.dates)) return true;
-  if (item.title) {
-    const clean = item.title.trim().toLowerCase();
-    if (clean.length >= 2 && lower.includes(clean)) return true;
-  }
-  if (item.body) {
-    const clean = item.body.trim().toLowerCase();
-    if (clean.length >= 4 && lower.includes(clean)) return true;
-  }
-  return false;
+  });
 }
 
 export function formatEventDates(
@@ -142,7 +130,12 @@ export function resolvePreviewTurnContext(
       : [
           ...(turn.memoryIds ?? []).map((id) => ({ id, version: undefined })),
           ...(turn.context?.localBasis?.trip
-            ? [{ id: turn.context.localBasis.trip.id, version: turn.context.localBasis.trip.version }]
+            ? [
+                {
+                  id: turn.context.localBasis.trip.id,
+                  version: turn.context.localBasis.trip.version,
+                },
+              ]
             : []),
         ]
     : (turn.context?.localRelated ?? []).map((m) => ({
@@ -165,20 +158,20 @@ export function resolvePreviewTurnContext(
       source: m.source ?? null,
     }));
 
-  if (
-    trip?.confirmed &&
-    trip.source.chat === chatId &&
-    (trip.source.step === step || (trip.askedAt ?? trip.source.step) + 1 === step)
-  ) {
+  if (trip && turn.context?.tripChangeId === tripId(trip.source)) {
     changes.unshift({
       id: tripId(trip.source),
       scope_id: scopeId,
-      change_kind: trip.source.step === step ? "created" : "updated",
+      change_kind: !trip.confirmed
+        ? "pending"
+        : trip.source.chat === chatId && trip.source.step === step
+          ? "created"
+          : "updated",
       kind: "event",
       title: "",
       body: "",
       version: trip.version ?? 1,
-      confirmation: "confirmed",
+      confirmation: trip.confirmed ? "confirmed" : "pending",
       status: "active",
       event: {
         start_date: trip.start,
@@ -186,14 +179,14 @@ export function resolvePreviewTurnContext(
         zone: trip.zone,
         route_open: trip.routeOpen,
       },
-      source: trip.source,
+      source: { chat: chatId, step },
     });
   }
 
   return {
     sent_memories: sentIds.map((r) => mapMemory(r.id, r.version)),
     local_memories: localIds.map((r) => mapMemory(r.id, r.version)),
-    changes,
+    changes: turn.noRecord ? [] : changes,
   };
 }
 
@@ -205,7 +198,9 @@ export function sentCounts(turn: Turn): {
 } {
   if (turn.local) return { memories: 0, wiki: 0, trip: 0, total: 0 };
   if (turn.context?.sent) {
-    const memories = turn.context.sent.filter((r) => r.kind === "memory").length;
+    const memories = turn.context.sent.filter(
+      (r) => r.kind === "memory",
+    ).length;
     const wiki = turn.context.sent.filter((r) => r.kind === "wiki").length;
     const trip = turn.context.sent.filter((r) => r.kind === "trip").length;
     return { memories, wiki, trip, total: memories + wiki + trip };

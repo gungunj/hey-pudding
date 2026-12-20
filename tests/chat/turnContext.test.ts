@@ -3,11 +3,8 @@ import { expect, it, vi } from "vitest";
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 vi.stubGlobal("navigator", { language: "en" });
 
-const {
-  isExplicitlyCited,
-  resolvePreviewTurnContext,
-  sentCounts,
-} = await import("@desktop/chat/turnContext");
+const { isExplicitlyCited, resolvePreviewTurnContext, sentCounts } =
+  await import("@desktop/chat/turnContext");
 
 it("detects explicit citations conservatively and rejects unreferenced sources", () => {
   expect(
@@ -27,7 +24,13 @@ it("detects explicit citations conservatively and rejects unreferenced sources",
       kind: "trip",
       dates: "2099-05-01 – 2099-05-03",
     }),
-  ).toBe(true);
+  ).toBe(false);
+  expect(
+    isExplicitlyCited("建议使用 React", { kind: "wiki", title: "React" }),
+  ).toBe(false);
+  const memory = { kind: "memory" as const, title: "DB", body: "Use SQLite" };
+  expect(isExplicitlyCited("DB: Use SQLite", memory)).toBe(false);
+  expect(isExplicitlyCited("See [[DB]]", memory)).toBe(true);
   expect(
     isExplicitlyCited("普通闲聊", {
       kind: "memory",
@@ -150,4 +153,44 @@ it("separates sent, local, forgotten and drifted version items in preview contex
     id: "local-1",
     change_kind: "created",
   });
+});
+
+it("attributes trip changes only to recorded writes, never the next reply by position", () => {
+  const trip = {
+    source: { chat: 0, step: 0 },
+    askedAt: 0,
+    confirmed: true,
+    routeOpen: true,
+    start: "2099-01-01",
+    end: "2099-01-02",
+    zone: "UTC",
+  };
+  const reply = { question: "Other topic", answer: "ok", local: true };
+  for (const noRecord of [false, true]) {
+    expect(
+      resolvePreviewTurnContext(
+        { ...reply, noRecord },
+        0,
+        1,
+        [],
+        trip,
+        "personal",
+      ).changes,
+    ).toEqual([]);
+  }
+  const update = { ...reply, context: { tripChangeId: "trip:0:0" } };
+  expect(
+    resolvePreviewTurnContext(update, 0, 3, [], trip, "personal").changes[0]
+      .change_kind,
+  ).toBe("updated");
+  expect(
+    resolvePreviewTurnContext(
+      { ...update, noRecord: true },
+      0,
+      3,
+      [],
+      trip,
+      "personal",
+    ).changes,
+  ).toEqual([]);
 });

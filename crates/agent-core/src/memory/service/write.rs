@@ -194,7 +194,7 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
                 "UPDATE memories SET status='expired',version=version+1 WHERE id=?",
                 [&id],
             )?;
-            super::logged(db, s, "expired", &id, V::Null)?;
+            super::logged(db, s, "expired", &id, V::Null, None)?;
             continue;
         }
         let same_event = ["due_date", "zone", "start_date", "end_date"]
@@ -554,7 +554,7 @@ pub fn run(db: &Connection, r: &V, scope_id: &str, caller: &str, auto: Option<&s
         return enrich(db, &s, action, v);
     }
     let mut s = scope_id.to_owned();
-    let (ids, result, inverse) = match action {
+    let (ids, mut result, inverse) = match action {
         "create_scope" => {
             s = uid(db)?;
             db.execute("INSERT INTO memory_scopes(id,kind,label,visibility,salt) VALUES(?,'project',?,?,hex(randomblob(32)))",params![s,string(r,"label")?,visibility(r)?])?;
@@ -594,6 +594,10 @@ pub fn run(db: &Connection, r: &V, scope_id: &str, caller: &str, auto: Option<&s
         "undo" => undo(db, &s, r)?,
         _ => edit(db, &s, r, action)?,
     };
+    // Only the primary origin owns a write. Context evidence can belong to older turns.
+    if action == "store" && r["origin"]["kind"] == "turn" && !inverse.is_null() {
+        result["turn_key"] = r["origin"]["native_key"].clone();
+    }
     log(
         db,
         &s,

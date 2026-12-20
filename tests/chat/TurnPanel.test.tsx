@@ -153,3 +153,38 @@ it("shows nothingSentToModel for local-only replies", () => {
   expect(html).toContain("localAnswerBasis");
   expect(html).toContain("SQLite");
 });
+
+it("disables undo without an exact change receipt instead of offering deletion", () => {
+  Object.assign(mockSessionState, {
+    chats: [
+      {
+        id: 0,
+        draft: "",
+        turns: [{ question: "DB?", answer: "SQLite", created: 1 }],
+      },
+    ],
+    selected: 0,
+    memories: [
+      {
+        id: "db",
+        category: "decision",
+        text: "SQLite",
+        version: 2,
+        source: { chat: 0, step: 0 },
+      },
+    ],
+    trip: undefined,
+  });
+  const html = renderToStaticMarkup(
+    <TurnPanel
+      point={{ chat: 0, step: 0, created: 1 }}
+      close={() => {}}
+      jump={() => {}}
+      inspect={() => {}}
+      openMemory={() => {}}
+      edit={() => {}}
+      editing={false}
+    />,
+  );
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="undoCapture"/);
+});

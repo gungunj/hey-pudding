@@ -245,6 +245,7 @@ pub fn apply(
                 if old.as_ref().map(|v| v.0) != version {
                     return Err(INVALID);
                 }
+                let mut turn_key = None;
                 if confirmed && old.as_ref().is_none_or(|v| v.1 != "confirmed") {
                     let reply = asked_at
                         .unwrap_or(source.step)
@@ -260,6 +261,7 @@ pub fn apply(
                             return Err(INVALID);
                         }
                     }
+                    turn_key = Some(format!("{}:{reply}", source.chat));
                     if !added.contains(&(source.chat.into(), reply.into()))
                         || turn_is_no_record(db, source.chat, reply)?
                         || !valid_reply(&question(db, source.chat, reply)?)
@@ -276,12 +278,29 @@ pub fn apply(
                     if !added.contains(&(source.chat.into(), source.step.into())) {
                         return Err(INVALID);
                     }
+                    turn_key = Some(format!("{}:{}", source.chat, source.step));
                     db.execute("UPDATE memories SET status='withdrawn',version=version+1 WHERE scope_id=? AND semantic_key='trip' AND status='active'",[&scope])?;
                     db.execute("INSERT INTO memories(id,scope_id,kind,semantic_key,title,body,assertion_type,confirmation,created_at,updated_at)
                     VALUES(?,?,'event','trip','',?,'user_stated',?,?,?)",params![id,scope,body,confirmation,now,now])?;
                     evidence(db, &scope, &id, &source, &body)?;
                 } else {
                     db.execute("UPDATE memories SET confirmation=?,updated_at=?,version=version+1 WHERE id=?",params![confirmation,now,id])?;
+                }
+                // A manual edit has no chat turn. Only a new local reply can claim an update.
+                if turn_key.is_none() {
+                    for &(chat, step) in added {
+                        let linked: bool = db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM turns t JOIN chats c ON c.id=t.chat
+                             WHERE t.chat=? AND t.step=? AND c.scope_id=?
+                             AND json_extract(t.body,'$.local')=1
+                             AND coalesce(json_extract(t.body,'$.noRecord'),0)=0
+                             AND json_extract(t.body,'$.context.tripChangeId')=?)",
+                            params![chat, step, scope, id], |r| r.get(0),
+                        )?;
+                        if linked && turn_key.replace(format!("{chat}:{step}")).is_some() {
+                            return Err(INVALID);
+                        }
+                    }
                 }
                 service::logged(
                     db,
@@ -301,6 +320,7 @@ pub fn apply(
                         }
                         Some(event) => json!({"event":event,"trip":true}),
                     },
+                    turn_key,
                 )
                 .map_err(|_| INVALID)?;
                 db.execute("INSERT INTO memory_events(memory_id,start_date,end_date,zone,route_open,asked_at) VALUES(?,?,?,?,?,?)

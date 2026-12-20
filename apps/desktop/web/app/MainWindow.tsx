@@ -19,7 +19,7 @@ import type { Reference } from "@agent-runtime/context/references";
 import { TurnPanel } from "../chat/TurnPanel";
 import { Review } from "../memory/Review";
 import { RecallStrip } from "../memory/RecallStrip";
-import { spaceLabel } from "@agent-runtime/memory/memory";
+import { spaceLabel, tripId } from "@agent-runtime/memory/memory";
 import { MemoryDialog as PreviewMemory } from "../memory/MemoryDialog";
 import { wikiEnabled } from "../knowledge/wikiPolicy";
 import { CaptureBar, CaptureTray, MemoryNoticeBar } from "./CaptureBanner";
@@ -31,7 +31,7 @@ import {
 } from "../chat/openHint";
 import { sentCounts } from "../chat/turnContext";
 import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
-import { request } from "@agent-runtime/memory/client";
+import { request, mutate, type TurnContextResponse } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
 import { stop, submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
@@ -71,7 +71,7 @@ export function MainWindow({
   onCapturing: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { chats, selected, select, start, remove, trip, memories, forget } =
+  const { chats, selected, select, start, remove, trip, memories } =
     useSession();
   const libraryControls =
     useRef<import("../knowledge/Library").LibraryControls>(null);
@@ -127,17 +127,40 @@ export function MainWindow({
   const { profile, run } = useModel();
   const memoryNotice = useMemoryNotice((s) => s.items);
   const clearMemoryNotice = useMemoryNotice((s) => s.clear);
-  async function undoMemoryNotice(items: typeof memoryNotice) {
-    clearMemoryNotice();
-    for (const item of items) {
-      await request("forget", {
-        scope_id: item.scopeId,
-        op_id: `undo-notice-${crypto.randomUUID()}`,
-        memory_id: item.id,
-        expected_version: item.version,
-      }).catch(() => {});
+  async function undoMemoryNotice(
+    items: Pick<
+      (typeof memoryNotice)[number],
+      "id" | "scopeId" | "chat" | "step" | "version"
+    >[],
+  ) {
+    const first = items[0];
+    if (!first || !native || first.chat !== selected) return;
+    try {
+      const { changes } = await request<TurnContextResponse>("turn_context", {
+        scope_id: first.scopeId,
+        chat: first.chat,
+        step: first.step,
+      });
+      for (const item of items) {
+        const change = changes.find(
+          (c) => c.id === item.id && c.version === item.version,
+        );
+        if (!change?.undo_seq || !change.undo_versions)
+          throw Error("undoConflict");
+        await mutate("undo", {
+          scope_id: item.scopeId,
+          target_seq: change.undo_seq,
+          expected_versions: change.undo_versions,
+        });
+      }
+      if (useMemoryNotice.getState().items === items) clearMemoryNotice();
+    } catch {
+      if (useSession.getState().selected === first.chat) {
+        setCaptureNotice({ error: "claimProblem" });
+      }
+    } finally {
+      void syncMemory(true).catch(() => {});
     }
-    void syncMemory(true).catch(() => {});
   }
   const [refs, setRefs] = useState<Reference[]>();
   const [noRecordByChat, setNoRecordByChat] = useState<Record<number, boolean>>(
@@ -145,17 +168,10 @@ export function MainWindow({
   );
   const noRecord = !!noRecordByChat[active.id];
   const prevTurnCounts = useRef<Record<number, number>>({});
-  const prevSpaceId = useRef<string | undefined>(undefined);
   useEffect(() => setRefs(undefined), [selected, profile]);
   useEffect(() => {
     setPoint(undefined);
   }, [selected, space?.id]);
-  useEffect(() => {
-    if (prevSpaceId.current !== undefined && prevSpaceId.current !== space?.id) {
-      clearMemoryNotice();
-    }
-    prevSpaceId.current = space?.id;
-  }, [space?.id]);
   useEffect(() => {
     const prev = prevTurnCounts.current[active.id];
     const next = active.turns.length;
@@ -550,8 +566,16 @@ export function MainWindow({
                                     </button>
                                     <button
                                       className="memory-notice-act"
-                                      disabled={!!disk.error}
-                                      onClick={() => forget(m.id)}
+                                      disabled={
+                                        !native || !!disk.error || !!run || m.version !== 1
+                                      }
+                                      onClick={() => void undoMemoryNotice([{
+                                        id: m.id,
+                                        chat: active.id,
+                                        step: i,
+                                        scopeId: active.scope ?? "personal",
+                                        version: 1,
+                                      }])}
                                     >
                                       {t("undoCapture")}
                                     </button>
@@ -573,8 +597,7 @@ export function MainWindow({
                               />
                             )}
                             {trip?.confirmed &&
-                              trip.source.chat === active.id &&
-                              (trip.askedAt ?? trip.source.step) + 1 === i && (
+                              turn.context?.tripChangeId === tripId(trip.source) && (
                                 <button className="source" onClick={inspect}>
                                   <Map />
                                   {t("reviewTrip")}

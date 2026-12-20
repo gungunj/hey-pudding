@@ -191,7 +191,14 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
 pub(super) fn automatic(db: &Connection, s: &str, r: &V, id: &str) -> R<V> {
     write::run(db, r, s, "rule", Some(id))
 }
-pub(super) fn logged(db: &Connection, s: &str, action: &str, id: &str, inverse: V) -> R<()> {
+pub(super) fn logged(
+    db: &Connection,
+    s: &str,
+    action: &str,
+    id: &str,
+    inverse: V,
+    turn_key: Option<String>,
+) -> R<()> {
     write::log(
         db,
         s,
@@ -200,7 +207,7 @@ pub(super) fn logged(db: &Connection, s: &str, action: &str, id: &str, inverse: 
         "",
         action,
         &[id],
-        json!({"memory_id":id}),
+        json!({"memory_id":id,"turn_key":turn_key}),
         inverse,
     )?;
     Ok(())
@@ -243,7 +250,7 @@ pub fn expire(db: &Connection, s: &str) -> rusqlite::Result<()> {
             params![now(), id],
         )?;
         db.execute("UPDATE memory_changes SET inverse=NULL WHERE scope_id=? AND ? IN (SELECT value FROM json_each(affected_ids))",params![s,id])?;
-        logged(db, s, "expired", &id, V::Null).map_err(|_| super::INVALID)?;
+        logged(db, s, "expired", &id, V::Null, None).map_err(|_| super::INVALID)?;
     }
     Ok(())
 }

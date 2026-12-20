@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   conversation,
+  tripId,
   day,
   validDates,
   type Source,
@@ -53,6 +54,7 @@ export type TurnLocalMemoryRef = {
 };
 
 export type TurnContextMeta = {
+  tripChangeId?: string;
   sent?: TurnSentRef[];
   localBasis?: {
     memories?: TurnLocalMemoryRef[];
@@ -240,6 +242,9 @@ export const useSession = create<Session>((set, get) => ({
         ...(noRecord ? { noRecord: true } : {}),
         source: reply.source,
         context: {
+          ...(!noRecord && reply.trip && reply.trip !== trip
+            ? { tripChangeId: tripId(reply.trip.source) }
+            : {}),
           localBasis: {
             ...(tripBasis ? { trip: tripBasis } : {}),
             ...(reply.source ? { source: reply.source } : {}),

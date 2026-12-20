@@ -83,3 +83,29 @@ it("skips rule extraction and trip recording on noRecord turns while keeping cha
   expect(last.local).toBe(true);
   expect(last.noRecord).toBe(true);
 });
+
+it("marks the actual trip confirmation and leaves read-only recall unmarked", () => {
+  useSession.setState({
+    chats: [
+      {
+        id: 0,
+        draft: "yes",
+        turns: [{ question: "Trip", answer: "Confirm?" }],
+      },
+    ],
+    trip: {
+      source: { chat: 0, step: 0 },
+      askedAt: 0,
+      confirmed: false,
+      routeOpen: true,
+      start: "2099-01-01",
+      end: "2099-01-02",
+      zone: "UTC",
+    },
+  });
+  expect(state().respondLocally()).toBe(true);
+  expect(state().chats[0].turns[1].context?.tripChangeId).toBe("trip:0:0");
+  state().edit("When is the trip?");
+  expect(state().respondLocally(false, undefined, true)).toBe(true);
+  expect(state().chats[0].turns[2].context?.tripChangeId).toBeUndefined();
+});

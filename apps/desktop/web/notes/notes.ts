@@ -143,10 +143,7 @@ export function turnLinks(
     trip?.confirmed &&
     (matchesTrip(point) ||
       (original && matchesTrip(source)) ||
-      (turn.local &&
-        point.chat === trip.source.chat &&
-        trip.askedAt !== undefined &&
-        point.step === trip.askedAt + 1));
+      turn.context?.tripChangeId === `trip:${trip.source.chat}:${trip.source.step}`);
   return {
     turn,
     original,

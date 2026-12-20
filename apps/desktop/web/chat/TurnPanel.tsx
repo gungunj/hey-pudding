@@ -235,7 +235,7 @@ function ChangeGroup({
                   </button>
                 )}
                 <button
-                  disabled={disabled || busy}
+                  disabled={disabled || busy || !item.undo_seq || !item.undo_versions}
                   onClick={() => onUndo(item)}
                   aria-label={t("undoCapture")}
                   title={t("undoCapture")}
@@ -272,7 +272,7 @@ export function TurnPanel({
   editing: boolean;
 }) {
   const { t } = useTranslation();
-  const { chats, trip, memories, forget } = useSession();
+  const { chats, trip, memories } = useSession();
   const scopeId = useSession(scopeOf);
   const diskError = useDisk((s) => s.error);
   const running = useModel((s) => !!s.run);
@@ -458,26 +458,15 @@ export function TurnPanel({
 
   async function handleUndo(item: TurnContextChange) {
     if (diskError || running || undoBusy) return;
-    if (!native) {
-      forget(item.id);
-      return;
-    }
+    if (!native || !item.undo_seq || !item.undo_versions) return;
     setUndoBusy(true);
     setUndoError(false);
     try {
-      if (item.undo_seq && item.undo_versions) {
-        await mutate("undo", {
-          scope_id: item.scope_id,
-          target_seq: item.undo_seq,
-          expected_versions: item.undo_versions,
-        });
-      } else {
-        await mutate("forget", {
-          scope_id: item.scope_id,
-          memory_id: item.id,
-          expected_version: item.version,
-        });
-      }
+      await mutate("undo", {
+        scope_id: item.scope_id,
+        target_seq: item.undo_seq,
+        expected_versions: item.undo_versions,
+      });
       await syncMemory(true);
       setReload((n) => n + 1);
     } catch {
@@ -614,6 +603,19 @@ export function TurnPanel({
               links.notes.length === 0 &&
               !links.trip && <small>{t("localViewHint")}</small>}
 
+            {links.trip &&
+              !turn.context?.tripChangeId && !turn.context?.localBasis?.trip && (
+                <button onClick={inspect}>
+                  <Map />
+                  <span>
+                    {t("tripEvent")}
+                    <small>
+                      {links.trip.start} – {links.trip.end}
+                    </small>
+                    {links.trip.routeOpen && <small>{t("openRoute")}</small>}
+                  </span>
+                </button>
+              )}
             <h3>{t("turnMemoryChanges")}</h3>
             {undoError && <p role="alert">{t("claimProblem")}</p>}
             {turn.noRecord && <small>{t("notRecordedTurn")}</small>}
@@ -621,8 +623,7 @@ export function TurnPanel({
               <small>{t("loadingRefs")}</small>
             ) : !createdChanges.length &&
               !updatedChanges.length &&
-              !pendingChanges.length &&
-              !links.trip ? (
+              !pendingChanges.length ? (
               <small>{t("noTurnMemoryChanges")}</small>
             ) : (
               <>
@@ -656,19 +657,6 @@ export function TurnPanel({
                   jump={jump}
                   onUndo={(item) => void handleUndo(item)}
                 />
-                {links.trip &&
-                  !data.changes.some((c) => c.event?.start_date) && (
-                    <button onClick={inspect}>
-                      <Map />
-                      <span>
-                        {t("tripEvent")}
-                        <small>
-                          {links.trip.start} – {links.trip.end}
-                        </small>
-                        {links.trip.routeOpen && <small>{t("openRoute")}</small>}
-                      </span>
-                    </button>
-                  )}
               </>
             )}
           </>
