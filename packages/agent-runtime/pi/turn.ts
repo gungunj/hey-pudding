@@ -86,6 +86,12 @@ export async function submitModel(
   const controller = new AbortController();
   const { signal } = controller;
   let references: Reference[] = [];
+  let localRelated: {
+    id: string;
+    scopeId: string;
+    category: string;
+    version?: number;
+  }[] = [];
   let next: Run = {
     id,
     chatId: active.id,
@@ -150,9 +156,23 @@ export async function submitModel(
         } catch {
           lookupFailed = true;
         }
+        const matched = native
+          ? await recall(lookup, false)
+          : matchMemories(lookup, useSession.getState().memories);
         const records = native
-          ? (await recall(lookup, false)).filter((m) => m.outbound).slice(0, 2)
-          : matchMemories(lookup, useSession.getState().memories).slice(0, 2);
+          ? matched.filter((m) => m.outbound).slice(0, 2)
+          : matched.slice(0, 2);
+        localRelated = native
+          ? matched
+              .filter((m) => !m.outbound)
+              .slice(0, 5)
+              .map((m) => ({
+                id: m.id,
+                scopeId: m.personal ? "personal" : scope_id,
+                category: m.category,
+                ...(m.version ? { version: m.version } : {}),
+              }))
+          : [];
         references.unshift(...records.map(memoryRef));
         const trip = tripMatch(query, useSession.getState().trip);
         if (trip) references.unshift(trip);
@@ -273,6 +293,36 @@ export async function submitModel(
   })
     .then((answer) => {
       if (!current(id)) return;
+      const live = useSession.getState();
+      const prefs = useProjection.getState();
+      const sent = references.map((r) => {
+        if (r.kind === "wiki") {
+          return {
+            kind: "wiki" as const,
+            title: r.title,
+            version: r.version,
+            ...(r.sources ? { sources: r.sources } : {}),
+          };
+        }
+        if (r.kind === "trip") {
+          return {
+            kind: "trip" as const,
+            id: live.trip ? tripId(live.trip.source) : "trip:undefined:undefined",
+            scopeId: scope_id,
+            version: live.trip?.version ?? 1,
+          };
+        }
+        const m =
+          live.memories.find((item) => item.id === r.id) ??
+          prefs.preferences?.find((item) => item.id === r.id);
+        return {
+          kind: "memory" as const,
+          id: r.id,
+          scopeId: m?.personal ? "personal" : scope_id,
+          category: r.category,
+          version: m?.version ?? 1,
+        };
+      });
       useSession.getState().complete(active.id, {
         question,
         answer,
@@ -295,6 +345,10 @@ export async function submitModel(
                   sources: r.sources,
                 },
           ),
+        context: {
+          sent,
+          ...(localRelated.length ? { localRelated } : {}),
+        },
       });
       useModel.setState({ run: undefined });
     })

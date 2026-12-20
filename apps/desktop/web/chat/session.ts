@@ -24,11 +24,50 @@ export function fixture(text: string) {
   return copy.reply;
 }
 
+export type TurnSentRef =
+  | {
+      kind: "memory";
+      id: string;
+      scopeId: string;
+      category: string;
+      version: number;
+    }
+  | {
+      kind: "trip";
+      id: string;
+      scopeId: string;
+      version: number;
+    }
+  | {
+      kind: "wiki";
+      title: string;
+      version: number | null;
+      sources?: string[];
+    };
+
+export type TurnLocalMemoryRef = {
+  id: string;
+  scopeId: string;
+  category: string;
+  version?: number;
+};
+
+export type TurnContextMeta = {
+  sent?: TurnSentRef[];
+  localBasis?: {
+    memories?: TurnLocalMemoryRef[];
+    trip?: { id: string; scopeId: string; version?: number };
+    source?: Source;
+  };
+  localRelated?: TurnLocalMemoryRef[];
+};
+
 export type Turn = {
   extractionId?: string;
   noRecord?: boolean;
   source?: Source;
   memoryIds?: string[];
+  context?: TurnContextMeta;
   local?: boolean;
   created?: number;
   question: string;
@@ -136,11 +175,22 @@ export const useSession = create<Session>((set, get) => ({
           true,
         ).slice(0, 5);
     if (matches.length) {
+      const scopeId = scopeOf({ chats, selected });
       complete(selected, {
         question,
         local: true,
         ...(noRecord ? { noRecord: true } : {}),
         memoryIds: matches.map((m) => m.id),
+        context: {
+          localBasis: {
+            memories: matches.map((m) => ({
+              id: m.id,
+              scopeId: m.personal ? "personal" : scopeId,
+              category: m.category,
+              ...(m.version ? { version: m.version } : {}),
+            })),
+          },
+        },
         answer: matches
           .map(
             (m) => "- " + describe(m).replace(/([\\`*_{}[\]()<>#|])/g, "\\$1"),
@@ -172,6 +222,15 @@ export const useSession = create<Session>((set, get) => ({
       }).formatRange(new Date(start), new Date(end));
       answer = answer.replace("{{dates}}", dates).replace("{{zone}}", zone);
     }
+    const scopeId = scopeOf({ chats, selected });
+    const tripBasis =
+      (reply.key === "recallRoute" || reply.key === "recallTrip") && trip
+        ? {
+            id: `trip:${trip.source.chat}:${trip.source.step}`,
+            scopeId,
+            ...(trip.version ? { version: trip.version } : {}),
+          }
+        : undefined;
     complete(
       selected,
       {
@@ -180,6 +239,12 @@ export const useSession = create<Session>((set, get) => ({
         local: true,
         ...(noRecord ? { noRecord: true } : {}),
         source: reply.source,
+        context: {
+          localBasis: {
+            ...(tripBasis ? { trip: tripBasis } : {}),
+            ...(reply.source ? { source: reply.source } : {}),
+          },
+        },
       },
       noRecord ? undefined : { trip: reply.trip },
     );

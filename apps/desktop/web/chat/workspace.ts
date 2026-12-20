@@ -257,7 +257,11 @@ export async function initialize() {
                   if (call && typeof call.then === "function") {
                     void call
                       .then((items) => {
-                        if (Array.isArray(items) && items.length > 0) {
+                        if (
+                          Array.isArray(items) &&
+                          items.length > 0 &&
+                          scopeOf(useSession.getState()) === change.scope
+                        ) {
                           useMemoryNotice
                             .getState()
                             .set(

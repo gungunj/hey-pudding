@@ -102,3 +102,60 @@ it("reloads the active project immediately if typing interrupts a projection", a
     vi.unstubAllGlobals();
   }
 });
+
+it("ignores late extraction notices after switching to another scope", async () => {
+  vi.resetModules();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  vi.stubGlobal("navigator", { language: "en" });
+  const { initialize } = await import("@desktop/chat/workspace");
+  const { useSession } = await import("@desktop/chat/session");
+  const { useMemoryNotice } = await import("@agent-runtime/memory/projection");
+  vi.stubGlobal("window", { addEventListener: vi.fn(), setInterval: vi.fn() });
+  vi.stubGlobal("document", { addEventListener: vi.fn() });
+  let finishExtract!: (items: unknown[]) => void;
+  try {
+    useMemoryNotice.getState().clear();
+    invoke.mockReset().mockImplementation((cmd: string) => {
+      if (cmd === "load_workspace") {
+        return Promise.resolve({ revision: 0, state: {}, chats: [] });
+      }
+      if (cmd === "memory_request") {
+        return Promise.resolve({
+          scope: { id: "personal" },
+          snapshot_seq: 0,
+          memories: [],
+        });
+      }
+      if (cmd === "extract_turn_memories") {
+        return new Promise((resolve) => {
+          finishExtract = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    await initialize();
+    const session = useSession.getState();
+    session.complete(0, {
+      question: "Remember this personal item",
+      answer: "ok",
+      model: "sample",
+      extractionId: "ext-1",
+    });
+    await vi.waitFor(() => expect(finishExtract).toBeDefined());
+    // Switch to another scope before the late extraction result arrives.
+    session.start("atlas");
+    finishExtract([
+      {
+        id: "m-personal",
+        kind: "decision",
+        title: "Personal secret",
+        body: "Personal secret",
+        version: 1,
+      },
+    ]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useMemoryNotice.getState().items).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

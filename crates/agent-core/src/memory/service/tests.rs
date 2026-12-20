@@ -634,3 +634,185 @@ fn review_preserves_the_selected_event_schedule() {
     assert_eq!(detail["memory"]["event"]["due_date"], "2099-04-01");
     assert_eq!(detail["memory"]["event"]["zone"], "Asia/Shanghai");
 }
+
+#[test]
+fn turn_context_resolves_versions_forgets_cleanly_guards_scopes_and_classifies_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut db = open(temp.path()).unwrap();
+    let atlas = call(
+        &mut db,
+        json!({"action":"create_scope","op_id":"scope-atlas","label":"Atlas","visibility":"private"}),
+    );
+    let atlas_id = atlas["scope"]["id"].as_str().unwrap().to_owned();
+    let pref = call(
+        &mut db,
+        json!({"action":"store","scope_id":"personal","op_id":"pref-1","kind":"preference","title":"Drive","body":"Usually drive"}),
+    );
+    let pref_id = pref["memory_id"].as_str().unwrap().to_owned();
+    let secret = call(
+        &mut db,
+        json!({"action":"store","scope_id":"personal","op_id":"sec-1","kind":"decision","title":"Secret","body":"Personal only secret"}),
+    );
+    let secret_id = secret["memory_id"].as_str().unwrap().to_owned();
+    let event = call(
+        &mut db,
+        json!({"action":"store","scope_id":"personal","op_id":"ev-1","kind":"event","title":"Trip","body":"Coastal weekend","event":{"due_date":"2099-06-01","zone":"Asia/Shanghai"}}),
+    );
+    let ev_id = event["memory_id"].as_str().unwrap().to_owned();
+
+    // Cross-scope guard: project scope can read personal preference, never personal decision.
+    let cross = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": atlas_id,
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [
+                {"id": pref_id, "scope_id": "personal", "version": 1},
+                {"id": secret_id, "scope_id": "personal", "version": 1}
+            ]
+        }),
+    );
+    assert_eq!(cross["sent_memories"][0]["status"], "current");
+    assert_eq!(cross["sent_memories"][0]["body"], "Usually drive");
+    assert_eq!(cross["sent_memories"][1]["status"], "unavailable");
+    assert!(cross["sent_memories"][1].get("body").is_none());
+
+    // Reschedule v1 -> v2 preserves historical v1 snapshot.
+    call(
+        &mut db,
+        json!({"action":"reschedule","scope_id":"personal","op_id":"rs-1","memory_id":ev_id,"expected_version":1,"event":{"due_date":"2099-06-08","zone":"Asia/Shanghai"}}),
+    );
+    let hist = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": "personal",
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [{"id": ev_id, "scope_id": "personal", "version": 1}]
+        }),
+    );
+    assert_eq!(hist["sent_memories"][0]["status"], "historical");
+    assert_eq!(hist["sent_memories"][0]["event"]["due_date"], "2099-06-01");
+
+    // Second reschedule clears ability to reconstruct v1 without snapshot -> unavailable with no body/event.
+    let rs2 = call(
+        &mut db,
+        json!({"action":"reschedule","scope_id":"personal","op_id":"rs-2","memory_id":ev_id,"expected_version":2,"event":{"due_date":"2099-06-15","zone":"Asia/Shanghai"}}),
+    );
+    db.execute(
+        "UPDATE memory_changes SET inverse=NULL WHERE seq=?",
+        [rs2["seq"].as_i64().unwrap() - 1],
+    )
+    .unwrap();
+    let unavail = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": "personal",
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [{"id": ev_id, "scope_id": "personal", "version": 1}]
+        }),
+    );
+    assert_eq!(unavail["sent_memories"][0]["status"], "unavailable");
+    assert!(unavail["sent_memories"][0].get("body").is_none());
+    assert!(unavail["sent_memories"][0].get("event").is_none());
+
+    // Correct marks old record superseded -> historical at original version.
+    call(
+        &mut db,
+        json!({"action":"correct","scope_id":"personal","op_id":"corr-1","memory_id":pref_id,"expected_version":1,"title":"Train","body":"Prefer high-speed rail"}),
+    );
+    let sup = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": "personal",
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [{"id": pref_id, "scope_id": "personal", "version": 1}]
+        }),
+    );
+    assert_eq!(sup["sent_memories"][0]["status"], "historical");
+    assert_eq!(sup["sent_memories"][0]["body"], "Usually drive");
+
+    // Created / pending classification and zero-leak forget on turn-linked memories.
+    db.execute("INSERT INTO chats(id,draft,scope_id) VALUES(0,'','personal')", [])
+        .unwrap();
+    let q0 = "We decided Atlas uses SQLite";
+    let t0 = json!({"question": q0, "answer": "ok", "created": 100}).to_string();
+    db.execute("INSERT INTO turns(chat,step,body) VALUES(0,0,?)", [&t0])
+        .unwrap();
+    let q1 = "We decided Atlas uses SQLite and Postgres";
+    let t1 = json!({"question": q1, "answer": "ok", "created": 200}).to_string();
+    db.execute("INSERT INTO turns(chat,step,body) VALUES(0,1,?)", [&t1])
+        .unwrap();
+    let rev0 = format!("{:x}", Sha256::digest(q0));
+    let rev1 = format!("{:x}", Sha256::digest(q1));
+    let created = call(
+        &mut db,
+        json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "t0-store",
+            "kind": "decision",
+            "title": "DB",
+            "body": q0,
+            "origin": {"kind":"turn","native_key":"0:0","revision":rev0,"locator":{"role":"user"}}
+        }),
+    );
+    let cid = created["memory_id"].as_str().unwrap().to_owned();
+    let pending = call(
+        &mut db,
+        json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "t1-store",
+            "context_origins": [],
+            "kind": "decision",
+            "title": "DB",
+            "body": q1,
+            "origin": {"kind":"turn","native_key":"0:1","revision":rev1,"locator":{"role":"user"}}
+        }),
+    );
+    assert_eq!(pending["confirmation"], "pending");
+
+    let c0 = call(
+        &mut db,
+        json!({"action":"turn_context","scope_id":"personal","chat":0,"step":0}),
+    );
+    assert_eq!(c0["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(c0["changes"][0]["change_kind"], "created");
+    assert!(c0["changes"][0]["undo_seq"].is_number());
+
+    let c1 = call(
+        &mut db,
+        json!({"action":"turn_context","scope_id":"personal","chat":0,"step":1}),
+    );
+    assert_eq!(c1["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(c1["changes"][0]["change_kind"], "pending");
+
+    // Forget removes memory from turn changes and returns zero content in sent_memories.
+    call(
+        &mut db,
+        json!({"action":"forget","scope_id":"personal","op_id":"fg-1","memory_id":cid,"expected_version":1}),
+    );
+    let after_forget = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": "personal",
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [{"id": cid, "scope_id": "personal", "version": 1}]
+        }),
+    );
+    assert_eq!(after_forget["changes"], json!([]));
+    assert_eq!(after_forget["sent_memories"][0]["status"], "forgotten");
+    assert!(after_forget["sent_memories"][0].get("body").is_none());
+    assert!(after_forget["sent_memories"][0].get("title").is_none());
+    assert!(after_forget["sent_memories"][0].get("event").is_none());
+}

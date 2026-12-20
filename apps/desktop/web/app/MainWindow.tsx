@@ -29,6 +29,7 @@ import {
   loadDismissedHints,
   pickOpenHint,
 } from "../chat/openHint";
+import { sentCounts } from "../chat/turnContext";
 import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
 import { request } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
@@ -144,7 +145,17 @@ export function MainWindow({
   );
   const noRecord = !!noRecordByChat[active.id];
   const prevTurnCounts = useRef<Record<number, number>>({});
+  const prevSpaceId = useRef<string | undefined>(undefined);
   useEffect(() => setRefs(undefined), [selected, profile]);
+  useEffect(() => {
+    setPoint(undefined);
+  }, [selected, space?.id]);
+  useEffect(() => {
+    if (prevSpaceId.current !== undefined && prevSpaceId.current !== space?.id) {
+      clearMemoryNotice();
+    }
+    prevSpaceId.current = space?.id;
+  }, [space?.id]);
   useEffect(() => {
     const prev = prevTurnCounts.current[active.id];
     const next = active.turns.length;
@@ -547,7 +558,7 @@ export function MainWindow({
                                   </div>
                                 </div>
                               ))}
-                            {!!turn.memoryIds?.length && (
+                            {!!turn.memoryIds?.length && turn.local && (
                               <RecallStrip
                                 items={turn.memoryIds
                                   .map(
@@ -579,19 +590,27 @@ export function MainWindow({
                             {turn.lookupFailed && (
                               <small role="status">{t("lookupFailed")}</small>
                             )}
-                            {!!turn.references?.length && (
-                              <small className="ref-trace">
-                                {t("attachedRefs")} ·{" "}
-                                {turn.references
-                                  .map((r) =>
-                                    r.kind === "trip"
-                                      ? t("tripRef")
-                                      : r.title +
-                                        (r.version ? " v" + r.version : ""),
-                                  )
-                                  .join(" · ")}
-                              </small>
-                            )}
+                            {(() => {
+                              const counts = sentCounts(turn);
+                              if (turn.local || counts.total === 0) return null;
+                              const parts: string[] = [];
+                              if (counts.memories > 0)
+                                parts.push(
+                                  t("sentMemoriesCount", {
+                                    count: counts.memories,
+                                  }),
+                                );
+                              if (counts.trip > 0) parts.push(t("tripRef"));
+                              if (counts.wiki > 0)
+                                parts.push(
+                                  t("sentWikiCount", { count: counts.wiki }),
+                                );
+                              return (
+                                <small className="ref-trace">
+                                  {t("attachedRefs")} · {parts.join(" · ")}
+                                </small>
+                              );
+                            })()}
                             <div className="turn-actions">
                               {!quick && (
                                 <button
@@ -714,7 +733,7 @@ export function MainWindow({
                 </section>
                 {point && !quick && point.chat === selected && (
                   <TurnPanel
-                    key={point.chat + "-" + point.step}
+                    key={`${point.chat}-${point.step}-${space?.id ?? ""}`}
                     point={point}
                     close={closePanel}
                     jump={jump}
