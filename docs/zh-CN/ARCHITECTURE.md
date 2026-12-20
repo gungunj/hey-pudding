@@ -26,7 +26,9 @@ React 管理设置、发送预览与流式展示。[上下文模块](../../crate
 
 [前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts) 先执行[本地检索](../../packages/agent-runtime/context/retrieval.ts)，再将流式请求交给 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)。桌面端通过 DesktopSecurityGate 核对聊天请求。
 
-[自动记忆提取](../../apps/desktop/native/src/memory_extract.rs)在工作区备份外以 `memory-grants/global` 保存全局[开关](../../apps/desktop/native/src/memory_extract/permission.rs)，默认开启，并保留旧的按服务关闭记录直到手动覆盖。Rust 将成功回合绑定到原模型、空间、会话和问题。切换当前模型不会取消进行中的提取；更换或删除密钥以及关闭开关会取消待处理任务并清空临时上下文。可用历史为同一会话中跨模型的最近最多 3 条用户提问，云端调用仍排除 `local_only` 空间与来源（不回填）。提取提示词会附带这些符合条件的历史轮次中已保存且未编辑的记忆，存储层会在同一空间内对正文相同或受控包含的原生提取结果跨 `decision`/`preference`（以及同日期 `event`）去重，并保留原始来源。发送、重试和写入前重新检查来源与授权；关闭开关无法收回已发出的内容。
+[自动记忆提取](../../apps/desktop/native/src/memory_extract.rs)在工作区备份外以 `memory-grants/global` 保存全局[开关](../../apps/desktop/native/src/memory_extract/permission.rs)，默认开启，并保留旧的按服务关闭记录直到手动覆盖。Rust 将成功回合绑定到原模型、空间、会话和问题。切换当前模型不会取消进行中的提取；更换或删除密钥以及关闭开关会取消待处理任务并清空临时上下文。可用历史为同一会话中跨模型的最近最多 3 条用户提问，云端调用仍排除 `local_only` 空间与来源（不回填）。提取提示词会附带这些符合条件的历史轮次中已保存且未编辑的记忆，同一空间内的原生提取只对忽略大小写和空白差异后正文相同、事件时间一致的记录自动去重，追加独立来源。发送、重试和写入前重新检查来源与授权；关闭开关无法收回已发出的内容。
+
+“记忆 → 待处理”按空间汇总本地规则、模型提取、同键冲突和 MCP 提议。服务端在分页前过滤待处理项，按空间计数。[本地比较](../../crates/agent-core/src/memory/service/review.rs)用正文包含、词语重合、否定、数字及日期变化提示可能的重复或冲突。待处理候选不参与常规召回。用户可编辑合并内容并选择日程、分别保留或忽略新记忆。处理时在事务内复核双方版本。合并保留双方证据及仅本地限制，支持撤销。分别保留时原记录继续持有唯一业务键。MCP 提议仍需用户确认。
 
 1. [Agent](../../crates/agent-core/src/context.rs) 组合[编译时嵌入的提示词](../../crates/agent-core/prompts/system.md)和历史问答。自动匹配或用户指定的行程与 Wiki 摘录作为用户消息中的数据传入，云端发送前再次核对引用是否有效。
 2. [执行控制器](../../apps/desktop/native/src/harness.rs) 保留目标地址与请求正文。点击发送授权本次消息和手选引用。自动检索命中后的云端预览 5 分钟后失效。密钥以明文存放在应用本地的 `credentials.json` 中，文件权限为 `0600`。发送时禁止重定向。

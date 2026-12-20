@@ -456,8 +456,10 @@ fn passages_backfill_v2_and_invalidate_edited_sources() {
         CREATE TABLE wiki_revisions(page TEXT,version INTEGER,body TEXT);",
     )
     .unwrap();
-    db.execute_batch(include_str!("../../migrations/001_schema.sql")).unwrap();
-    db.execute_batch(include_str!("../../migrations/002_service.sql")).unwrap();
+    db.execute_batch(include_str!("../../migrations/001_schema.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../../migrations/002_service.sql"))
+        .unwrap();
     db.execute(
         "INSERT INTO materials VALUES('doc','title','text',?)",
         [b"SQLite"],
@@ -521,4 +523,114 @@ fn passages_do_not_cross_the_preferences_exception_or_revocation() {
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn pending_review_merges_across_agents_with_version_checks_and_undo() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut db = open(temp.path()).unwrap();
+    let old = call(
+        &mut db,
+        json!({"action":"store","op_id":"coast","scope_id":"personal","kind":"decision","title":"Coast","body":"going to the coast","visibility":"local_only"}),
+    );
+    for i in 0..6 {
+        write::run(&db,&json!({"action":"store","op_id":format!("agent-{i}"),"client":"Test Agent","kind":"decision","body":format!("going to the coast for {i} days")}),"personal","mcp:synthetic",None).unwrap();
+    }
+    let mut query =
+        json!({"action":"fetch","purpose":"review","pending_only":true,"scope_id":"personal"});
+    let page = call(&mut db, query.clone());
+    assert_eq!(page["pending_count"], 6);
+    query["cursor"] = page["next_cursor"].clone();
+    assert_eq!(call(&mut db, query)["hits"].as_array().unwrap().len(), 1);
+    let id = &page["hits"][0]["memory_id"];
+    let pair = inspect(&mut db, id);
+    assert_eq!(pair["related"]["memory"]["id"], old["memory_id"]);
+    assert_eq!(pair["evidence"][0]["native_key"], "Test Agent");
+    let mut merge = json!({"action":"resolve_review","op_id":"merge","scope_id":"personal","memory_id":id,"expected_version":1,"related_id":old["memory_id"],"related_version":2,"choice":"merge","body":pair["memory"]["body"]});
+    assert_eq!(
+        execute(&mut db, &merge).unwrap_err().code,
+        "versionConflict"
+    );
+    merge["related_version"] = json!(1);
+    let merged = call(&mut db, merge.clone());
+    assert_eq!(call(&mut db, merge)["replayed"], true);
+    let detail = inspect(&mut db, &merged["memory_id"]);
+    assert_eq!(detail["memory"]["visibility"], "local_only");
+    assert_eq!(detail["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["memory"]["confirmation"], "confirmed");
+    assert_eq!(inspect(&mut db, id)["memory"]["status"], "superseded");
+    call(
+        &mut db,
+        json!({"action":"undo","scope_id":"personal","op_id":"undo-merge","target_seq":merged["seq"],"expected_versions":merged["versions"]}),
+    );
+    assert_eq!(inspect(&mut db, id)["memory"]["status"], "active");
+    assert_eq!(
+        inspect(&mut db, &old["memory_id"])["memory"]["status"],
+        "active"
+    );
+    assert_eq!(
+        inspect(&mut db, &merged["memory_id"])["memory"]["status"],
+        "withdrawn"
+    );
+}
+
+#[test]
+fn keyed_conflict_can_be_kept_separately_or_dismissed_after_undo() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut db = open(temp.path()).unwrap();
+    let old = call(&mut db, claim("personal"));
+    let mut r = claim("personal");
+    r["op_id"] = json!("alternative");
+    r["body"] = json!("Postgres");
+    let new = call(&mut db, r);
+    assert_eq!(
+        inspect(&mut db, &new["memory_id"])["related"]["reason"],
+        "conflict"
+    );
+    let mut resolve = json!({"action":"resolve_review","scope_id":"personal","op_id":"keep","memory_id":new["memory_id"],"expected_version":1,"related_id":old["memory_id"],"related_version":1,"choice":"separate"});
+    let kept = call(&mut db, resolve.clone());
+    assert_eq!(
+        inspect(&mut db, &new["memory_id"])["memory"]["confirmation"],
+        "confirmed"
+    );
+    call(
+        &mut db,
+        json!({"action":"undo","scope_id":"personal","op_id":"undo-keep","target_seq":kept["seq"],"expected_versions":kept["versions"]}),
+    );
+    resolve["expected_version"] = json!(3);
+    resolve["op_id"] = json!("ignore");
+    resolve["choice"] = json!("ignore");
+    call(&mut db, resolve);
+    assert_eq!(
+        inspect(&mut db, &new["memory_id"])["memory"]["status"],
+        "withdrawn"
+    );
+    assert_eq!(inspect(&mut db, &old["memory_id"])["memory"]["version"], 1);
+    let page = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","pending_only":true}),
+    );
+    assert_eq!(page["pending_count"], 0);
+    assert_eq!(page["hits"], json!([]));
+}
+
+#[test]
+fn review_preserves_the_selected_event_schedule() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut db = open(temp.path()).unwrap();
+    let mut r = json!({"action":"store","kind":"event","scope_id":"personal","op_id":"first","title":"Atlas","body":"Submit Atlas","event":{"due_date":"2099-04-01","zone":"Asia/Shanghai"}});
+    let first = call(&mut db, r.clone());
+    r["event"]["due_date"] = json!("2099-04-02");
+    r["op_id"] = json!("next");
+    r["context_origins"] = json!([]);
+    let second = call(&mut db, r);
+    let id = &second["memory_id"];
+    assert_eq!(inspect(&mut db, id)["related"]["reason"], "conflict");
+    let merged = call(
+        &mut db,
+        json!({"action":"resolve_review","op_id":"select-date","scope_id":"personal","memory_id":id,"expected_version":1,"related_id":first["memory_id"],"related_version":1,"choice":"merge","body":"Submit Atlas","event_from":"existing"}),
+    );
+    let detail = inspect(&mut db, &merged["memory_id"]);
+    assert_eq!(detail["memory"]["event"]["due_date"], "2099-04-01");
+    assert_eq!(detail["memory"]["event"]["zone"], "Asia/Shanghai");
 }

@@ -31,6 +31,7 @@ export type MemoryMutationAction =
   | "store"
   | "confirm"
   | "reject"
+  | "resolve_review"
   | "correct"
   | "reschedule"
   | "undo"
@@ -59,6 +60,7 @@ export type Hit = {
   excerpt: string;
   kind: Category;
   confirmation: ConfirmationState | string;
+  evidence_count?: number;
   citations: Evidence[];
 };
 export type Evidence = {
@@ -77,6 +79,7 @@ export type Passage = {
   format: "text" | "pdf" | "jpeg" | "png" | "wiki";
 };
 export type Page = {
+  pending_count?: number;
   passages: Passage[];
   hits: Hit[];
   next_cursor?: string;
@@ -91,6 +94,11 @@ export type Change = {
   created_at: number;
 };
 export type Detail = {
+  related?: {
+    reason: "duplicate" | "conflict";
+    memory: Detail["memory"];
+    evidence: Evidence[];
+  };
   memory: {
     id: string;
     scope_id: string;

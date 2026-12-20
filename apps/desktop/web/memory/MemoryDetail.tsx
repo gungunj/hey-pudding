@@ -11,6 +11,7 @@ import {
   type MemoryMutationAction,
   type Receipt,
 } from "@agent-runtime/memory/client";
+import { ReviewPair } from "./ReviewPair";
 import { readEvidenceSource } from "@agent-runtime/memory/evidence";
 
 export type SaveMemory = (
@@ -236,7 +237,11 @@ export function MemoryDetail({
         </div>
       )}
 
-      {active && pending && (
+      {active && pending && detail.related && (
+        <ReviewPair candidate={m} related={detail.related} disabled={disabled}
+          resolve={(fields) => void act("resolve_review", fields)} />
+      )}
+      {active && pending && !detail.related && (
         <div className="memory-pending-card">
           <p>{t(trip ? "claimTrip" : "claimPending")}</p>
           <div className="memory-action-row">

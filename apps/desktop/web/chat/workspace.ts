@@ -260,8 +260,9 @@ export async function initialize() {
                                 scopeId: change.scope,
                               })),
                             );
-                          void syncMemory(true).catch(() => {});
                         }
+                        // Review-only writes and evidence changes have no chat notice.
+                        void syncMemory().catch(() => {});
                       })
                       .catch(() => {});
                   }

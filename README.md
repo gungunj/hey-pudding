@@ -109,6 +109,8 @@ Pudding stores keys in plaintext in an app-local `credentials.json` file with mo
 
 In **Settings → Models**, **Automatically extract memories across models** starts on (existing per-service opt-outs remain respected until changed). Switching models keeps in-flight extractions bound to the original turn's model and lets new replies share up to three recent user questions from the same chat across models, while excluding `local_only` scopes and sources from cloud calls. Cloud extraction may incur an extra charge. Turning this switch off cancels pending tasks and keeps local rules active.
 
+Open **Memory → Pending** to review possible duplicates, conflicts and external agent suggestions in this space. Compare sources, then edit and merge, keep both or dismiss the new memory. Undo a merge from the resulting memory’s details.
+
 For each provider, start a fresh chat and ask for a short poem. Verify that a single send starts streaming. Manually attach a synthetic memory and ask about Atlas. The selection should travel with the message. Enable “Auto search with review”, match a local source and inspect the destination and excerpts inline. Cancel to keep the draft or choose “Send without references” to send immediately without the excerpts. Direct recall can be answered locally and cannot verify cloud access.
 
 ## Architecture & privacy boundaries

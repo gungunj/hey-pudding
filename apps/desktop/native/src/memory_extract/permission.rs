@@ -352,21 +352,23 @@ mod tests {
         let a = profile("first");
         let b = profile("second");
         let first = record(&db, &policy, &a, 0, "choose navy").unwrap();
-        let next = record(&db, &policy, &b, 1, "navy again").unwrap();
         assert_eq!(first.request.destination, a.destination());
-        assert_eq!(next.request.destination, b.destination());
         let items = parse_candidates(
             r#"[{"kind":"decision","title":"Theme","body":"Use navy"},
             {"kind":"preference","title":"Color","body":"use   NAVY"}]"#,
         );
         assert_eq!(first.store(&mut db, &items).len(), 1);
+        let next = record(&db, &policy, &b, 1, "navy again").unwrap();
+        assert_eq!(next.request.destination, b.destination());
         assert!(next.store(&mut db, &items[1..]).is_empty());
         let events = parse_candidates(
             r#"[{"kind":"event","title":"Theme","body":"Use navy","due":"2099-01-01"},
             {"kind":"event","title":"Theme","body":"Use navy","due":"2099-01-02"}]"#,
         );
         let third = record(&db, &policy, &a, 2, "on two dates").unwrap();
-        assert_eq!(third.store(&mut db, &events).len(), 2);
+        // A second schedule is kept for review without a second chat notice.
+        assert_eq!(third.store(&mut db, &events).len(), 1);
+        assert_eq!(db.query_row("SELECT count(*) FROM memory_evidence v JOIN memories m ON m.id=v.memory_id WHERE m.kind='decision'", [], |r|r.get::<_,i64>(0)).unwrap(),2);
         assert_eq!(
             db.query_row("SELECT count(*) FROM memories", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -412,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn containment_dedup_prevents_subphrase_repeats_without_false_merges() {
+    fn similar_memories_stay_in_review_without_chat_notices() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = db();
         let policy = Permissions::new(dir.path().into());
@@ -430,12 +432,18 @@ mod tests {
         );
         assert!(second.store(&mut db, &c2).is_empty());
 
-        // Distinct color, engine, negation, and digit values must stay separate.
+        assert_eq!(db.query_row("SELECT count(*) FROM memories WHERE confirmation='pending'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+
+        // Preserve changed details, negation, values and direction for comparison.
         let pairs = [
             ("界面采用深蓝色主题", "界面采用浅蓝色主题"),
             ("数据库采用 SQLite", "数据库采用 Postgres"),
             ("日志保留三十天", "日志不保留三十天"),
             ("去香港玩3天", "去香港玩5天"),
+            ("决定下周去北京", "决定下周去北京出差三天"),
+            ("going to the coast", "going to the coast for three days"),
+            ("Move files from staging to production", "Move files from production to staging"),
+            ("喜欢咖啡", "不喜欢咖啡"),
         ];
         let mut step = 2;
         for (a, b) in pairs {
@@ -445,7 +453,11 @@ mod tests {
             step += 1;
             let jb = record(&db, &policy, &p, step, b).unwrap();
             let cb = parse_candidates(&serde_json::json!([{"kind":"decision","title":"B","body":b}]).to_string());
-            assert_eq!(jb.store(&mut db, &cb).len(), 1, "falsely merged {a} and {b}");
+            assert!(jb.store(&mut db, &cb).is_empty(), "unexpected notice for {b}");
+            let id:String=db.query_row("SELECT id FROM memories WHERE body=? AND confirmation='pending'",[b],|r|r.get(0)).unwrap();
+            let detail=execute(&mut db,&json!({"action":"inspect","scope_id":"personal","memory_id":id})).unwrap();
+            assert_eq!(detail["related"]["memory"]["body"],a);
+            assert_eq!(detail["memory"]["body"],b);
             step += 1;
         }
     }

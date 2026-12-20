@@ -28,7 +28,7 @@ type Props = {
 };
 
 type Save = SaveMemory;
-type KindFilter = "" | "decision" | "event" | "preference";
+type KindFilter = "pending" | "" | "decision" | "event" | "preference";
 
 export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const { t } = useTranslation();
@@ -62,7 +62,11 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     query,
     purpose: "review",
     target: query.trim() && !kind ? "both" : "memory",
-    ...(kind ? { kinds: [kind] } : {}),
+    ...(kind === "pending"
+      ? { pending_only: true }
+      : kind
+        ? { kinds: [kind] }
+        : {}),
   };
 
   useEffect(() => {
@@ -134,7 +138,8 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
       });
       setEditInitial(false);
       setFocus(
-        ["forget", "reject", "undo"].includes(action)
+        kind === "pending" ||
+          ["forget", "reject", "undo", "resolve_review"].includes(action)
           ? ""
           : (result.memory_id ?? focus),
       );
@@ -239,20 +244,34 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             />
           </div>
           <div className="memory-tabs" role="tablist">
-            {(["", "decision", "event", "preference"] as const).map((k) => (
-              <button
-                key={k || "all"}
-                role="tab"
-                aria-selected={kind === k}
-                onClick={() => {
-                  if (k !== kind) setPage(undefined);
-                  setKind(k);
-                  setFocus("");
-                }}
-              >
-                {k ? t(k) : t("allMemories")}
-              </button>
-            ))}
+            {(["", "pending", "decision", "event", "preference"] as const).map(
+              (k) => (
+                <button
+                  key={k || "all"}
+                  role="tab"
+                  aria-selected={kind === k}
+                  onClick={() => {
+                    if (k !== kind) setPage(undefined);
+                    setEditInitial(false);
+                    setKind(k);
+                    setFocus("");
+                  }}
+                >
+                  {k === "pending" ? (
+                    <>
+                      {t("reviewQueue")}{" "}
+                      <span className="memory-count">
+                        {page?.pending_count ?? "…"}
+                      </span>
+                    </>
+                  ) : k ? (
+                    t(k)
+                  ) : (
+                    t("allMemories")
+                  )}
+                </button>
+              ),
+            )}
           </div>
           <div className="memory-list">
             {page?.hits.map((h) => (
@@ -276,7 +295,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
                   ) : (
                     h.citations.length > 0 && (
                       <small>
-                        {t("claimEvidence")} {h.citations.length}
+                        {t("claimEvidence")} {h.evidence_count ?? h.citations.length}
                       </small>
                     )
                   )}
@@ -328,7 +347,12 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             />
           ) : detail && detail.memory.id === id ? (
             <MemoryDetail
-              key={id + "-" + detail.memory.version}
+              key={[
+                id,
+                detail.memory.version,
+                detail.related?.memory.id,
+                detail.related?.memory.version,
+              ].join("-")}
               detail={detail}
               autoEdit={editInitial}
               disabled={disabled || busy}
