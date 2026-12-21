@@ -1,41 +1,114 @@
-# Pudding · 布丁
+<p align="center">
+  <img src="apps/desktop/web/companion/pudding.svg" width="110" alt="Pudding" />
+</p>
 
-[English](README.md)
+<h1 align="center">Pudding · 布丁</h1>
 
-**本地优先的 macOS AI 长期记忆与活 Wiki 工作台 —— 不改原文件、外发可审计、整理可撤销。**
+<p align="center">
+  <strong>长在 macOS 桌面上的本地优先 AI 记忆与活 Wiki —— 有出处、可撤销、绝不改你的原文件。</strong>
+</p>
 
-我们在几十个 AI 对话、PDF、网页链接和截图里零散推进同一个项目，两周后想找回当初的决策，只能翻遍聊天记录。布丁把这些零散输入整理成可溯源的本地 Wiki 与跨会话记忆，并以一个安静的桌面小布丁呈现当前状态——不抢焦点，不强绑 Obsidian 或任何外部笔记软件。
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS-1F1B16?style=flat-square" alt="macOS" />
+  <img src="https://img.shields.io/badge/stack-Tauri%20%2B%20Rust-C8741E?style=flat-square" alt="Tauri + Rust" />
+  <img src="https://img.shields.io/badge/storage-Local%20SQLite-4A6B5D?style=flat-square" alt="Local SQLite" />
+  <img src="https://img.shields.io/badge/models-Ollama%20%C2%B7%20OpenAI%20%C2%B7%20DeepSeek-5E544C?style=flat-square" alt="Ollama, OpenAI, DeepSeek" />
+  <img src="https://img.shields.io/badge/MCP-Ready-3F5A73?style=flat-square" alt="MCP Ready" />
+</p>
 
-## 面向人群与解决的痛点
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
 
-针对开发者、知识管理与 AI 伴侣社区（Reddit、Hacker News、OpenAI 社区、V2EX、LINUX DO、知乎、少数派、小红书）中反复出现的使用痛点设计：
+<p align="center">
+  <a href="#你是不是也受够了这些">为什么做布丁</a> ·
+  <a href="#看一眼怎么用">看一眼怎么用</a> ·
+  <a href="#30-秒跑起来macos">快速上手</a> ·
+  <a href="#底层怎么做到">底层原理</a> ·
+  <a href="#路线图">路线图</a>
+</p>
 
-| 面向人群 | 常见痛点 | 布丁的解法 |
-| --- | --- | --- |
-| **高频 AI 对话用户** | 后台黑盒摘要把精确规则揉成模糊套话；一次随口提问污染长期偏好；新旧规则并存反复横跳；看不出模型*为什么*突然提起某件事，也无法让单轮不入记忆。 | 原话出处追溯、「本轮关联」严格区分实际外发与本地命中、`before` → `after` 变化时间线区分单次例外与长期偏好、输入框旁「本轮不记录」开关，以及保护用户已确认条目。 |
-| **知识工作者** | 书签、截图与 PDF 越存越多变成「高级稍后永不读」的吃灰坟墓，得先记得存过什么才能搜出来；自动标签与无出处摘要又把幻觉和原文混成一团。 | 原始资料**绝对只读**；将资料与多轮对话沉淀为可追溯的本地**活 Wiki**，支持逐行 diff 审阅与一键「撤销整理」，并在后续聊天中主动带回相关决策与原文片段。 |
-| **开发者与独立构建者** | 切换云端或本地模型会丢失数月项目上下文；纯云端服务带来数据锁定、关停与隐私焦虑；但手工维护记忆文件或多工具同步规则又像多了一份家务。 | **本地优先 SQLite + 纯 Markdown + BYOK / Ollama** 跨模型通用、低打扰自动捕获配合轻提示，以及内置本地 **MCP 服务（`pudding-mcp`）**，按项目显式勾选共享给 Codex、Claude Code 与 Cursor。 |
-| **多项目与跨领域思考者** | 全局知识图谱过几百个节点就变成难以阅读的「毛线球」，扁平笔记列表又丢失了决策原因、适用环境与未决事项。 | 默认以可搜索列表与 **1 跳局部关联**为主，按空间隔离个人与项目；v4 架构进一步引入动态实体/主题与有界多源检索，缺少依据时诚实回答未知而非臆造。 |
-| **反感打扰与监控感的用户** | AI 主动推送的每日简报很快沦为低质信息流并带来被窥探感；首日索要重系统权限也会直接摧毁信任。 | 桌面活动感知默认**关闭**，不推送每日简报；新对话最多展示 1 条可隐藏的未完成事项；6 种安静桌面姿态映射真实 Agent 状态（按 `Esc` 收起不抢焦点）。 |
+---
 
-## 核心原则
+现在的 AI 什么都记，偏偏记的都不是你想要的那样。随口问一句，长期偏好就被改得面目全非；新旧规则打架，回答前后横跳；存了几百个 PDF 和书签，两周后彻底吃灰；换个模型，三个月的项目上下文直接清零。
 
-- **原文件严格只读，独立维护活 Wiki** — 拖入的文件、网页归档和截图仅保存去重后的只读副本；布丁只写入自己的本地 Wiki（或经确认写入隔离的 `Pudding/` 导出目录）。
-- **有据可查，诚实表达未知** — 每条记录都能跳回原对话或原文片段并支持撤销；决策没有记录理由时直接说明未知，不拿技术手册臆造原因。
-- **LLM 负责理解，确定性 Rust 负责执行** *（v4 方向）* — 模型提取结构化候选与规划有界只读查找；确定性 Rust 掌管校验、日期与时区计算、空间隔离、外发审批、原子事务、撤销与零泄露遗忘。
-- **分级授权，外发可控** — 普通消息与手选引用按发送动作一次授权；云端自动检索与云端 Wiki 整理各自独立控制，命中后在对话内或逐篇确认。
-- **轻量原生 macOS 体验** — Tauri + Rust + SQLite + FTS5（[Rust Agent Runtime](crates/agent-runtime/src/runner.rs)，无 Node/Bun sidecar、无 Python 运行时、无独立图数据库或向量服务）。
+**布丁**安静地待在你的 Mac 角落帮你把这些事理顺。把 PDF、截图、Markdown 丢给它，或者正常聊天就行——原文件纹丝不动，有价值的讨论会被整理成可溯源的本地 Wiki 与跨会话记忆，不抢焦点，不绑任何外部工具。
 
-## 架构概览
+不用先装 Obsidian，不用注册云账号，也不用折腾 Docker、Python 或外部向量数据库。
+
+## 你是不是也受够了这些？
+
+这些不是拍脑袋想出来的需求，而是 Reddit、Hacker News、OpenAI 社区、V2EX、LINUX DO、知乎、少数派和小红书上天天被吐槽的真实问题：
+
+- **“它为什么突然记住这个，却把我确认过的规则改糊了？”**
+  黑盒摘要把精确要求揉成一片套话，随口一问就污染用户画像，新旧规则并存还反复横跳。
+  *布丁给你留账本。* 每条记忆都能跳回原话；「本轮关联」严格区分*真发给模型的*和*仅本地命中的*；`before → after` 时间线把单次例外（「这次坐高铁」）和长期偏好分开；输入框旁还有「本轮不记录」开关。
+
+- **“收藏夹越存越像吃灰坟墓，AI 自动摘要又满是幻觉。”**
+  收集那一刻很爽，真要用的时候却得先记得自己存过什么；更怕自动标签碎成一团，幻觉和原文混在一起查不出出处。
+  *布丁让原文件绝对只读。* PDF、Markdown 和截图永远不会被改写，要点沉淀在独立的**本地活 Wiki** 里，支持逐行 diff 审阅和一键「撤销整理」。
+
+- **“换个模型上下文清零，自己维护记忆文件又像多份家务。”**
+  绑死一家云端服务既怕涨价又怕关停，可天天手动同步规则文件谁也坚持不下来。
+  *布丁把数据放在本地 SQLite + 纯 Markdown*，BYOK / Ollama 随时换模型；平时静默捕获只给轻提示，还能通过内置的 **`pudding-mcp`** 按项目显式共享给 **Codex、Claude Code 和 Cursor**。
+
+- **“全局知识图谱截图很好看，过几百个节点就是一团毛线球。”**
+  大图根本没法日常找东西，扁平列表又容易丢掉“当初为什么这么选”和“还有什么没定”。
+  *布丁先做可搜索列表和 1 跳局部关联。* 个人与项目空间天然隔离；当记录里只有决定而没有理由时，布丁会老实说「理由未知」，绝不拿技术手册瞎猜。
+
+- **“别再给我推 AI 早报了，也别第一天就问我要一堆可怕权限。”**
+  强刷存在感的每日简报很快变成噪音，让人觉得像在被监控。
+  *桌面活动感知默认**关闭**。* 没有每日简报，新对话最多提示 1 条可隐藏的未完成事项；6 种安静的 SVG 姿态映射真实 Agent 状态，按 `Esc` 立刻回到编辑器。
+
+## 看一眼怎么用
+
+**第 1 天 — 拖个文件，像平时一样聊**
+把 `offline-spec.pdf` 拖进去，说：「本地演示先用 SQLite，生产还是 Postgres。另外这周末坐高铁去，不开车了。」
+布丁不会碰你的 PDF，会把项目决策单独记录，并把「坐高铁」当成这次行程的临时备注——你平时的自驾偏好不会被改写。
+
+**第 2 天 — 按 `⌘N` 开新对话，不用重新交代背景**
+直接问：「咱们当初为什么选 SQLite？手册里到底支不支持离线同步？」
+布丁召回决策、引用 PDF 里的准确段落，如果你当时没说过选型原因，它会老实告诉你「还没记录理由」，而不是自己编一套。
+
+## 里面有什么
+
+- **可审计、可撤销的记忆** — 按空间管理决策、事件与偏好，带「本轮关联」、`before → after` 变化时间线、重复/冲突待审队列、撤销与零泄露遗忘。
+- **只读资料 + 活 Wiki** — 本地 PDFKit/Vision OCR、`notes/` 逐行修改对比、多轮对话一键沉淀、Ollama 自动整理 Wiki、云端逐篇确认，以及可选 Obsidian 只读挂载和隔离 `Pudding/` 导出。
+- **安静的 macOS 桌面伙伴** — 6 套由真实 Agent 状态驱动的分层 SVG 姿态、菜单栏控制、`Esc` 收起、键盘操作、减弱动效，感知默认**关闭**。
+- **原生轻量技术栈** — 基于 Tauri + Rust + SQLite + FTS5（[Rust Agent Runtime](crates/agent-runtime/src/runner.rs)）。无 Node/Bun sidecar、无 Python、无 Docker、无 Neo4j 或外部向量库。
+
+## 30 秒跑起来（macOS）
+
+**环境要求：** Xcode 命令行工具 · 稳定版 Rust · Node.js 22.19+ · `pnpm` 10 · 可选 [Ollama](https://ollama.com/)（`ollama pull qwen2.5:7b`）或云端 API Key
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+
+# 构建独立调试 .app → target/debug/bundle/macos/Pudding.app
+pnpm tauri build --debug --bundles app
+```
+
+> **还没配 Key 或装 Ollama？** 启动后直接选 **本地演示**，马上就能体验姿态切换、笔记整理和跨会话回忆。
+
+**可以顺手试这 4 件事：**
+1. 把 PDF、Markdown 或截图拖进 **知识库 → 文档**，点出处看原文，或一键 **撤销整理**。
+2. 在任意回复下点 **存入笔记**（或沉淀多轮对话），保存前逐行看修改对比。
+3. 发一句「我们决定 Atlas 采用 SQLite。我偏好简短的回复」，重启后按 `⌘N` 问「Atlas 项目决定用什么？」。
+4. 在 **记忆** 里建个项目空间、给记忆挂上文档片段，再去 **记忆 → 全部** 搜 `SQLite` 看精确字符位置和 PDF 页码。
+
+## 底层怎么做到
+
+核心就一句话：**LLM 负责理解和提议，确定性 Rust 负责校验和兜底。**
 
 ```mermaid
 flowchart TD
-    S["会话、PDF、Markdown、网页归档、截图"] --> L0["L0 · 原始证据层\n(不可变轮次、只读资料、快照)"]
-    L0 --> L1["L1 · 事实与陈述记忆层\n(带版本 claim、事件、决策、偏好、状态)"]
-    L0 --> L2["L2 · 共享语义与时序层\n(实体、动态主题、本体、根证据关系)"]
+    S["会话、PDF、Markdown、网页归档、截图"] --> L0["L0 · 原始证据层\n不可变轮次与只读文件"]
+    L0 --> L1["L1 · 事实与陈述记忆\n带版本的决策、事件、偏好、状态"]
+    L0 --> L2["L2 · 共享语义层\n动态实体、主题与根证据关系"]
     L1 --> L2
-    L2 --> L3["L3 · 活 Wiki 与持续维护层\n(Ingest / Query / Lint、遗漏检查、差异草稿)"]
-    L0 --> L4["L4 · 受限 Agent 自主检索层\n(6 个只读操作、证据清单、停止与预算控制)"]
+    L2 --> L3["L3 · 活 Wiki 与持续维护\nIngest / Query / Lint 与差异草稿"]
+    L0 --> L4["L4 · 有界自主检索\n6 个只读操作、证据清单与预算控制"]
     L1 --> L4
     L2 --> L4
     L3 --> L4
@@ -43,59 +116,35 @@ flowchart TD
     L4 -. "仅传最小复核线索" .-> L3
 ```
 
-| 层级 | 职责 | 核心不变量 |
-| --- | --- | --- |
-| **L0 · 原始证据层** | 原始会话（配可重建按轮索引）、只读文件/PDF/网页归档、挂载快照 | 原件永不改写；自动检索排除 `noRecord`、被抑制及越权轮次 |
-| **L1 · 事实与陈述记忆层** | 带版本、可溯源的陈述（`claim` 与兼容的 `decision`、`event`、`preference`） | 追踪空间、实体、属性、值、适用条件/时间与证据出处 |
-| **L2 · 共享语义与时序层** | 在同一 SQLite 内完成实体消歧、动态主题、带类型关系与根证据依赖 | 读侧对齐理解，不合并写权限，不重复拷贝正文 |
-| **L3 · 活 Wiki 与持续维护层** | 事前知识组织、增量检查、遗漏与冲突诊断、局部差异草稿 | 人工编辑永不自动覆盖；自动摘要不自我背书 |
-| **L4 · 受限 Agent 自主检索层** | 有界多步只读取证，含证据清单、停止条件与试配预算 | 零写权限；绝不把「未找到 / 超时 / 越权」等同于「从未发生」 |
+- **现在（`V0.3.0` · `e31934c`）** — [Rust Agent Runtime](crates/agent-runtime/src/runner.rs)、[本地上下文模块](crates/agent-core/src/context.rs)、[模型流式层](apps/desktop/native/src/providers.rs)、Swift OCR 工具和 SQLite 结构 v6（`workspace-m1/pudding.sqlite3`）均已在本机跑通，当前使用回复前本地规则 + 后台 LLM 提取 + 单轮聊天请求。
+- **接下来（`v4` 提案）** — 用统一语义提取替换正则自动写入，补上 SQLite 共享语义层（动态实体/主题、根证据去重）、Wiki 持续维护和受限只读 Agent 自主检索。**Phase 0–4 零新增强制运行依赖**；可选本地向量检索（`sqlite-vec` + 本地 Embedding）要等 Phase 5 对照实验证实缺口再引入。详见 [MEMORY_ARCHITECTURE.md](docs/zh-CN/MEMORY_ARCHITECTURE.md) · [RUNTIME.md](docs/zh-CN/RUNTIME.md)。
 
-**已实现与规划边界：**
+## 路线图
 
-- **已实现（`V0.3.0` · `e31934c`）**：[Rust Agent Runtime](crates/agent-runtime/src/runner.rs)、[本地上下文模块](crates/agent-core/src/context.rs)、[模型流式适配层](apps/desktop/native/src/providers.rs)、独立的 Swift PDFKit/Vision 本地提取工具、SQLite 结构 v6（`workspace-m1/pudding.sqlite3`）、回复前本地规则加后台 LLM 提取，以及单轮聊天请求（系统提示、当前输入、同会话最近最多 6 轮对话，加可选 1 条行程、最多 2 条记忆和 2 篇 Wiki 摘录）。云端自动检索预览 5 分钟后失效。当前文档限制：UTF-8 Markdown、TXT、PDF、PNG、JPEG，单文件上限 16 MiB；未加密 PDF 上限 200 页与 32 个分段。
-- **规划提案（`v4`）**：用统一语义提取替换回复前正则自动写入，构建 SQLite 共享语义层（动态实体/主题与根证据去重）、Wiki 持续维护与受限只读 Agent 自主检索，**Phase 0–4 零新增强制运行依赖**。可选本地向量检索（`sqlite-vec` + 本地 Embedding）由 Phase 5 对照实验决定。详见[记忆与活 Wiki 架构提案](docs/zh-CN/MEMORY_ARCHITECTURE.md)与[Runtime 提案](docs/zh-CN/RUNTIME.md)。
+**已合入 `main`（`V0.3.0` · `e31934c`）**
+- [x] 安静的 6 态桌面伙伴、统一对话入口、`Esc` 收起、活动感知默认关闭
+- [x] 本地 PDFKit/Vision OCR、Ollama 自动整理 Wiki、`notes/` 逐行 diff、多轮对话沉淀
+- [x] 按空间隔离的记忆、`before → after` 时间线、重复/冲突审阅、单次行程例外、本轮不记录与零泄露遗忘
+- [x] 可选 Obsidian 只读挂载 + 隔离 `Pudding/` 导出（含冲突跳过与撤销）
+- [x] 内置 `pudding-mcp` stdio 服务，支持按项目显式勾选共享
 
-## 当前状态（`V0.3.0` · macOS 原型）
+**下一步（`v4` Phase 0–5 与 `V0.5`）**
+- [ ] **Phase 0** — 修复确定性缺陷（误改写、周末日期锚点、统一 240 Unicode 标量备注上限）并冻结撤回规则
+- [ ] **Phase 1–2** — 统一只读证据查询、可重建按轮会话索引、6 个只读操作、证据清单、试配预算与可选本地规划器
+- [ ] **Phase 3–4** — 动态实体/主题与根证据去重、统一 `claim` 提取（带行程兼容视图）、保护手工正文的 Wiki 持续维护
+- [ ] **Phase 5 与测评** — **16 组原创合成场景（A–P）** + **6 位虚拟用户 90 天轨迹** + 受控对照阶梯（`FTS` → `+Wiki` → `+实体` → `+自主检索` → `+可选向量`）
+- [ ] **V0.5 发布** — 完成 OpenAI/DeepSeek/自定义接口实测、URL 网页归档、零配置示例包与独立 macOS `.dmg`
 
-| 模块 | 状态 | 说明 |
-| --- | --- | --- |
-| **桌面布丁与统一对话** | 已跑通 | 桌面浮窗与 6 种 SVG 姿态、菜单栏控制、统一对话入口、`Esc` 收起、`⌘N` 新建对话、`⌘,` 设置。桌面活动感知默认**关闭**。 |
-| **本地记忆与审阅** | 原型 · 计划 v4 重构 | 按空间管理决策、事件与偏好，支持 `before` → `after` 变更时间线、待处理重复/冲突审阅、单次行程例外、本轮不记录与零泄露遗忘。当前由本地规则加后台提取驱动。 |
-| **活 Wiki、笔记与只读资料** | 云端待实测 | 本地 PDFKit/Vision OCR、`notes/` 逐行修改对比、多轮对话一键沉淀、Ollama 自动整理 Wiki、云端逐篇确认，以及可选 Obsidian 只读挂载与隔离 `Pudding/` 导出。 |
-| **上下文检索与外发审计** | 已跑通 | Ollama 默认自动检索；云端默认手选引用，可选开启对话内审阅的自动检索。 |
-| **本地 MCP 服务** | 已实现 · 客户端待实测 | 内置 `pudding-mcp` stdio 服务，支持按项目授权与逐项显式共享。 |
-| **模型接入** | 部分验证 | **Ollama**（`qwen2.5:7b`）已端到端验证。OpenAI、DeepSeek 与自定义 Chat Completions 接口已接入本地存储与请求预览，待真实推理验证。 |
+## 详细说明与运维指南
 
-> **存储与许可证说明：** 本地 SQLite（`workspace-m1/pudding.sqlite3`）、`notes/` 与 `credentials.json`（权限 `0600`）目前明文保存在 macOS 应用数据目录。新版从空工作区启动，不导入旧数据库。项目计划开源，许可证待定。
+<details>
+<summary>当前原型状态、限制与存储说明</summary>
 
-## 快速开始（macOS）
+- **模型接入**：**Ollama**（`qwen2.5:7b`）已端到端验证。OpenAI、DeepSeek 与自定义 Chat Completions 接口已接入本地存储与请求预览，待真实推理验证。
+- **请求与文件限制**：单轮请求包含系统提示、当前输入、同会话最近最多 6 轮对话，加可选 1 条行程、最多 2 条记忆和 2 篇 Wiki 摘录。云端自动检索预览 5 分钟后失效。支持 UTF-8 Markdown、TXT、PDF、PNG、JPEG（上限 16 MiB）；未加密 PDF 上限 200 页与 32 个分段。
+- **存储与许可证**：本地 SQLite（`workspace-m1/pudding.sqlite3`）、`notes/` 与 `credentials.json`（权限 `0600`）目前明文保存在 macOS 应用数据目录。新版从空工作区启动，不导入旧数据库。项目计划开源，许可证待定。
 
-### 环境要求
-
-- Xcode 命令行工具
-- 稳定版 Rust
-- Node.js 22.19+ 与 `pnpm` 10
-- 可选模型配置：安装 [Ollama](https://ollama.com/) 并运行 `ollama pull qwen2.5:7b`，或在设置中配置云端模型密钥。无需模型也可使用「本地演示」。
-
-### 启动与构建
-
-```sh
-pnpm install --frozen-lockfile
-pnpm tauri dev
-
-# 构建独立调试 .app 包 → target/debug/bundle/macos/Pudding.app
-pnpm tauri build --debug --bundles app
-```
-
-### 核心流程体验
-
-1. **收藏与 Wiki 整理** — 打开「知识库 → 文档」，拖入示例 PDF、Markdown 或截图。Ollama 自动整理；云端模型弹出「纳入 Wiki」，核对文件、模型和目标地址后发送。点击出处核对原文，或点击「撤销整理」。
-2. **对话存笔记与多轮沉淀** — 在任意回复下方点击「存入笔记」（或一键沉淀多轮对话），切换到「修改对比」逐行审阅改动，通过「本轮关联」跳回原消息。
-3. **跨会话记忆、纠正与遗忘** — 发送「我们决定 Atlas 采用 SQLite。明天要提交报告。我偏好简短的回复」，重启应用后按 `⌘N` 问「Atlas 项目决定用什么？」。查看 `before` → `after` 时间线、撤销修改、体验单次例外（「这次坐高铁」不覆盖自驾偏好），或忘记记录并保留原会话和笔记。
-4. **项目隔离与原文片段检索** — 在「记忆」中新建项目空间，为记忆关联导入文档的段落作为依据；在「记忆 → 全部」搜索 `SQLite` 或「离线」，查看精确字符偏移或 PDF 页码（快速查看）。切换空间会隔离记忆、最近会话和关联文档。少于 3 个字符的查询最多扫描 2,000 个有权访问的片段。
-
-## 操作指南
+</details>
 
 <details>
 <summary>本机备份与恢复</summary>
@@ -163,25 +212,16 @@ cargo test -p pudding local_wiki -- --ignored
 
 </details>
 
-## 路线图与测评
+## 文档索引
 
-后续在收口 V0.3/V0.5 桌面验收的同时，按 **v4 Phase 0–5** 分阶段推进：
-
-- **Phase 0** — 修复确定性缺陷（误改写、周末日期锚点、统一 240 Unicode 标量备注上限），冻结定位、空间与撤回规则。
-- **Phase 1–2** — 打通 Memory、Wiki、获准会话与原文定位的统一只读路径；补齐可重建按轮索引、6 个只读操作、证据清单、试配预算与可选本地规划器。
-- **Phase 3–4** — 引入动态实体/主题/关系与根证据去重，将 Memory 写入迁移至统一 `claim` 提取与行程兼容视图，落地带手工正文保护的 Wiki 持续维护。
-- **Phase 5 与测评** — 可选本地向量检索（`sqlite-vec` / 本地 Embedding）、派生归纳与云端规划均由对照实验（`FTS` → `+Wiki` → `+实体与关系` → `+Agent 自主检索` → `+可选向量`）决定。取消对旧正则原型的完整准确率基线评测，改为 **16 组原创合成场景（A–P）** 与 **6 位虚拟用户的 90 天轨迹**。详见 [MEMORY_ARCHITECTURE.md](docs/zh-CN/MEMORY_ARCHITECTURE.md)、[MVP.md](docs/zh-CN/MVP.md) 与 [PROGRESS.md](docs/zh-CN/PROGRESS.md)。
-
-## 阅读指南
-
-| 你想了解什么 | 文档 |
+| 想看什么 | 文档 |
 | --- | --- |
-| 目前做到了哪一步，接下来做什么？ | [开发进度](docs/zh-CN/PROGRESS.md) |
-| 用户确认了哪些方向，哪些还在讨论？ | [产品愿景与决策](docs/zh-CN/PRODUCT.md) |
-| 分阶段里程碑与测评要验证什么？ | [MVP 范围与验收](docs/zh-CN/MVP.md) |
-| 布丁如何使用资料、更新 Wiki、委派任务？ | [架构提案](docs/zh-CN/ARCHITECTURE.md) |
-| 动态记忆、活 Wiki 维护、自主检索与测评将如何演进？ | [记忆与活 Wiki 架构提案](docs/zh-CN/MEMORY_ARCHITECTURE.md) |
-| Rust Agent Runtime、上下文压缩、只读检索会话与共享语义层如何演进？ | [Runtime 与记忆图谱提案](docs/zh-CN/RUNTIME.md) |
-| 角色、统一对话和工作空间如何配合？ | [交互设计](docs/zh-CN/DESIGN.md) |
-| 如何用英文界面、中文对话和双语笔记？ | [国际化规范](docs/zh-CN/I18N.md) |
-| 代码助手如何参与开发？ | [协作约定](AGENTS.zh-CN.md) |
+| 现在做到哪了、接下来干什么 | [开发进度](docs/zh-CN/PROGRESS.md) |
+| 已经拍板的产品方向 | [产品愿景与决策](docs/zh-CN/PRODUCT.md) |
+| 分阶段验收与测评设计 | [MVP 范围与验收](docs/zh-CN/MVP.md) |
+| 数据流、Wiki 安全与权限边界 | [架构提案](docs/zh-CN/ARCHITECTURE.md) |
+| v4 动态记忆、活 Wiki 与自主检索 | [记忆与活 Wiki 架构提案](docs/zh-CN/MEMORY_ARCHITECTURE.md) |
+| Rust 运行时、上下文压缩与语义层 | [Runtime 与记忆图谱提案](docs/zh-CN/RUNTIME.md) |
+| 角色姿态与交互设计 | [交互设计](docs/zh-CN/DESIGN.md) |
+| 多语言规则 | [国际化规范](docs/zh-CN/I18N.md) |
+| 代码助手怎么协作 | [协作约定](AGENTS.zh-CN.md) |

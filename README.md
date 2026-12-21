@@ -1,41 +1,114 @@
-# Pudding
+<p align="center">
+  <img src="apps/desktop/web/companion/pudding.svg" width="110" alt="Pudding" />
+</p>
 
-[简体中文](README.zh-CN.md)
+<h1 align="center">Pudding</h1>
 
-**A local-first AI memory & living Markdown Wiki for macOS — auditable, reversible, and never touches your original files.**
+<p align="center">
+  <strong>Local-first AI memory & living Markdown Wiki for macOS — with receipts, undo, and zero lock-in.</strong>
+</p>
 
-Work on the same project gets scattered across dozens of AI chats, PDFs, web links, and screenshots. Two weeks later, recovering a decision means digging through dead threads. Pudding turns those inputs into a traceable local Wiki and cross-session memory, paired with a quiet desktop companion that reflects your current state without stealing focus—no Obsidian or external note app required.
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS-1F1B16?style=flat-square" alt="macOS" />
+  <img src="https://img.shields.io/badge/stack-Tauri%20%2B%20Rust-C8741E?style=flat-square" alt="Tauri + Rust" />
+  <img src="https://img.shields.io/badge/storage-Local%20SQLite-4A6B5D?style=flat-square" alt="Local SQLite" />
+  <img src="https://img.shields.io/badge/models-Ollama%20%C2%B7%20OpenAI%20%C2%B7%20DeepSeek-5E544C?style=flat-square" alt="Ollama, OpenAI, DeepSeek" />
+  <img src="https://img.shields.io/badge/MCP-Ready-3F5A73?style=flat-square" alt="MCP Ready" />
+</p>
 
-## Who is Pudding for?
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-Built around recurring pain points across developer, PKM, and AI companion communities (Reddit, Hacker News, OpenAI Community, V2EX, LINUX DO, Zhihu, SSPai, and Xiaohongshu):
+<p align="center">
+  <a href="#sound-familiar">Why Pudding</a> ·
+  <a href="#see-it-in-action">In Action</a> ·
+  <a href="#quick-start-macos">Quick Start</a> ·
+  <a href="#under-the-hood">Under the Hood</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
 
-| Audience | Common pain point | How Pudding responds |
-| --- | --- | --- |
-| **Heavy AI users** | Black-box background summaries blur exact rules into vague mush; one-off questions pollute long-term preferences; old and new rules coexist and flip-flop; you can't tell *why* the model mentioned something. | Message provenance, **Turn context** separating what actually went to the model from local-only hits, a `before` → `after` timeline separating exceptions from lasting preferences, a per-turn **Don't record** switch, and locked user-confirmed entries. |
-| **Knowledge workers** | Bookmarks, screenshots, and PDFs turn into a "read-it-never" graveyard where search only works if you remember saving it—or auto-tags and unverified summaries mix hallucinations with originals. | Originals stay **strictly read-only**; Pudding distills materials and chats into a traceable local **living Wiki** with line-by-line diffs and one-click **Undo indexing**, surfacing relevant passages back inside future chats. |
-| **Developers & builders** | Switching between cloud models or local inference resets project context; cloud-only tools bring lock-in and shutdown/privacy anxiety; yet hand-maintaining memory files or multi-tool PKM workflows feels like a second job. | **Local-first SQLite + plain Markdown + BYOK / Ollama** across models, low-friction automatic capture with quiet notices, and a local **MCP server (`pudding-mcp`)** with explicit per-project sharing for Codex, Claude Code, and Cursor. |
-| **Multi-project thinkers** | Global knowledge graphs turn into unreadable "hairballs" after a few hundred nodes, while flat note dumps lose *why* a choice was made, which environment it applies to, or what remains open. | Searchable lists and tight **1-hop local context** come first, spaces isolate personal vs. project work, and the v4 design adds dynamic entities/topics plus bounded multi-source retrieval that states unknown rationale honestly. |
-| **Users who value calm** | Proactive daily AI digests quickly become noisy feeds with a creepy "watched" feel, and heavy OS permissions on day one break trust. | Activity observation starts **off**, no daily briefings are pushed, New Chat shows at most one dismissible unfinished item, and 6 quiet desktop poses reflect real Agent states (`Esc` dismisses without stealing focus). |
+---
 
-## Core principles
+Your AI remembers everything—just never the way you meant it. One casual question rewrites your preferences. Old rules fight new ones. Four hundred saved PDFs and bookmarks rot in a folder you never open. Switch models, and three months of project context vanish overnight.
 
-- **Read-only sources, independent living Wiki** — Dropped files, web archives, and screenshots stay deduplicated read-only copies; Pudding writes only to its own local Wiki (or opt-in isolated `Pudding/` export).
-- **Evidence-grounded & epistemically honest** — Every entry links back to its exact message or span with reversible edits; when decision rationale is unrecorded, Pudding says so instead of guessing from manuals.
-- **LLM understands, deterministic Rust enforces** *(v4 direction)* — Models extract structured candidates and plan bounded read-only lookups; deterministic Rust owns validation, dates/time zones, scope isolation, outbound approvals, transactions, undo, and zero-leak forgetting.
-- **Explicit, tiered outbound control** — Send once for ordinary chat and manual references; cloud automatic retrieval and cloud Wiki indexing stay separately controlled with inline or per-document confirmation.
-- **Calm, native macOS footprint** — Tauri, Rust, SQLite, and FTS5 ([Rust Agent Runtime](crates/agent-runtime/src/runner.rs), no Node/Bun sidecar, no Python runtime, no external graph or vector server).
+**Pudding** fixes that quietly on your Mac. Drop in PDFs, screenshots, Markdown files, or just chat—Pudding keeps your originals untouched, turns useful threads into a traceable local Wiki and cross-session memory, and sits softly in the corner of your desktop without stealing focus.
 
-## Architecture at a glance
+No Obsidian required. No cloud account. No Docker, Python, or external vector DB.
+
+## Sound familiar?
+
+These aren't hypotheticals—they're the same complaints showing up across Reddit, Hacker News, OpenAI Community, V2EX, LINUX DO, Zhihu, SSPai, and Xiaohongshu:
+
+- **“Why did it remember *that*—and forget what I actually confirmed?”**
+  Black-box summaries blur crisp rules into vague mush, one-off questions pollute your profile, and stale preferences keep flip-flopping.
+  *Pudding gives you receipts.* Every memory links to the exact message, **Turn context** separates what actually went to the model from local-only matches, a `before → after` timeline separates one-off exceptions (*“train this time”*) from lasting rules, and a **Don’t record** toggle keeps a single turn out of memory.
+
+- **“My bookmarks and AI summaries are just a graveyard of AI slop.”**
+  Saving links feels productive until you have to remember what you saved just to search it—or auto-summaries mix hallucinations with the source text.
+  *Pudding keeps originals strictly read-only.* PDFs, Markdown, and screenshots stay untouched while Pudding distills takeaways into its own **living local Wiki** with line-by-line diffs and one-click **Undo indexing**.
+
+- **“Switching models wipes my context—but maintaining memory files feels like a second job.”**
+  Cloud lock-in hurts, yet hand-curating prompt files and multi-tool sync pipelines quickly turns into chore work.
+  *Pudding lives in local SQLite + plain Markdown* with BYOK / Ollama across providers, quiet automatic capture, and a bundled **`pudding-mcp`** server to explicitly share project memories with **Codex, Claude Code, and Cursor**.
+
+- **“Global knowledge graphs look cool in screenshots, then turn into spaghetti.”**
+  Past a few hundred nodes, giant graphs stop helping—while flat lists lose *why* a choice was made or what’s still open.
+  *Pudding puts searchable lists and tight 1-hop context first.* Spaces isolate personal and project work, and when no rationale is recorded for a decision, Pudding says *“rationale unknown”* instead of guessing from a manual.
+
+- **“Stop spamming me with daily AI briefings and asking for scary OS permissions.”**
+  Noisy morning digests feel creepy and get muted within a week.
+  *Activity tracking starts **off**.* There are no daily briefings. New Chat surfaces at most one dismissible unfinished item, and 6 calm SVG poses reflect real Agent state—hit `Esc` anytime to jump straight back to your editor.
+
+## See it in action
+
+**Day 1 — Drop a file and chat naturally**
+Drop `offline-spec.pdf` and say: *“Use SQLite for the local demo—Postgres stays for prod. And this weekend I’ll take the train instead of driving.”*
+Pudding keeps your PDF read-only, records the scoped decision, and logs the train as a one-off trip note without overwriting your driving preference.
+
+**Day 2 — Press `⌘N` and ask without repeating background**
+Ask: *“Why did we pick SQLite, and does the manual actually support offline sync?”*
+Pudding recalls your decision, cites the exact read-only PDF passage, and tells you honestly if you never stated *why*—instead of making up a reason from the manual.
+
+## What's inside
+
+- **Auditable, reversible memory** — Scoped decisions, events, and preferences with `Turn context`, `before → after` history, pending duplicate/conflict review, undo, and zero-leak forget.
+- **Read-only sources + living local Wiki** — Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, Ollama auto-Wiki, cloud per-doc confirmation, plus optional read-only Obsidian mount and isolated `Pudding/` export.
+- **Quiet macOS companion** — 6 layered SVG poses driven by real Agent state, menu bar controls, `Esc` dismiss, keyboard access, reduced motion, and observation **off**.
+- **Native stack, zero heavy backend** — Tauri, Rust, SQLite, and FTS5 via the [Rust Agent Runtime](crates/agent-runtime/src/runner.rs). No Node/Bun sidecar, no Python runtime, no Neo4j, no external vector server.
+
+## Quick start (macOS)
+
+**Prerequisites:** Xcode Command Line Tools · Stable Rust · Node.js 22.19+ · `pnpm` 10 · Optional [Ollama](https://ollama.com/) (`ollama pull qwen2.5:7b`) or a cloud API key
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+
+# Standalone debug app → target/debug/bundle/macos/Pudding.app
+pnpm tauri build --debug --bundles app
+```
+
+> **No API key or Ollama yet?** Pick **Local demo** on launch to explore poses, notes, and cross-chat recall immediately.
+
+**Four quick things to try:**
+1. Drop a PDF, Markdown file, or screenshot into **Library → Documents** and inspect its citation—or click **Undo indexing**.
+2. Click **Add to notes** under any reply (or distill a multi-turn thread) and review the diff before saving.
+3. Say *“We decided to use SQLite for Atlas. I prefer short replies.”*, restart, hit `⌘N`, and ask *“What did we decide for Atlas?”*.
+4. Create a project space in **Memory**, attach a document passage as evidence, and search `SQLite` in **Memory → All** for exact character offsets and PDF page numbers.
+
+## Under the hood
+
+One rule keeps the whole system trustworthy: **LLMs understand and propose. Deterministic Rust validates and enforces.**
 
 ```mermaid
 flowchart TD
-    S["Chats, PDFs, Markdown, web archives, screenshots"] --> L0["L0 · Raw Evidence\n(immutable turns, read-only sources, snapshots)"]
-    L0 --> L1["L1 · Fact & Claim Memory\n(versioned claims, events, decisions, preferences, states)"]
-    L0 --> L2["L2 · Shared Semantic & Temporal Layer\n(entities, dynamic topics, ontology, root-evidence links)"]
+    S["Chats, PDFs, Markdown, web archives, screenshots"] --> L0["L0 · Raw Evidence\nImmutable turns & read-only files"]
+    L0 --> L1["L1 · Fact & Claim Memory\nVersioned decisions, events, preferences, states"]
+    L0 --> L2["L2 · Shared Semantic Layer\nDynamic entities, topics & root-evidence links"]
     L1 --> L2
-    L2 --> L3["L3 · Living Wiki & Maintenance\n(Ingest / Query / Lint, omission checks, diff drafts)"]
-    L0 --> L4["L4 · Constrained Agent Retrieval\n(6 read-only ops, evidence ledger, stop & budget gates)"]
+    L2 --> L3["L3 · Living Wiki & Maintenance\nIngest / Query / Lint & diff drafts"]
+    L0 --> L4["L4 · Bounded Agent Retrieval\n6 read-only ops, evidence ledger & budgets"]
     L1 --> L4
     L2 --> L4
     L3 --> L4
@@ -43,66 +116,42 @@ flowchart TD
     L4 -. "minimal review clue only" .-> L3
 ```
 
-| Layer | Role | Core invariant |
-| --- | --- | --- |
-| **L0 · Raw Evidence** | Original chats (with rebuildable per-turn index), read-only files/PDFs/web archives, vault snapshots | Originals are never modified; auto-retrieval excludes `noRecord`, suppressed, and out-of-scope turns |
-| **L1 · Fact & Claim Memory** | Versioned, traceable claims (`claim` alongside compatible `decision`, `event`, `preference`) | Tracks scope, entity, attribute, value, condition/time, and evidence provenance |
-| **L2 · Shared Semantic & Temporal** | Entity resolution, dynamic topics, typed relations, and root-evidence dependencies inside SQLite | Read-side alignment without merging write permissions or duplicating bodies |
-| **L3 · Living Wiki & Maintenance** | Upfront organization, incremental checks, omission/conflict diagnosis, targeted diff drafts | Manual edits are never overwritten automatically; auto summaries never self-validate |
-| **L4 · Constrained Agent Retrieval** | Bounded multi-step read-only lookup with evidence ledger, stop conditions, and trial budgets | Zero write permissions; never equates "not found / timeout / out of scope" with "never happened" |
+- **Today (`V0.3.0` · `e31934c`)** — The [Rust Agent Runtime](crates/agent-runtime/src/runner.rs), [context builder](crates/agent-core/src/context.rs), [provider streaming layer](apps/desktop/native/src/providers.rs), Swift OCR helper, and SQLite schema v6 (`workspace-m1/pudding.sqlite3`) run locally with pre-reply local rules plus background LLM extraction and single-shot chat requests.
+- **Next (`v4` proposal)** — Replacing regex auto-writes with unified semantic extraction, adding the shared SQLite semantic layer (dynamic entities/topics, root-evidence deduplication), continuous Wiki maintenance, and bounded read-only Agent retrieval—with **zero new mandatory runtime dependencies in Phases 0–4**. Optional local vector search (`sqlite-vec` + local embeddings) is gated on Phase 5 ablations. Deep dive: [MEMORY_ARCHITECTURE.md](docs/en/MEMORY_ARCHITECTURE.md) · [RUNTIME.md](docs/en/RUNTIME.md).
 
-**Implemented vs. proposed boundary:**
+## Roadmap
 
-- **Implemented (`V0.3.0` · `e31934c`)**: [Rust Agent Runtime](crates/agent-runtime/src/runner.rs), [local context module](crates/agent-core/src/context.rs), [provider streaming layer](apps/desktop/native/src/providers.rs), a separate Swift helper for local PDFKit/Vision extraction, SQLite schema v6 (`workspace-m1/pudding.sqlite3`), pre-reply local rules plus background LLM extraction, and single-shot chat requests (system prompt, current input, up to 6 recent same-chat exchanges, plus optional 1 trip, up to 2 memories, and 2 Wiki excerpts). Cloud previews for automatic matches expire after 5 minutes. Current document limits: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 chunks.
-- **Proposed (`v4`)**: Replacing pre-reply regex auto-writes with unified semantic extraction, adding the shared SQLite semantic layer (dynamic entities/topics, root-evidence deduplication), continuous Wiki maintenance, and constrained read-only Agent retrieval—with **zero new mandatory runtime dependencies in Phases 0–4**. Optional local vector search (`sqlite-vec` + local embeddings) is gated on Phase 5 ablations. See the [memory & Wiki architecture proposal](docs/en/MEMORY_ARCHITECTURE.md) and [runtime proposal](docs/en/RUNTIME.md).
+**Shipped on `main` (`V0.3.0` · `e31934c`)**
+- [x] Quiet 6-pose desktop companion, unified chat entry, `Esc` dismiss, activity tracking off
+- [x] Local PDFKit/Vision OCR, Ollama auto-Wiki, `notes/` diff review, multi-turn chat distillation
+- [x] Scoped memory with `before → after` timeline, duplicate/conflict review, one-off trip exceptions, per-turn no-record, and zero-leak forget
+- [x] Optional read-only Obsidian vault mount + isolated `Pudding/` export with conflict skip & undo
+- [x] Bundled `pudding-mcp` stdio server with per-project explicit sharing
 
-## Current status (`V0.3.0` · macOS prototype)
+**Coming next (`v4` Phases 0–5 & `V0.5`)**
+- [ ] **Phase 0** — Fix deterministic defects (false regex writes, weekend date anchor, unified 240 Unicode scalar note limit) & freeze withdrawal rules
+- [ ] **Phase 1–2** — Unified read-only evidence lookup, rebuildable per-turn chat index, 6 read-only ops, evidence ledger, trial budgets, and optional local planner
+- [ ] **Phase 3–4** — Dynamic entities/topics with root-evidence deduplication, unified `claim` extraction (with trip compatibility view), and continuous Wiki maintenance with manual-edit protection
+- [ ] **Phase 5 & evaluation** — Target-driven **16 synthetic scenario groups (A–P)**, **6 long-term 90-day virtual user trajectories**, and controlled ablations (`FTS` → `+Wiki` → `+Entities` → `+Agentic Retrieval` → `+Optional Vectors`)
+- [ ] **V0.5 release** — Live OpenAI/DeepSeek/custom verification, URL web archiving, zero-config sample pack, and standalone macOS `.dmg`
 
-| Area | Status | Details |
-| --- | --- | --- |
-| **Desktop Companion & Unified Chat** | Working | Floating companion with 6 SVG poses, menu bar controls, unified chat entry, `Esc` dismiss, `⌘N` new chat, `⌘,` settings. Activity tracking is **off**. |
-| **Local Memory & Review** | Prototype · v4 refactor planned | Scoped decisions, events, and preferences with `before` → `after` change timeline, pending duplicate/conflict review, one-off trip exceptions, per-turn no-record mode, and zero-leak forget. Currently driven by local rules + background extraction. |
-| **Living Wiki, Notes & Read-only Sources** | Cloud verification pending | Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, Ollama auto-Wiki, cloud per-document confirmation, and optional read-only Obsidian mount with isolated `Pudding/` export. |
-| **Context Retrieval & Outbound Audit** | Working | Ollama defaults to automatic retrieval. Cloud profiles default to manual references with optional inline-reviewed auto-lookup. |
-| **Local MCP Server** | Implemented · client live tests pending | Bundled `pudding-mcp` stdio server with per-project authorization and explicit item sharing. |
-| **Model Providers** | Partial | **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with local storage and request preview, pending live verification. |
+## Details & operational guides
 
-> **Storage & license note:** Local SQLite (`workspace-m1/pudding.sqlite3`), `notes/`, and `credentials.json` (mode `0600`) are currently stored unencrypted in the macOS app data directory. This build starts with an empty workspace and does not import legacy databases. We plan to open source Pudding; a license has not yet been selected.
+<details>
+<summary>Current prototype status, limits & storage notes</summary>
 
-## Quick start (macOS)
+- **Model providers**: **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with local storage and request preview, pending live verification.
+- **Chat & document limits**: Single-shot requests send system instructions, current input, up to 6 recent same-chat exchanges, plus optional 1 trip, up to 2 memories, and 2 Wiki excerpts. Automatic-match cloud previews expire after 5 minutes. Files: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 chunks.
+- **Storage & license**: Local SQLite (`workspace-m1/pudding.sqlite3`), `notes/`, and `credentials.json` (mode `0600`) are currently stored unencrypted in the macOS app data directory. This build starts with an empty workspace and does not import legacy databases. An open-source license has not yet been selected.
 
-### Prerequisites
-
-- Xcode Command Line Tools
-- Stable Rust
-- Node.js 22.19+ and `pnpm` 10
-- Optional model setup: install [Ollama](https://ollama.com/) and run `ollama pull qwen2.5:7b`, or configure a cloud provider in Settings. **Local demo** works with zero model setup.
-
-### Run & build
-
-```sh
-pnpm install --frozen-lockfile
-pnpm tauri dev
-
-# Standalone debug .app bundle → target/debug/bundle/macos/Pudding.app
-pnpm tauri build --debug --bundles app
-```
-
-### Core workflows to try
-
-1. **Capture & Wiki indexing** — Open **Library → Documents** and drop a sample PDF, Markdown file, or screenshot. Ollama indexes automatically; cloud models prompt **Add to Wiki** with file, model, and destination confirmation. Inspect originals via citations or choose **Undo indexing**.
-2. **Chat-to-Notes & multi-turn distillation** — Under any reply, choose **Add to notes** (or distill a multi-turn thread), switch to **Changes** to review the line-by-line diff before saving, and use **Turn context** to jump back to cited messages.
-3. **Cross-chat memory, correction & forgetting** — Send *“We decided to use SQLite for Atlas. Task: submit the report tomorrow. I prefer short replies.”*, restart, press `⌘N`, and ask *“What did we decide for Atlas?”* Inspect the `before` → `after` timeline, undo an edit, test a one-off exception (*“Train this time”* without overwriting a driving preference), or forget an entry while keeping chats and notes intact.
-4. **Project isolation & original passage search** — Create a project scope in **Memory**, attach a passage from an imported document as evidence, and search `SQLite` or `离线` in **Memory → All** to inspect exact character offsets or PDF page numbers (Quick Look). Switching spaces isolates memories, recent chats, and linked documents. Queries under three characters scan up to 2,000 eligible chunks.
-
-## Operational guides
+</details>
 
 <details>
 <summary>Local backups & restore</summary>
 
 Open **Settings → Local backups → Back up now**. Snapshots include saved chats and drafts, memories, captured sources, Wiki history, and Pudding Markdown notes; they exclude provider settings, credentials, and external folder originals.
 
-Choose a date and confirm **Restore and restart**. Pudding normally takes a safety snapshot first and opens a separate copy after restart (`restored-<id>/`, selected by `active-workspace`). If the workspace failed to load, recovery requires separate confirmation and skips the automatic snapshot. Reconnect external folders manually.
+Choose a date and confirm **Restore and restart**. Pudding normally saves a safety snapshot first and opens a separate copy after restart (`restored-<id>/`, selected by `active-workspace`). If the workspace failed to load, recovery requires separate confirmation and skips the automatic snapshot. Reconnect external folders manually.
 
 Snapshots are unencrypted SQLite files under `backups/` on the same disk as the workspace. Previous workspaces remain on disk; forgetting a memory does not erase older snapshots. Deleting a backup removes only the selected snapshot.
 
@@ -163,25 +212,16 @@ cargo test -p pudding local_wiki -- --ignored
 
 </details>
 
-## Roadmap & evaluation
+## Documentation
 
-Work follows the staged **v4 Phases 0–5** plan while closing V0.3/V0.5 desktop acceptance items:
-
-- **Phase 0** — Fix deterministic defects (false regex writes, weekend anchor, unified 240 Unicode scalar note limit) and freeze locator/scope/withdrawal rules.
-- **Phase 1–2** — Unify read-only evidence lookup across Memory, Wiki, authorized chats, and original passages; add rebuildable per-turn indexing, 6 read-only ops, evidence ledger, trial budgets, and an optional local planner.
-- **Phase 3–4** — Add dynamic entities/topics/relations with root-evidence deduplication, migrate Memory writes to unified `claim` extraction with a trip compatibility adapter, and add continuous Wiki maintenance with manual-edit protection.
-- **Phase 5 & evaluation** — Gate optional local vector search (`sqlite-vec` / local embeddings), derived observations, and cloud planning on controlled ablations (`FTS` → `+Wiki` → `+Entities/Relations` → `+Agentic Retrieval` → `+Optional Vectors`). Full accuracy benchmarking of the legacy regex prototype is replaced by **16 synthetic scenario groups (A–P)** and **6 long-term 90-day virtual user trajectories**. See [MEMORY_ARCHITECTURE.md](docs/en/MEMORY_ARCHITECTURE.md), [MVP.md](docs/en/MVP.md), and [PROGRESS.md](docs/en/PROGRESS.md).
-
-## Reading guide
-
-| Question | Document |
+| Looking for... | Read |
 | --- | --- |
-| What is built and what is next? | [Development progress](docs/en/PROGRESS.md) |
-| Which decisions are settled? | [Product direction](docs/en/PRODUCT.md) |
-| What should the staged milestones and evaluations prove? | [MVP scope and acceptance](docs/en/MVP.md) |
-| How does Pudding handle data, Wiki edits and delegated work? | [Architecture proposal](docs/en/ARCHITECTURE.md) |
-| How will dynamic memory, living Wiki maintenance, autonomous retrieval and evaluation evolve? | [Memory & Wiki architecture proposal](docs/en/MEMORY_ARCHITECTURE.md) |
-| How will the Rust agent runtime, compaction, read-only retrieval sessions and shared semantic layer evolve? | [Runtime & memory graph proposal](docs/en/RUNTIME.md) |
-| How do the companion, unified chat and workspace fit together? | [Interaction design](docs/en/DESIGN.md) |
-| Can I chat in Chinese while using an English interface? | [Internationalization](docs/en/I18N.md) |
-| How should coding agents work here? | [Working agreements](AGENTS.md) |
+| What's built and what's next | [Development progress](docs/en/PROGRESS.md) |
+| Settled product decisions | [Product direction](docs/en/PRODUCT.md) |
+| Staged milestones & evaluations | [MVP scope and acceptance](docs/en/MVP.md) |
+| Data flow, Wiki safety & permissions | [Architecture proposal](docs/en/ARCHITECTURE.md) |
+| v4 dynamic memory, living Wiki & retrieval | [Memory & Wiki architecture proposal](docs/en/MEMORY_ARCHITECTURE.md) |
+| Rust runtime, compaction & semantic layer | [Runtime & memory graph proposal](docs/en/RUNTIME.md) |
+| Companion poses & interaction design | [Interaction design](docs/en/DESIGN.md) |
+| Multi-language behavior | [Internationalization](docs/en/I18N.md) |
+| How coding agents contribute here | [Working agreements](AGENTS.md) |
