@@ -2,6 +2,7 @@
 pub mod chunks;
 pub mod compaction;
 pub mod evidence;
+pub mod semantic;
 pub mod service;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
