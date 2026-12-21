@@ -1,6 +1,6 @@
 # Pudding development progress
 
-[简体中文](../zh-CN/PROGRESS.md) · [Overview](../../README.md) · [MVP acceptance](MVP.md) · [Product decisions](PRODUCT.md)
+[简体中文](../zh-CN/PROGRESS.md) · [Overview](../../README.md) · [MVP acceptance](MVP.md) · [Product decisions](PRODUCT.md) · [Memory & Wiki architecture](MEMORY_ARCHITECTURE.md)
 
 **2026-12-21 · macOS V0.3.0 · Main snapshot `e31934c`**
 
@@ -20,7 +20,7 @@ Try recording “We chose SQLite for Atlas” and “Open issue: Atlas export fo
 
 | Area | Implemented | Remaining work or verification |
 | --- | --- | --- |
-| Desktop and character | Drag, hide and restore the companion, open quick chat and Home. Enlarging quick chat past 720 px shows the sidebar. Smaller windows use a drawer. Six SVG poses exist. Trips, model runs, saving and indexing trigger pose changes | Connect study mode and verify pose priority, reduced motion and text labels |
+| Desktop and character | Drag, hide and restore the companion, open quick chat and the unified chat window. Enlarging quick chat past 720 px shows the sidebar. Smaller windows use a drawer. Six SVG poses exist. Trips, model runs, saving and indexing trigger pose changes | Connect study mode and verify pose priority, reduced motion and text labels |
 | Chat and models | The WebView starts turns and retrieves local context. Rust checks requests and handles streaming. Separate chats and drafts survive restarts. Failed requests can be retried | Ollama has been tested. Live inference with OpenAI, DeepSeek and custom endpoints remains unverified |
 | Permissions and data | One action sends ordinary messages and manual references. Optional cloud lookup requires inline review only for matches. Keys are reused per provider and URL, with Keychain and session-only modes | The workspace database has no separate encryption and personal notes are plain text. Observation, delegation and external writes still need separate permissions |
 | Memory and links | M1.1 supports scoped decisions, events and preferences, change timeline (`before` → `after`), conflict review, rescheduling, undo, and zero-leak forget (SQLite schema v6). One trip per space | Replace pre-reply regex auto-writes with unified semantic extraction (`claim` + trip adapter), dynamic entities/topics, and root-evidence deduplication ([MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md)) |
