@@ -199,17 +199,27 @@ pub(super) fn logged(
     inverse: V,
     turn_key: Option<String>,
 ) -> R<()> {
-    write::log(
+    logged_detail(
         db,
         s,
-        "host",
-        &uid(db)?,
-        "",
         action,
-        &[id],
+        id,
         json!({"memory_id":id,"turn_key":turn_key}),
         inverse,
-    )?;
+    )
+}
+pub(super) fn logged_detail(
+    db: &Connection,
+    s: &str,
+    action: &str,
+    id: &str,
+    mut result: V,
+    inverse: V,
+) -> R<()> {
+    if result.is_object() && result.get("memory_id").is_none() {
+        result["memory_id"] = json!(id);
+    }
+    write::log(db, s, "host", &uid(db)?, "", action, &[id], result, inverse)?;
     Ok(())
 }
 #[cfg(test)]
@@ -223,7 +233,7 @@ pub(super) fn host_edit(db: &Connection, s: &str, mut r: V) -> rusqlite::Result<
 }
 
 pub(super) fn event_snapshot(db: &Connection, id: &str) -> rusqlite::Result<V> {
-    let raw:String=db.query_row("SELECT json_object('start_date',start_date,'end_date',end_date,'zone',zone,'route_open',route_open,'asked_at',asked_at) FROM memory_events WHERE memory_id=?",[id],|r|r.get(0))?;
+    let raw:String=db.query_row("SELECT json_object('start_date',start_date,'end_date',end_date,'zone',zone,'route_open',route_open,'asked_at',asked_at,'note',note) FROM memory_events WHERE memory_id=?",[id],|r|r.get(0))?;
     serde_json::from_str(&raw).map_err(|_| super::INVALID)
 }
 

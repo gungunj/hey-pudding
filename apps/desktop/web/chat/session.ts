@@ -224,6 +224,16 @@ export const useSession = create<Session>((set, get) => ({
       }).formatRange(new Date(start), new Date(end));
       answer = answer.replace("{{dates}}", dates).replace("{{zone}}", zone);
     }
+    if (reply.trip && answer.includes("{{note}}")) {
+      answer = answer.replace("{{note}}", reply.trip.note ?? "");
+    }
+    if (
+      (reply.key === "recallRoute" || reply.key === "recallTrip") &&
+      reply.trip?.note
+    ) {
+      answer =
+        answer + "\n" + copy.tripPlanLine.replace("{{note}}", reply.trip.note);
+    }
     const scopeId = scopeOf({ chats, selected });
     const tripBasis =
       (reply.key === "recallRoute" || reply.key === "recallTrip") && trip

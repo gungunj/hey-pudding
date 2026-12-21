@@ -5,7 +5,7 @@ pub fn record(db: &Connection, s: &str, id: &str) -> R<V> {
  'title',title,'body',body,'assertion_type',assertion_type,'confirmation',confirmation,'status',status,
  'visibility',visibility,'version',version,'supersedes_id',supersedes_id,'reason',reason,'first_seen_at',first_seen_at,
  'last_seen_at',last_seen_at,'created_at',created_at,'updated_at',updated_at,'event',
- CASE WHEN e.memory_id IS NOT NULL THEN json_object('start_date',start_date,'end_date',end_date,'due_date',due_date,'zone',zone,'route_open',json(CASE route_open WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END),'asked_at',asked_at) END)
+ CASE WHEN e.memory_id IS NOT NULL THEN json_object('start_date',start_date,'end_date',end_date,'due_date',due_date,'zone',zone,'route_open',json(CASE route_open WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END),'asked_at',asked_at,'note',note) END)
  FROM memories m LEFT JOIN memory_events e ON e.memory_id=m.id WHERE m.scope_id=? AND m.id=? AND status!='forgotten'",
  params![s,id],|r|r.get(0)).optional()?.ok_or_else(unavailable)?)?;
     if expired(&v["event"]) {
@@ -57,11 +57,12 @@ fn page(r: &V, k: &str, default: i64, max: i64) -> R<i64> {
     }
     Ok(n)
 }
-fn history(db: &Connection, s: &str, id: Option<&str>, bound: i64, limit: i64) -> R<Vec<V>> {
-    let mut st=db.prepare("SELECT json_object('seq',seq,'action',action,'affected_ids',json(affected_ids),'versions',json(versions),'created_at',created_at,'undoable',json(CASE WHEN inverse IS NULL THEN 'false' ELSE 'true' END))
- FROM memory_changes WHERE scope_id=?1 AND ((?2 IS NULL AND seq>?3) OR (?2 IS NOT NULL AND seq<?3 AND ?2 IN (SELECT value FROM json_each(affected_ids))))
+fn history(db: &Connection, s: &str, ids: Option<&[String]>, bound: i64, limit: i64) -> R<Vec<V>> {
+    let ids_json = ids.map(|v| json!(v).to_string());
+    let mut st=db.prepare("SELECT json_object('seq',seq,'action',action,'caller_id',caller_id,'affected_ids',json(affected_ids),'versions',json(versions),'before',json_extract(result,'$.before'),'after',json_extract(result,'$.after'),'choice',json_extract(result,'$.choice'),'turn_key',json_extract(result,'$.turn_key'),'created_at',created_at,'undoable',json(CASE WHEN inverse IS NULL THEN 'false' ELSE 'true' END))
+ FROM memory_changes WHERE scope_id=?1 AND ((?2 IS NULL AND seq>?3) OR (?2 IS NOT NULL AND seq<?3 AND EXISTS(SELECT 1 FROM json_each(affected_ids) a JOIN json_each(?2) b ON a.value=b.value)))
  ORDER BY CASE WHEN ?2 IS NULL THEN seq ELSE -seq END LIMIT ?4")?;
-    let rows = st.query_map(params![s, id, bound, limit + 1], |r| r.get(0))?;
+    let rows = st.query_map(params![s, ids_json, bound, limit + 1], |r| r.get(0))?;
     rows.map(|x| decode(x?)).collect()
 }
 pub(super) fn changes(db: &Connection, r: &V, s: &str) -> R<V> {
@@ -88,7 +89,18 @@ pub(super) fn inspect(db: &Connection, r: &V, s: &str) -> R<V> {
     } else {
         i64::MAX
     };
-    let mut rows = history(db, s, Some(id), before, n)?;
+    let mut chain = vec![id.to_owned()];
+    let mut cursor_id = m["supersedes_id"].as_str().map(str::to_owned);
+    while let Some(anc_id) = cursor_id.take() {
+        if chain.len() >= 10 || chain.contains(&anc_id) {
+            break;
+        }
+        if let Ok(anc) = record(db, s, &anc_id) {
+            chain.push(anc_id);
+            cursor_id = anc["supersedes_id"].as_str().map(str::to_owned);
+        }
+    }
+    let mut rows = history(db, s, Some(&chain), before, n)?;
     let mut out = json!({"memory":m,"evidence":evidence(db,s,id,true)?});
     if m["confirmation"] == "pending" && m["status"] == "active" {
         if let Some(mut pair) = review::related(db, s, &m)? {
@@ -148,7 +160,8 @@ fn resolve_memory_at_version(db: &Connection, current_scope: &str, item: &V) -> 
                     'end_date', e.end_date,
                     'due_date', e.due_date,
                     'zone', e.zone,
-                    'route_open', json(CASE e.route_open WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END)
+                    'route_open', json(CASE e.route_open WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END),
+                    'note', e.note
                 ) END
             )
             FROM memories m LEFT JOIN memory_events e ON e.memory_id = m.id
@@ -346,14 +359,27 @@ pub(super) fn turn_context(db: &Connection, r: &V, s: &str) -> R<V> {
 pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let s = string(space, "id")?;
     let seq = sequence(db, s)?;
-    let n = page(r, "limit", 5, 5)? as usize;
-    let mut budget = (page(r, "max_bytes", 8192, 8192)? as usize).saturating_sub(2);
+    let review = r["purpose"] == "review";
+    let max_limit = if review { 50 } else { 5 };
+    let max_budget = if review { 32768 } else { 8192 };
+    let n = page(r, "limit", 5, max_limit)? as usize;
+    let mut budget = (page(r, "max_bytes", 8192, max_budget)? as usize).saturating_sub(2);
     let q = r["query"].as_str().unwrap_or("").trim().to_lowercase();
     let target = match r.get("target") {
         None => "memory",
         Some(value) => value.as_str().ok_or_else(invalid)?,
     };
     let sources = target != "memory";
+    let filter = match r.get("filter") {
+        None | Some(V::Null) => None,
+        Some(value) => {
+            let f = value.as_str().ok_or_else(invalid)?;
+            if !review || !matches!(f, "all" | "ongoing" | "pending" | "recent") {
+                return Err(invalid());
+            }
+            Some(f)
+        }
+    };
     if q.len() > 1024
         || q.contains('\0')
         || !matches!(target, "memory" | "source" | "both")
@@ -363,11 +389,12 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     {
         return Err(invalid());
     }
-    let review = r["purpose"] == "review";
-    let pending_only = r["pending_only"] == true;
+    let pending_only = r["pending_only"] == true || filter == Some("pending");
     if pending_only && (!review || sources) {
         return Err(invalid());
     }
+    let ongoing_only = filter == Some("ongoing");
+    let recent_only = filter == Some("recent");
     let mut base = r.clone();
     let cursor = base.as_object_mut().ok_or_else(invalid)?.remove("cursor");
     let generation: i64 = if sources {
@@ -414,31 +441,8 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let ids = r["ids"].as_array().map(|v| json!(v).to_string());
     let long = q.chars().count() >= 3;
     let fts = format!("\"{}\"", q.replace('"', "\"\""));
-    let mut stmt=db.prepare("WITH candidates AS MATERIALIZED (
- SELECT m.id,m.title,m.body,m.kind,m.version,m.confirmation,m.semantic_key,m.updated_at,m.row_id
- FROM memories m WHERE scope_id=?1 AND (?9 IS NULL OR m.id IN (SELECT value FROM json_each(?9))) AND status='active' AND ((NOT ?10 AND confirmation='confirmed') OR (?2 AND confirmation='pending'))
- AND kind IN (SELECT value FROM json_each(?3)) AND EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id)
- ORDER BY updated_at DESC,id LIMIT ?4)
- SELECT id,title,body,kind,version,confirmation FROM candidates
- WHERE ?5='' OR lower(semantic_key)=?5 OR
- (CASE WHEN ?6 AND confirmation='confirmed' THEN row_id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?7)
- ELSE instr(lower(title),?5)>0 OR instr(lower(body),?5)>0 END)
- ORDER BY coalesce(lower(semantic_key)=?5,0) DESC,(lower(title)=?5) DESC,(instr(lower(body),?5)>0) DESC,updated_at DESC,id
- LIMIT -1 OFFSET ?8")?;
     let short = !long && !q.is_empty();
     let cap = if short { 2000 } else { -1 };
-    let mut rows = stmt.query(params![
-        s,
-        review,
-        kinds.to_string(),
-        cap,
-        q,
-        long,
-        fts,
-        offset as i64,
-        ids,
-        pending_only
-    ])?;
     let mut hits = vec![];
     let mut out = json!({"snapshot_seq":seq,"passages":[],"truncated":false});
     if review {
@@ -491,6 +495,35 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     let mut more_memories = false;
     let memory_limit = n - passages.len();
     if target != "source" {
+        let mut stmt=db.prepare("WITH candidates AS MATERIALIZED (
+ SELECT m.id,m.title,m.body,m.kind,m.version,m.confirmation,m.semantic_key,m.updated_at,m.row_id,m.supersedes_id
+ FROM memories m WHERE scope_id=?1 AND (?9 IS NULL OR m.id IN (SELECT value FROM json_each(?9))) AND status='active' AND ((NOT ?10 AND confirmation='confirmed') OR (?2 AND confirmation='pending'))
+ AND kind IN (SELECT value FROM json_each(?3))
+ AND (NOT ?11 OR (m.confirmation='confirmed' AND m.kind='event'))
+ AND (NOT ?12 OR m.version>1 OR m.supersedes_id IS NOT NULL OR EXISTS(SELECT 1 FROM memory_changes c WHERE c.scope_id=m.scope_id AND c.action IN ('reschedule','correct','resolve_review','confirm','undo','update_plan') AND m.id IN (SELECT value FROM json_each(c.affected_ids))))
+ AND EXISTS(SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id)
+ ORDER BY updated_at DESC,id LIMIT ?4)
+ SELECT id,title,body,kind,version,confirmation FROM candidates
+ WHERE ?5='' OR lower(semantic_key)=?5 OR
+ (CASE WHEN ?6 AND confirmation='confirmed' THEN row_id IN (SELECT rowid FROM memories_fts WHERE memories_fts MATCH ?7)
+ ELSE instr(lower(title),?5)>0 OR instr(lower(body),?5)>0 END)
+ OR EXISTS(SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id JOIN turns t ON t.chat=src.chat AND t.step=src.step WHERE v.memory_id=candidates.id AND src.kind='turn' AND src.state='active' AND instr(lower(json_extract(t.body,'$.question')),?5)>0)
+ ORDER BY coalesce(lower(semantic_key)=?5,0) DESC,(lower(title)=?5) DESC,(instr(lower(body),?5)>0) DESC,updated_at DESC,id
+ LIMIT -1 OFFSET ?8")?;
+        let mut rows = stmt.query(params![
+            s,
+            review,
+            kinds.to_string(),
+            cap,
+            q,
+            long,
+            fts,
+            offset as i64,
+            ids,
+            pending_only,
+            ongoing_only,
+            recent_only
+        ])?;
         if short && db.query_row("SELECT EXISTS(SELECT 1 FROM memories WHERE scope_id=?1 AND status='active' AND ((NOT ?4 AND confirmation='confirmed') OR (?2 AND confirmation='pending')) AND kind IN (SELECT value FROM json_each(?3)) LIMIT 1 OFFSET 2000)",params![s,review,kinds.to_string(),pending_only],|r|r.get::<_,bool>(0))? {out["truncated"]=json!(true);}
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
@@ -512,6 +545,7 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
                         v.split(|ch: char| !ch.is_ascii_alphanumeric())
                             .any(|t| t.eq_ignore_ascii_case(&q))
                     })
+                && !turn_text_matches_latin(db, &id, &q)?
             {
                 offset += 1;
                 continue;
@@ -525,6 +559,15 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
                 budget = budget.saturating_sub(1)
             }
             let mut hit = json!({"memory_id":id,"version":m["version"],"title":m["title"],"kind":m["kind"],"status":"active","confirmation":m["confirmation"],"citations":evidence(db,s,&id,false)?,"excerpt":""});
+            if review {
+                hit["updated_at"] = m["updated_at"].clone();
+                if !m["semantic_key"].is_null() {
+                    hit["semantic_key"] = m["semantic_key"].clone();
+                }
+                if !m["event"].is_null() {
+                    hit["event"] = m["event"].clone();
+                }
+            }
             // Full provenance is available via inspect. Long evidence lists
             // must not push an item beyond the review page byte budget.
             if review && hit["citations"].as_array().is_some_and(|v| v.len() > 5) {
@@ -571,6 +614,27 @@ pub(super) fn fetch(db: &Connection, r: &V, space: &V) -> R<V> {
     out["passages"] = json!(passages);
     out["hits"] = json!(hits);
     Ok(out)
+}
+
+fn turn_text_matches_latin(db: &Connection, id: &str, q: &str) -> R<bool> {
+    let mut stmt = db.prepare(
+        "SELECT json_extract(t.body,'$.question') FROM memory_evidence v
+         JOIN memory_sources src ON src.id=v.source_id
+         JOIN turns t ON t.chat=src.chat AND t.step=src.step
+         WHERE v.memory_id=? AND src.kind='turn' AND src.state='active'",
+    )?;
+    let mut rows = stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        if let Some(text) = row.get::<_, Option<String>>(0)? {
+            if text
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|t| t.eq_ignore_ascii_case(q))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn passages_for(

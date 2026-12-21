@@ -196,3 +196,58 @@ it("sends trip confirmation and withdrawal as explicit changes", () => {
     { action: "clearTrip", id: "trip:0:0", expectedVersion: 1 },
   ]);
 });
+
+it("M03: postpones a confirmed trip relatively in ZH and EN and recalls only new dates", () => {
+  trip();
+  state().edit("把旅行推迟一周");
+  expect(state().respondLocally()).toBe(true);
+  restart();
+  expect(state().trip).toMatchObject({
+    start: "2026-12-26",
+    end: "2026-12-27",
+    routeOpen: true,
+    source,
+  });
+  state().edit("Postpone the trip a week");
+  expect(state().respondLocally()).toBe(true);
+  restart();
+  expect(state().trip).toMatchObject({
+    start: "2027-01-02",
+    end: "2027-01-03",
+  });
+  state().start();
+  state().edit("What are the trip dates?");
+  expect(state().respondLocally()).toBe(true);
+  const answer = state().chats[0].turns[0].answer;
+  expect(answer).toContain("Jan 2");
+  expect(answer).not.toContain("Dec 19");
+  expect(answer).not.toContain("Dec 26");
+});
+
+it("M04: keeps standing driving preference intact when a one-off trip exception is stated", () => {
+  state().edit("我通常自驾");
+  state().send();
+  expect(state().memories).toHaveLength(1);
+  expect(state().memories[0].category).toBe("preference");
+
+  state().edit("周末想去海边，路线还没定");
+  expect(state().respondLocally()).toBe(true);
+  state().edit("对");
+  expect(state().respondLocally()).toBe(true);
+
+  state().edit("这次坐高铁");
+  expect(state().respondLocally()).toBe(true);
+  expect(state().trip?.note).toBe("这次坐高铁");
+  expect(state().memories).toHaveLength(1);
+  expect(state().memories[0].text).toBe("我通常自驾");
+
+  restart();
+  state().start();
+  state().edit("What are the trip dates?");
+  expect(state().respondLocally()).toBe(true);
+  expect(state().chats[0].turns[0].answer).toContain("这次坐高铁");
+
+  state().forgetTrip();
+  expect(state().memories).toHaveLength(1);
+  expect(state().memories[0].text).toBe("我通常自驾");
+});

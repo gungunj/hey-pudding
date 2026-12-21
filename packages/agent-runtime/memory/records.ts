@@ -16,7 +16,14 @@ export type Memory = {
 const decision =
   /^(?:项目决策|决策|决定)[：:]|^(?:我们|我|本项目|项目|团队|[\w\p{Script=Han} -]{1,32}项目).{0,24}?(?:决定(?:了)?|确定采用|最终选择|定下来用|选定).+|^(?:project decision|decision):|^(?:we|i|the team|our team) (?:have |finally )?(?:decided|chose|agreed to)\b/iu;
 const preference =
-  /^(?:个人偏好|偏好)[：:]|^我(?:个人)?(?:更|比较|一直|通常)?(?:偏好|喜欢|习惯|倾向于).+|^(?:preference:|i (?:usually |generally )?(?:prefer|like|always use)\b)/i;
+  /^(?:个人偏好|偏好)[：:]|^我(?:个人|平时|通常|一般)?(?:更|比较|一直|通常|平时)?(?:偏好|喜欢|习惯|倾向于|自驾|开车|坐高铁|坐火车|坐飞机).*|^(?:preference:|i (?:usually |generally |normally |always )?(?:prefer|like|always use|drive|take the train|fly)\b)/i;
+const oneOffMarker =
+  /这次|这趟|本次|这周末|今次|临时|仅这次|只这一次|单次|\b(?:this time|this trip|this weekend|just this once|for this trip|this once)\b/i;
+const generalMarker =
+  /以后都|今后都|从现在开始|以后改|通常|平时|一般都|长期|\b(?:from now on|in general|usually|normally|always)\b/i;
+export function isOneOffException(text: string): boolean {
+  return oneOffMarker.test(text) && !generalMarker.test(text);
+}
 const event =
   /^(?:待办(?:事项)?|任务|事件|日程|提醒我|帮我记得)[：: ]*.+|^(?:我(?:要|需要|得)?|我要在)?(?:今天|明天|后天|下周[一二三四五六日天]?|周[一二三四五六日天]|\d{4}-\d\d-\d\d)(?:我)?(?:要|得|需要|有|去|开会|考试|提交|交付|完成|参加|复习|开|做|发).*|^(?:我需要(?!你)|我得|我还有一个待办).+|^(?:to-?do|task|event|appointment):|^(?:remind me to|i (?:need to|have to|have (?:a|an) (?:meeting|exam|appointment|deadline)|must|will))\b/i;
 const openIssue =
@@ -117,6 +124,7 @@ export function extract(
       continue;
     const category = categoryOf(raw);
     if (!category) continue;
+    if (category === "preference" && isOneOffException(raw)) continue;
     const record: Memory = {
       id: source.chat + "-" + source.step + "-" + found.length,
       category,

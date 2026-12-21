@@ -10,6 +10,7 @@ export type Trip = {
   routeOpen: boolean;
   confirmed: boolean;
   askedAt?: number;
+  note?: string;
 };
 export function day(zone: string, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -107,7 +108,7 @@ export function intent(text: string, trip: Trip | undefined, now = new Date()) {
   )
     return "resolved";
   if (
-    /昨天.{0,15}(没定|待定|没决定|没确定|没想好|没做完|没解决|未完成|没聊完)|(?:行程|旅行|路线|出行).{0,12}(什么|哪天|没定|还记得|什么时候)|(?:还记得|什么时候).{0,8}(旅行|出行)|what.{0,24}(?:leave open|undecided|unresolved|left open)|when.{0,16}(?:trip|travel)/i.test(
+    /昨天.{0,15}(没定|待定|没决定|没确定|没想好|没做完|没解决|未完成|没聊完)|(?:行程|旅行|路线|出行).{0,12}(什么|哪天|日期|没定|还记得|什么时候)|(?:哪天|什么时候).{0,8}(出发|旅行|出行)|(?:还记得|什么时候).{0,8}(旅行|出行)|what.{0,24}(?:leave open|undecided|unresolved|left open|trip dates?)|when.{0,16}(?:trip|travel)/i.test(
       text,
     )
   )
@@ -123,11 +124,85 @@ type Reply = {
     | "withdrawn"
     | "resolved"
     | "reopened"
+    | "tripPlanUpdated"
     | "recallRoute"
     | "recallTrip";
   trip?: Trip;
   source?: Source;
 };
+
+const zhNumbers: Record<string, number> = {
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+};
+const enNumbers: Record<string, number> = {
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+};
+const transportNotePattern =
+  /自驾|开车|驾车|高铁|动车|火车|列车|飞机|航班|大巴|客车|地铁|公交|打车|骑行|步行|\b(?:drive|driving|car|train|rail|flight|fly|plane|bus|subway|metro|taxi|bike|walk)\b/i;
+
+function parseCount(raw: string): number | undefined {
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const lower = raw.toLowerCase();
+  return zhNumbers[raw] ?? enNumbers[lower];
+}
+
+export function parseRelativeShift(text: string): number | undefined {
+  const zhMatch = text.match(
+    /(推迟|延后|往后推|顺延|改晚|提前|往前推)\s*(?:了)?\s*([一二两三四五六七]|\d+)\s*(?:个)?(周|星期|礼拜|天|日)/,
+  );
+  if (zhMatch) {
+    const count = parseCount(zhMatch[2]);
+    if (!count || count > 365) return;
+    const sign = /提前|往前推/.test(zhMatch[1]) ? -1 : 1;
+    const unit = /周|星期|礼拜/.test(zhMatch[3]) ? 7 : 1;
+    return sign * count * unit;
+  }
+  const enMatch = text.match(
+    /\b(postpone|delay|push back|move back|move up|bring forward)\b.{0,24}?\b(a|an|one|two|three|four|five|six|seven|\d+)\s*(weeks?|days?)\b/i,
+  );
+  if (enMatch) {
+    const count = parseCount(enMatch[2]);
+    if (!count || count > 365) return;
+    const sign = /move up|bring forward/i.test(enMatch[1]) ? -1 : 1;
+    const unit = /^week/i.test(enMatch[3]) ? 7 : 1;
+    return sign * count * unit;
+  }
+}
+
+const oneOffTripMarker =
+  /这次|这趟|本次|这周末|今次|临时|仅这次|只这一次|单次|\b(?:this time|this trip|this weekend|just this once|for this trip|this once)\b/i;
+const generalTripMarker =
+  /以后都|今后都|从现在开始|以后改|通常|平时|一般都|长期|\b(?:from now on|in general|usually|normally|always)\b/i;
+
+function mergeTripNote(existing: string | undefined, next: string): string {
+  const clean = next.trim();
+  if (!existing) return clean.slice(0, 240);
+  if (existing.toLowerCase().includes(clean.toLowerCase())) return existing;
+  const parts = existing
+    .split(" · ")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const nextIsTransport = transportNotePattern.test(clean);
+  const kept = nextIsTransport
+    ? parts.filter((p) => !transportNotePattern.test(p))
+    : parts;
+  return [...kept, clean].join(" · ").slice(0, 240);
+}
 
 function range(text: string, zone: string, now: Date) {
   const dates = [...text.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)].map((m) => m[0]);
@@ -166,10 +241,39 @@ export function conversation(
         text,
       )
     ) {
+      if (/下周末|next weekend/i.test(text)) {
+        const weekend = new Date(trip.end + "T00:00:00Z").getUTCDay();
+        const delta = weekend === 0 ? 6 : weekend === 6 ? 7 : 6 - weekend;
+        const nextStart = add(trip.start, delta < 1 ? delta + 7 : delta);
+        const nextEnd = add(trip.end, delta < 1 ? delta + 7 : delta);
+        if (!validDates(nextStart, nextEnd, trip.zone, now))
+          return { key: "invalidDates", trip };
+        return { key: "accepted", trip: { ...trip, start: nextStart, end: nextEnd } };
+      }
       const [start, end] = range(text, trip.zone, now);
       if (!validDates(start, end, trip.zone, now))
         return { key: "invalidDates", trip };
       return { key: "accepted", trip: { ...trip, start, end } };
+    }
+    const shift = parseRelativeShift(text);
+    if (shift !== undefined && /行程|旅行|出行|\b(?:trip|travel)\b/i.test(text)) {
+      const nextStart = add(trip.start, shift);
+      const nextEnd = add(trip.end, shift);
+      if (!validDates(nextStart, nextEnd, trip.zone, now))
+        return { key: "invalidDates", trip };
+      return { key: "accepted", trip: { ...trip, start: nextStart, end: nextEnd } };
+    }
+    if (
+      !action &&
+      oneOffTripMarker.test(text) &&
+      !generalTripMarker.test(text) &&
+      text.length <= 160 &&
+      !/[?？]|不要记|不用记|别记|帮朋友|取消|\b(?:for a friend|cancel|don't remember)\b/i.test(
+        text,
+      )
+    ) {
+      const note = mergeTripNote(trip.note, text);
+      return { key: "tripPlanUpdated", trip: { ...trip, note } };
     }
     if (action === "recall")
       return {

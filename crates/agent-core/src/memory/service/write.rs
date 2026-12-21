@@ -165,6 +165,31 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
     // Native extraction can repeat a prior fact with a different label or source.
     // Attach independent evidence only for exact matches. External proposals stay separate.
     let extraction = (auto.is_some() || r["context_origins"].is_array()) && key.is_none();
+    if extraction && kind == "preference" {
+        let mut one_off = review::is_one_off_exception(body);
+        if !one_off && r["origin"]["kind"] == "turn" {
+            if let Some((a, b)) = r["origin"]["native_key"]
+                .as_str()
+                .and_then(|k| k.split_once(':'))
+            {
+                if let (Ok(chat), Ok(step)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                    if let Ok(Some(Some(q))) = db
+                        .query_row(
+                            "SELECT json_extract(t.body,'$.question') FROM turns t JOIN chats c ON c.id=t.chat WHERE c.scope_id=? AND t.chat=? AND t.step=?",
+                            params![s, chat, step],
+                            |row| row.get::<_, Option<String>>(0),
+                        )
+                        .optional()
+                    {
+                        one_off = review::is_one_off_exception(&q);
+                    }
+                }
+            }
+        }
+        if one_off {
+            return Err(invalid());
+        }
+    }
     let mut st = db.prepare(
         "SELECT m.id,m.body,m.confirmation,EXISTS(
             SELECT 1 FROM memory_evidence v WHERE v.memory_id=m.id AND v.fingerprint=?4)
@@ -262,7 +287,11 @@ fn store(db: &Connection, s: &str, r: &V, auto: Option<&str>) -> R<Outcome> {
             attach(db, &id, &extra)?;
         }
     }
-    let result = json!({"memory_id":id,"outcome":if clash{"pending_conflict"}else if review.is_some(){"pending_review"}else{"created"},"confirmation":confirmation});
+    let mut after = json!({"body": body});
+    if kind == "event" && !r["event"].is_null() {
+        after["event"] = r["event"].clone();
+    }
+    let result = json!({"memory_id":id,"outcome":if clash{"pending_conflict"}else if review.is_some(){"pending_review"}else{"created"},"confirmation":confirmation,"after":after});
     Ok((vec![id], result, json!({"withdraw":true})))
 }
 
@@ -342,10 +371,11 @@ fn undo(db: &Connection, s: &str, r: &V) -> R<Outcome> {
         event(db, id, &inv["event"], &V::Null)?;
         if inv["trip"] == true {
             db.execute(
-                "UPDATE memory_events SET route_open=?,asked_at=? WHERE memory_id=?",
+                "UPDATE memory_events SET route_open=?,asked_at=?,note=? WHERE memory_id=?",
                 params![
                     inv["event"]["route_open"].as_i64(),
                     inv["event"]["asked_at"].as_i64(),
+                    inv["event"]["note"].as_str(),
                     id
                 ],
             )?;
@@ -384,13 +414,22 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
                         [id],
                     )?;
                     inverse = json!({"separate":true,"key":m["semantic_key"]});
+                    result["choice"] = json!("separate");
+                    result["after"] = json!({"body": m["body"]});
                 }
                 "ignore" => {
                     // Leave shared source turns available to other memories.
                     db.execute("UPDATE memories SET status='withdrawn' WHERE id=?", [id])?;
+                    result["choice"] = json!("ignore");
                 }
-                "merge" => {
-                    let body = string(r, "body")?;
+                choice @ ("merge" | "replace") => {
+                    let body = if r.get("body").is_some() && !r["body"].is_null() {
+                        string(r, "body")?
+                    } else if choice == "replace" {
+                        string(&m, "body")?
+                    } else {
+                        return Err(invalid());
+                    };
                     let new_id = uid(db)?;
                     let mut next = m.clone();
                     next["body"] = json!(body);
@@ -398,36 +437,79 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
                     next["supersedes_id"] = json!(old_id);
                     next["confirmation"] = json!("confirmed");
                     next["assertion_type"] = json!("user_stated");
-                    let restricted = db.query_row("SELECT EXISTS(SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id IN (?,?) AND src.visibility='local_only')",params![id,old_id],|row|row.get::<_,bool>(0))?;
-                    next["visibility"] = json!(if restricted
-                        || old["visibility"] == "local_only"
-                        || m["visibility"] == "local_only"
-                    {
+                    let restricted = if choice == "merge" {
+                        db.query_row("SELECT EXISTS(SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id IN (?,?) AND src.visibility='local_only')",params![id,old_id],|row|row.get::<_,bool>(0))?
+                            || old["visibility"] == "local_only"
+                            || m["visibility"] == "local_only"
+                    } else {
+                        db.query_row("SELECT EXISTS(SELECT 1 FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id=? AND src.visibility='local_only')",params![id],|row|row.get::<_,bool>(0))?
+                            || m["visibility"] == "local_only"
+                    };
+                    next["visibility"] = json!(if restricted {
                         "local_only"
                     } else {
                         "private"
                     });
+                    let turn_key: Option<String> = db
+                        .query_row(
+                            "SELECT src.native_key FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id
+                             WHERE v.memory_id=? AND src.kind='turn' AND src.state='active' ORDER BY v.rowid LIMIT 1",
+                            [id],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
                     db.execute(
                         "UPDATE memories SET status='superseded' WHERE id IN (?,?)",
                         params![id, old_id],
                     )?;
                     insert(db, &new_id, &next)?;
+                    let mut new_event = V::Null;
                     if m["kind"] == "event" {
-                        let source = match string(r, "event_from")? {
+                        let event_from = if r.get("event_from").is_some() && !r["event_from"].is_null() {
+                            string(r, "event_from")?
+                        } else if choice == "replace" {
+                            "candidate"
+                        } else {
+                            return Err(invalid());
+                        };
+                        let source = match event_from {
                             "existing" => old,
                             "candidate" => &m,
                             _ => return Err(invalid()),
                         };
                         event(db, &new_id, &source["event"], &V::Null)?;
+                        new_event = source["event"].clone();
                     }
-                    db.execute("INSERT INTO memory_evidence(id,memory_id,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at)
-                     SELECT lower(hex(randomblob(16))),?1,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at
-                     FROM memory_evidence WHERE memory_id IN (?2,?3)
-                     ON CONFLICT(memory_id,fingerprint) DO NOTHING",params![new_id,id,old_id])?;
+                    if choice == "merge" {
+                        db.execute("INSERT INTO memory_evidence(id,memory_id,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at)
+                         SELECT lower(hex(randomblob(16))),?1,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at
+                         FROM memory_evidence WHERE memory_id IN (?2,?3)
+                         ON CONFLICT(memory_id,fingerprint) DO NOTHING",params![new_id,id,old_id])?;
+                    } else {
+                        db.execute("INSERT INTO memory_evidence(id,memory_id,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at)
+                         SELECT lower(hex(randomblob(16))),?1,source_id,locator,actor_kind,agent_id,session_id,fingerprint,observed_at
+                         FROM memory_evidence WHERE memory_id=?2
+                         ON CONFLICT(memory_id,fingerprint) DO NOTHING",params![new_id,id])?;
+                    }
                     origin::times(db, &new_id)?;
                     bump(db, old_id)?;
                     inverse = json!({"merged":true});
-                    result = json!({"memory_id":new_id,"previous_id":old_id});
+                    let mut before = json!({"body": old["body"]});
+                    let mut after = json!({"body": body});
+                    if m["kind"] == "event" {
+                        before["event"] = old["event"].clone();
+                        after["event"] = new_event;
+                    }
+                    result = json!({
+                        "memory_id": new_id,
+                        "previous_id": old_id,
+                        "choice": choice,
+                        "before": before,
+                        "after": after,
+                    });
+                    if let Some(tk) = turn_key {
+                        result["turn_key"] = json!(tk);
+                    }
                     ids.extend([old_id.to_owned(), new_id]);
                 }
                 _ => return Err(invalid()),
@@ -454,7 +536,15 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
             }
             attach(db, &new_id, &o)?;
             inverse = json!({"restore":true});
-            result = json!({"previous_id":id,"memory_id":new_id});
+            result = json!({
+                "previous_id": id,
+                "memory_id": new_id,
+                "before": { "body": m["body"] },
+                "after": { "body": body },
+            });
+            if r["origin"]["kind"] == "turn" {
+                result["turn_key"] = r["origin"]["native_key"].clone();
+            }
             ids.push(new_id);
         }
         "confirm" if pending => {
@@ -486,6 +576,11 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
             )?;
             inverse = json!({"pending":true,"reply":reply});
             result["confirmation"] = json!("confirmed");
+            let mut after = json!({"body": m["body"]});
+            if !m["event"].is_null() {
+                after["event"] = m["event"].clone();
+            }
+            result["after"] = after;
         }
         "reject" if pending => {
             suppress(db, s, &m, "rejected")?;
@@ -512,14 +607,54 @@ fn edit(db: &Connection, s: &str, r: &V, action: &str) -> R<Outcome> {
                 return Err(invalid());
             }
             event(db, id, &r["event"], &m["event"])?;
+            let updated_event = record(db, s, id)?["event"].clone();
+            result["before"] = json!({"event": m["event"]});
+            result["after"] = json!({"event": updated_event});
             inverse = json!({"event":m["event"]});
         }
         "forget" => {
-            suppress(db, s, &m, "forgotten")?;
-            db.execute("UPDATE memory_changes SET inverse=NULL WHERE scope_id=? AND ? IN (SELECT value FROM json_each(affected_ids))",params![s,id])?;
-            db.execute("UPDATE memories SET status='forgotten',title='',body='',reason=NULL,semantic_key=NULL WHERE id=?",[id])?;
-            db.execute("DELETE FROM memory_events WHERE memory_id=?", [id])?;
-            db.execute("DELETE FROM memory_evidence WHERE memory_id=?", [id])?;
+            // Walk superseded ancestors and scrub any that are orphaned once this record is forgotten.
+            let mut next_ancestor = m["supersedes_id"].as_str().map(str::to_owned);
+            let mut targets = vec![(id.to_owned(), m.clone())];
+            let mut depth = 0;
+            while let Some(anc_id) = next_ancestor.take() {
+                if depth >= 20 {
+                    break;
+                }
+                depth += 1;
+                if let Ok(anc) = record(db, s, &anc_id) {
+                    if anc["status"] == "superseded" {
+                        let parent = anc["supersedes_id"].as_str().map(str::to_owned);
+                        targets.push((anc_id, anc));
+                        next_ancestor = parent;
+                    }
+                }
+            }
+            let mut first = true;
+            for (target_id, target_mem) in targets {
+                if !first {
+                    let still_referenced: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM memories WHERE supersedes_id=? AND status!='forgotten')",
+                        [&target_id],
+                        |row| row.get(0),
+                    )?;
+                    if still_referenced {
+                        break;
+                    }
+                }
+                first = false;
+                suppress(db, s, &target_mem, "forgotten")?;
+                db.execute(
+                    "UPDATE memory_changes SET inverse=NULL,result='{\"redacted\":true}' WHERE scope_id=? AND ? IN (SELECT value FROM json_each(affected_ids))",
+                    params![s, target_id],
+                )?;
+                db.execute(
+                    "UPDATE memories SET status='forgotten',title='',body='',reason=NULL,semantic_key=NULL,supersedes_id=NULL WHERE id=?",
+                    [&target_id],
+                )?;
+                db.execute("DELETE FROM memory_events WHERE memory_id=?", [&target_id])?;
+                db.execute("DELETE FROM memory_evidence WHERE memory_id=?", [&target_id])?;
+            }
             result = json!({"forgotten_id":id});
         }
         _ => return Err(err("invalidState")),

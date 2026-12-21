@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeft, Search, X } from "lucide-react";
 import { scopeOf, useSession } from "../chat/session";
 import { useDisk } from "../chat/workspace";
-import { syncMemory, useProjection } from "@agent-runtime/memory/projection";
+import {
+  syncMemory,
+  useMemoryNotice,
+  useProjection,
+} from "@agent-runtime/memory/projection";
 import { useModel } from "@agent-runtime/pi/models";
 import type { Note } from "../notes/notes";
-import { tripId, type Source } from "@agent-runtime/memory/memory";
+import { spaceLabel, tripId, type Source } from "@agent-runtime/memory/memory";
+import { formatEventDates } from "../chat/turnContext";
 import { errorCode } from "@agent-runtime/ipc";
 import {
   mutate,
@@ -28,13 +33,31 @@ type Props = {
 };
 
 type Save = SaveMemory;
-type KindFilter = "pending" | "" | "decision" | "event" | "preference";
+type KindFilter =
+  | ""
+  | "ongoing"
+  | "pending"
+  | "recent"
+  | "decision"
+  | "event"
+  | "preference";
+
+const FILTER_TABS: readonly KindFilter[] = [
+  "",
+  "ongoing",
+  "pending",
+  "recent",
+  "decision",
+  "event",
+  "preference",
+];
 
 export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const { t } = useTranslation();
   const scope_id = useSession(scopeOf);
   const { current, epoch } = useProjection();
   const disabled = !!useDisk((s) => s.error) || !!useModel((s) => s.run);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<KindFilter>(
     initial === "pending" ? "pending" : "",
@@ -50,6 +73,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   );
   const [detail, setDetail] = useState<Detail>();
   const [notice, setNotice] = useState("");
+  const [noticeMemoryId, setNoticeMemoryId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [editInitial, setEditInitial] = useState(!!autoEdit);
@@ -60,18 +84,43 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     setEditInitial(!!autoEdit);
   }, [initial, autoEdit]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const ready = current?.scope.id === scope_id;
   const id = passage ? undefined : focus || page?.hits[0]?.memory_id;
+  const currentScopeLabel = current ? spaceLabel(current.scope, t) : "";
   const search = {
     scope_id,
     query,
     purpose: "review",
+    limit: 25,
+    max_bytes: 32768,
     target: query.trim() && !kind ? "both" : "memory",
     ...(kind === "pending"
-      ? { pending_only: true }
-      : kind
-        ? { kinds: [kind] }
-        : {}),
+      ? { filter: "pending", pending_only: true }
+      : kind === "ongoing" || kind === "recent"
+        ? { filter: kind }
+        : kind
+          ? { kinds: [kind] }
+          : {}),
   };
 
   useEffect(() => {
@@ -135,6 +184,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     if (disabled || busy || scopeOf(useSession.getState()) !== scope_id) return;
     setBusy(true);
     setNotice("");
+    setNoticeMemoryId(undefined);
     try {
       await syncMemory();
       const result = await mutate(action, {
@@ -142,12 +192,34 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
         ...fields,
       });
       setEditInitial(false);
-      setFocus(
-        kind === "pending" ||
-          ["forget", "reject", "undo", "resolve_review"].includes(action)
-          ? ""
-          : (result.memory_id ?? focus),
-      );
+      if (action === "forget") {
+        const forgottenId = (fields as { memory_id?: string }).memory_id;
+        if (forgottenId) {
+          const noticeState = useMemoryNotice.getState();
+          const filtered = noticeState.items.filter((i) => i.id !== forgottenId);
+          if (filtered.length !== noticeState.items.length) {
+            noticeState.set(filtered);
+          }
+        }
+      }
+      const resolvedViewId =
+        action === "resolve_review" && result.memory_id
+          ? result.memory_id
+          : undefined;
+      if (resolvedViewId && kind === "pending" && page?.pending_count === 1) {
+        setKind("");
+        setFocus(resolvedViewId);
+      } else {
+        setFocus(
+          kind === "pending" ||
+            ["forget", "reject", "undo", "resolve_review"].includes(action)
+            ? ""
+            : (result.memory_id ?? focus),
+        );
+      }
+      if (resolvedViewId && !(kind === "pending" && page?.pending_count === 1)) {
+        setNoticeMemoryId(resolvedViewId);
+      }
       setNotice(
         result.outcome === "duplicate"
           ? "claimDuplicate"
@@ -221,13 +293,32 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
       {notice && (
         <div className="memory-toast" role="status">
           <span>{t(notice)}</span>
-          <button
-            className="btn-icon"
-            aria-label={t("close")}
-            onClick={() => setNotice("")}
-          >
-            <X />
-          </button>
+          <div className="memory-action-row">
+            {noticeMemoryId && (
+              <button
+                className="btn-link"
+                onClick={() => {
+                  const targetId = noticeMemoryId;
+                  setKind("");
+                  setFocus(targetId);
+                  setNotice("");
+                  setNoticeMemoryId(undefined);
+                }}
+              >
+                {t("viewUpdatedMemory")}
+              </button>
+            )}
+            <button
+              className="btn-icon"
+              aria-label={t("close")}
+              onClick={() => {
+                setNotice("");
+                setNoticeMemoryId(undefined);
+              }}
+            >
+              <X />
+            </button>
+          </div>
         </div>
       )}
 
@@ -236,6 +327,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
           <div className="memory-search-box">
             <Search size={15} />
             <input
+              ref={searchRef}
               type="search"
               aria-label={t(kind ? "searchMemories" : "searchMemoryText")}
               placeholder={t(kind ? "searchMemories" : "searchMemoryText")}
@@ -245,69 +337,99 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
                 setQuery(e.target.value);
                 setFocus("");
                 setNotice("");
+                setNoticeMemoryId(undefined);
               }}
             />
           </div>
           <div className="memory-tabs" role="tablist">
-            {(["", "pending", "decision", "event", "preference"] as const).map(
-              (k) => (
-                <button
-                  key={k || "all"}
-                  role="tab"
-                  aria-selected={kind === k}
-                  onClick={() => {
-                    if (k !== kind) setPage(undefined);
-                    setEditInitial(false);
-                    setKind(k);
-                    setFocus("");
-                  }}
-                >
-                  {k === "pending" ? (
-                    <>
-                      {t("reviewQueue")}{" "}
-                      <span className="memory-count">
-                        {page?.pending_count ?? "…"}
-                      </span>
-                    </>
-                  ) : k ? (
-                    t(k)
-                  ) : (
-                    t("allMemories")
-                  )}
-                </button>
-              ),
-            )}
-          </div>
-          <div className="memory-list">
-            {page?.hits.map((h) => (
+            {FILTER_TABS.map((k) => (
               <button
-                key={h.memory_id}
-                className="memory-item"
-                aria-pressed={id === h.memory_id}
+                key={k || "all"}
+                role="tab"
+                aria-selected={kind === k}
                 onClick={() => {
-                  setSelectedPassage(undefined);
-                  setFocus(h.memory_id);
+                  if (k !== kind) setPage(undefined);
                   setEditInitial(false);
-                  setNotice("");
+                  setKind(k);
+                  setFocus("");
                 }}
               >
-                <div className="memory-item-meta">
-                  <span>{t(h.kind)}</span>
-                  {h.confirmation === "pending" ? (
-                    <span className="memory-badge pending">
-                      {t("claimPending")}
+                {k === "pending" ? (
+                  <>
+                    {t("reviewQueue")}{" "}
+                    <span className="memory-count">
+                      {page?.pending_count ?? "…"}
                     </span>
-                  ) : (
-                    h.citations.length > 0 && (
-                      <small>
-                        {t("claimEvidence")} {h.evidence_count ?? h.citations.length}
-                      </small>
-                    )
-                  )}
-                </div>
-                <p>{h.excerpt || h.title}</p>
+                  </>
+                ) : k === "ongoing" ? (
+                  t("ongoingMemories")
+                ) : k === "recent" ? (
+                  t("recentMemories")
+                ) : k ? (
+                  t(k)
+                ) : (
+                  t("allMemories")
+                )}
               </button>
             ))}
+          </div>
+          <div
+            className="memory-list"
+            onKeyDown={(e) => {
+              if (!page?.hits.length) return;
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              e.preventDefault();
+              const idx = page.hits.findIndex((h) => h.memory_id === id);
+              const nextIdx =
+                e.key === "ArrowDown"
+                  ? Math.min(page.hits.length - 1, idx + 1)
+                  : Math.max(0, (idx === -1 ? 0 : idx) - 1);
+              const next = page.hits[nextIdx];
+              if (next) {
+                setSelectedPassage(undefined);
+                setFocus(next.memory_id);
+                setEditInitial(false);
+                setNotice("");
+                setNoticeMemoryId(undefined);
+              }
+            }}
+          >
+            {page?.hits.map((h) => {
+              const isTrip = h.semantic_key === "trip";
+              const dates = formatEventDates(h.event);
+              return (
+                <button
+                  key={h.memory_id}
+                  className="memory-item"
+                  aria-pressed={id === h.memory_id}
+                  onClick={() => {
+                    setSelectedPassage(undefined);
+                    setFocus(h.memory_id);
+                    setEditInitial(false);
+                    setNotice("");
+                    setNoticeMemoryId(undefined);
+                  }}
+                >
+                  <div className="memory-item-meta">
+                    <span>{t(isTrip ? "tripEvent" : h.kind)}</span>
+                    {h.confirmation === "pending" ? (
+                      <span className="memory-badge pending">
+                        {t("claimPending")}
+                      </span>
+                    ) : dates ? (
+                      <small>{dates}</small>
+                    ) : (
+                      h.citations.length > 0 && (
+                        <small>
+                          {t("claimEvidence")} {h.evidence_count ?? h.citations.length}
+                        </small>
+                      )
+                    )}
+                  </div>
+                  <p>{h.excerpt || h.title}</p>
+                </button>
+              );
+            })}
             {!!page?.passages.length && (
               <h3 className="memory-muted">{t("sourcePassages")}</h3>
             )}
@@ -359,6 +481,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
                 detail.related?.memory.version,
               ].join("-")}
               detail={detail}
+              scopeLabel={currentScopeLabel}
               autoEdit={editInitial}
               disabled={disabled || busy}
               save={save}

@@ -7,7 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 const ERROR: &str = "storageError";
 type Result<T> = std::result::Result<T, &'static str>;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 5;
+pub const CURRENT_SCHEMA_VERSION: i64 = 6;
 
 pub fn is_hex_id(id: &str, len: usize) -> bool {
     id.len() == len && id.bytes().all(|b| b.is_ascii_hexdigit())
