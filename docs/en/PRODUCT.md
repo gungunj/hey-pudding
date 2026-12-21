@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/PRODUCT.md) · [Overview](../../README.md)
 
-2026-12-20 · Agreed direction. See [progress](PROGRESS.md) for delivery status.
+2026-12-21 · Agreed direction. See [progress](PROGRESS.md) for delivery status and [memory & Wiki architecture](MEMORY_ARCHITECTURE.md) for the v4 proposal.
 
 People save web links, screenshots and PDFs every day and discuss projects across many AI chats. Two weeks later, recovering a decision or reference often means digging through bookmarks and old threads. Pudding is a **low-friction, local-first open-source desktop AI companion** that stays quietly on your desktop with 6 state-driven poses. Drop in **URLs, screenshots, PDFs, quick thoughts or multi-turn chats**—Pudding organizes them into a traceable local Wiki and memory you can query in any future chat, **without requiring Obsidian or any external note app**.
 
@@ -14,8 +14,11 @@ People save web links, screenshots and PDFs every day and discuss projects acros
 | Ready in 30 seconds, zero external lock-in | Built for open-source users and daily self-use without requiring Obsidian or multiple API keys up front. Includes a one-click removable sample pack so newcomers can experience poses, cross-chat recall and citations immediately. |
 | Chat is the main entry | The companion stays available on the desktop. The main window opens into Chat. Home is the empty state of a new chat. Start a fresh topic by typing or explicitly resume the original thread. |
 | Separate chats, shared knowledge within scope | Each chat owns its messages and draft. A new chat recalls only relevant, active memories and sources allowed by the current space and permissions. |
-| Automatic memory with non-intrusive correction | Extract events, project decisions and personal preferences automatically. Show a quiet inline notice without blocking the flow, with one-click review, rescheduling or forgetting in Memory. |
-| Two-layer library: read-only sources + Pudding-maintained local Wiki | Captured web snapshots, uploaded PDFs/docs/screenshots and distilled chats stay strictly read-only. Pudding maintains only its own local Wiki with topics and links. Obsidian read-only mount and scoped `Pudding/` export remain **optional interoperability**, never a prerequisite. |
+| Automatic memory with non-intrusive correction | Extract events, project decisions, states/open issues, and personal preferences dynamically across domains. Show a quiet inline notice without blocking the flow, with one-click review, rescheduling or forgetting in Memory. |
+| Domain-agnostic, dynamic memory | No hardcoded business scenario categories. Pudding captures claims, entities, and topics across engineering, study, research, hobbies, family, and travel without dedicated per-domain modules. Classification mistakes never lose facts or change permissions. |
+| Evidence-grounded, epistemically honest recall | Distinguish user statements, third-party suggestions, assistant proposals, source assertions, and derived inferences. Separate temporary requests, conditional decisions (e.g., prod vs. local), progress vs. open issues, and lasting preferences. When no rationale is recorded for a decision, state that it is unknown rather than guessing from manuals. |
+| Two-layer library: read-only sources + Pudding-maintained living Wiki | Captured web snapshots, uploaded PDFs/docs/screenshots and distilled chats stay strictly read-only. Memory, Wiki, and Sources share read-side semantic links while keeping independent lifecycles and write permissions. The living Wiki continuously checks for source updates, missing conditions, and conflicts, proposing targeted diffs without silently overwriting user-edited text. Obsidian read-only mount and scoped `Pudding/` export remain **optional interoperability**, never a prerequisite. |
+| Bounded autonomous recall | For complex cross-session questions, Pudding may step through authorized memories, Wiki pages, original conversations, and read-only sources within explicit permission and budget limits, stopping when evidence suffices or stating what remains unverified. |
 | Tiered permissions and one-step sending | Send authorizes ordinary chat and manual references. Cloud automatic retrieval is opt-in and requires inline review of matched sources. External delegation and writes require separate approval. Keep local retrieval, memory and Wiki updates traceable and reversible. |
 | Consent-based awareness, plugin-free lightweight V1 | Observation starts disabled and is enabled per source; revoking clears queued clues immediately. V1 uses native macOS APIs to read active app/page titles, URLs, editor projects and error clipboards without reading page bodies; V2 adds an optional browser clipper extension. |
 | Quiet continuity | Offer at most one unfinished item. Let people dismiss it or disable suggestions. No daily brief by default. Evaluate background progress and opt-in reminders later. |
@@ -38,6 +41,8 @@ Say “I’m thinking of going to the coast this weekend, route undecided” and
 - **Read-only source (Sources)**: the uploaded PDF is indexed locally and never modified by Pudding.
 - **Memory**: Once dates are confirmed, the trip activates the map pose. Rescheduling updates the plan. Ending or forgetting clears its theme and prompts.
 - **Local Wiki (Library)**: Pudding distills route points into the editable `Coast Weekend Route` note with backlinks and citations. Model proposals such as an early train stay marked as suggestions until adopted. Ending or forgetting the event leaves the note intact.
+
+The same separation applies to non-travel domains: in an engineering decision paired with a technical manual and a living Wiki page, the manual describes what the technology supports, the Wiki organizes notes and flags omitted conditions or version changes, and only the user's own statement establishes *why* the team chose it.
 
 ## Open questions
 

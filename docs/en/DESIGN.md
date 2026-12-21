@@ -27,8 +27,8 @@ Restore the last selected chat if available, otherwise open New chat. Preserve d
 
 Keep everyday conversation in a focused single column rather than forcing a permanent `.md` split-screen:
 
-1. **Collapsible execution trace (Tool & Memory Trace)**: Show concise steps above each reply (e.g. “Read local memory → Search read-only PDF → Auto-update local Wiki”) so users can see what the Agent actually did.
-2. **Quiet notices for automatic memory & local Wiki**: When Pudding records a memory or updates its local Wiki, attach a subtle non-blocking strip below the reply with “Inspect / Correct” (jumps to Memory) or “View doc / Undo”.
+1. **Collapsible execution trace (Tool & Memory Trace)**: Simple questions add no extra panel. For complex multi-step retrieval, show lightweight live step status above the reply (e.g. “Searching original chats” → “Checking manual”) with a **Stop** button, and surface `found` / `read` / `sent` / `cited` provenance, applicability time, and any unchecked or unknown items once settled.
+2. **Quiet notices for automatic memory & local Wiki**: When Pudding records a memory or updates its local Wiki, attach a subtle non-blocking strip below the reply with “Inspect / Correct” (jumps to Memory) or “View doc / Undo”. Ambiguous targets (e.g., two similarly named items or projects) prompt a concise disambiguation choice instead of silently overwriting either target; in-turn scope corrections narrow the current query without permanently merging entities.
 3. **Inline approval cards (Human-in-the-loop)**: Shown only for automatically matched local sources sent to cloud models, external Agent delegation (such as Codex) or writes to external apps (calendar/repos). Display target tool, scope and payload/diff preview; approval transitions the card in place into a background progress state and surfaces the returned draft on completion.
 
 ### Skip recording and inspect turn context
@@ -51,12 +51,12 @@ Clear stale focus and ignore late updates when switching turns or chats. Label u
 
 Split the sidebar list into two explicit sections:
 
-1. **Pudding Local Wiki (auto-maintained)**: Pudding organizes topics, maintains backlinks and appends key takeaways. Clearly separate confirmed text, model suggestions (pending adoption) and external concurrent conflicts (preserving both versions).
+1. **Pudding Local Wiki (auto-maintained)**: Pudding organizes topics, maintains backlinks and appends key takeaways. Clearly separate confirmed text, model suggestions (pending adoption) and external concurrent conflicts (preserving both versions). Continuous maintenance surfaces quiet indicators (“Source updated”, “1 item needs review”) opening a targeted paragraph diff with supporting source excerpts, distinguishing “source updated”, “source conflict”, and “missing evidence”. Users can Accept, Edit, Defer, or Dismiss (suppressing repeated prompts for the same object, issue type, and evidence version). Manually edited paragraphs are never overwritten automatically.
 2. **Read-only Sources (never modified)**: Holds uploaded PDFs, docs, screenshots, imported external Agent sessions and mounted Obsidian originals. Displays an explicit read-only banner with a one-click “Distill into local Wiki” action.
 
 ### Memory list and history
 
-Open a searchable list of memories and sources. Filter by ongoing, pending, recently changed or type. All management actions work without a graph.
+Open a searchable list of memories and sources. Filter by ongoing, pending, recently changed, type, or dynamic topic/entity. Show a “Why is this grouped here?” provenance cue and reversible controls to rename, ungroup, split/correct entities, or dismiss groupings (removing a topic never deletes underlying facts). All management actions work without a graph.
 
 - **Details** show the effective value, scope, dates and confirmation first. Offer correction, rescheduling, undo and forgetting. Below, show changes newest first with time, before and after, and the original statement or manual action. Exclude old versions from ordinary recall.
 - **Pending** compares claims and evidence side by side. Extraction cannot silently replace confirmed or edited content. Flag significant schedule changes, lasting preference changes or unclear ownership. Allow an edited merge, keeping both or ignoring the suggestion. Keep routine notices quiet and pending suggestions out of ordinary recall.

@@ -48,6 +48,8 @@ The runtime snapshots reference IDs, scopes and versions when preparing the requ
 
 [Local rules](../../packages/agent-runtime/memory/memory.ts) detect clues only in user messages and retain the chat ID and turn index. Pudding asks about dates in chat. Only a direct reply in the same chat can confirm them. The confirmed dates and time zone control the map. The desktop window reads only the map flag for this feature. Withdrawal, expiry and source deletion clear the trip. General semantic retrieval and multiple events remain proposals.
 
+> **Planned replacement:** Pre-reply local regex auto-writes, snapshot-diff mutation commands, and single-pass extraction are scheduled to be replaced by the unified semantic extraction, validation, and atomic write pipeline described in the [Memory, living Wiki and autonomous retrieval proposal](MEMORY_ARCHITECTURE.md).
+
 ## Read-only Obsidian folders
 
 The [vault module](../../apps/desktop/native/src/knowledge/vault.rs) accepts folders only from the native macOS picker. Rust retains the root path and device and directory identity. The UI receives a vault name, relative file names, counts and a revision token. Refresh opens descendants relative to their parent descriptors without following symbolic links. After scanning, one transaction verifies the revision, updates copies and withdraws invalidated contributions and dependent summaries. Disconnect invalidates stale scans. Vault source IDs include directory identity, relative path and content to isolate independent imports.
@@ -55,20 +57,41 @@ The [vault module](../../apps/desktop/native/src/knowledge/vault.rs) accepts fol
 ## Data flow and ownership
 
 ```text
+Current prototype (e31934c):
 Consent → Observation → Clue ─┐
 Chat ─────────────────────────┴→ Event review → Memory → Theme → Desktop / Home
 Chat selection → Wiki draft → Review → Markdown → Search / Backlinks
 Task + approved excerpts → Agent loop → Adapter → Result draft
+
+Target v4 shared semantic flow (proposal):
+L0 Raw evidence (chats, files, web archives, snapshots)
+  → L1 Fact & claim memory  ─┐
+  → L2 Shared semantic & temporal layer (entities, topics, ontology, root-evidence links)
+  → L3 Living Wiki & continuous maintenance (Ingest / Query / Lint, diff drafts)
+  → L4 Constrained Agent retrieval (6 read-only ops, evidence ledger, budgets)
+  → Grounded answer + versioned citations + unknown items
 ```
+
+**Division of labor (target):** The LLM proposes structured candidates and plans bounded read-only lookups; deterministic Rust validates schemas, computes dates and time zones, enforces permissions and scope isolation, executes atomic SQLite transactions, and guarantees undo and zero-leak forgetting. Memory, Wiki, and Sources share read-side semantic understanding while keeping independent write permissions and lifecycles.
 
 | Module | Owns | Boundary |
 | --- | --- | --- |
 | Desktop and Home | Themes, actions and task status | Share state. Animations never initiate inference. |
 | Observation | Subscribe to allowed sources, filter exclusions before aggregating locally | Off by default. Revocation stops subscriptions and clears pending events. |
 | Memory | Source, confirmation, validity and corrections | Clues can prompt confirmation. Expired or withdrawn events cannot restore a theme. |
+| Shared semantic layer *(proposal)* | Entities, dynamic topics, typed relations, root-evidence dependencies | Read-side alignment inside SQLite; never merges write permissions or duplicates bodies. |
 | Knowledge | Sources, documents, revisions, backlinks and search | Write only in approved folders. Citations resolve to messages or imported excerpts. |
 | Agent loop | Select minimal context, check permissions and budgets, call tools and verify results | Treat external content as data. Authorize tool use separately. |
 | Adapters | Advertise capabilities and map external task IDs, states and results | Expose unsupported operations. Launch alone cannot establish completion. |
+
+### Target semantic, memory and living Wiki architecture (proposal)
+
+See the [Memory, living Wiki and autonomous retrieval proposal](MEMORY_ARCHITECTURE.md) and the [runtime proposal](RUNTIME.md) for the full design. Key boundaries:
+
+- **Shared contracts in SQLite + FTS5 (zero new mandatory deps in Phases 0–4)**: `SourceRef`, `EvidenceSpan`, `SemanticMention`, `Relation`, `Derivation`, `RetrievalHit`, and `ChangePlan` coordinate Memory, Wiki, and Sources without introducing Neo4j, dedicated vector servers, or external Python runtimes. Optional local vector search (`sqlite-vec` + local embeddings) is deferred to Phase 5 pending ablation evidence.
+- **Dynamic domains, entities and topics**: No hardcoded business scenario enums. Distinguishes concepts, product models, and personal instances; keeps entities (identity), topics (rebuildable views), and spaces (permission boundaries) separate; deduplicates root evidence so repeated summaries count once.
+- **Constrained read-only Agent retrieval**: Six host-validated read ops (`search`, `read`, `expand_turn`, `resolve_entity`, `follow`, `timeline`) with per-turn short refs, an evidence ledger (`found`/`read`/`authorized`/`sent`/`cited`), stop conditions, and trial budgets (2 planning steps, 6 local read ops, 2 relation hops, 8 KiB planner excerpts, 8s active timeout). Rolled out in two steps: deterministic host lookup first, then an optional local planner.
+- **Continuous Wiki maintenance**: Ingest / Query / Lint with incremental checks, source-grounded omission and conflict diagnosis, synchronous invalidation on withdrawal/forgetting, and manual-edit protection (local diff drafts with base-version checks; auto summaries never create personal facts or self-validate).
 
 ## When an event ends
 
