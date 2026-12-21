@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/RUNTIME.md) · [Overview](../../README.md) · [Architecture proposal](ARCHITECTURE.md) · [MVP scope](MVP.md)
 
-> Proposal · Target architecture for V0.6–V0.7; current code still uses the single-turn Pi wrapper and local rule retrieval.
+> Status (`e31934c`) · Initial `crates/agent-runtime` scaffolding, `SecurityGate`, and [005_runtime_compaction.sql](../../crates/agent-core/src/migrations/005_runtime_compaction.sql) (followed by [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql)) are already in the repository. Desktop chat still runs a single-shot path with `DesktopSecurityGate` denying tool execution and passing an empty `active_sources` list. The multi-step runtime, autonomous retrieval, and shared semantic layer described below are proposals. See [Memory, living Wiki and autonomous retrieval](MEMORY_ARCHITECTURE.md) for extraction, Wiki maintenance, and evaluation details.
 
 This document records the Pudding Agent Runtime selection conclusion, the interface and schema draft for Option D (`rig-core` + lightweight Tokio middleware), and the V0.7 memory graph proposal to guide future refactoring.
 
@@ -18,7 +18,7 @@ To cover long-conversation compaction, multi-step tool execution, background tas
 | Direct dependency on OpenHuman / TinyAgents | **Rejected** | Pure Tokio layered middleware is a clean design, but the repo and submodules are `GPL-3.0-only`, unpublished on crates.io, and tied together with nested submodules and workspace `[patch]` tables. Borrow the design patterns only |
 | Option C (Rig Harness) | **Fallback evaluation** | Permissive license and solid compaction/recovery tests, but introduces Bevy ECS scheduling complexity and 0.x breaking changes. Consider only via a time-boxed 2-day Tauri embedding check if reusing its built-in plugins |
 | Option D (`rig-core` + lightweight Tokio middleware) | **Recommended** | No ECS, no GPL contagion, no sidecar, and full control over outbound approval and forgetting. Trade-off: Pudding owns a few hundred lines of token-budget cut-point and tool-pairing compaction logic |
-| SQLite migrations | Unified append-only SQL migrations | Borrowing the layering approach from `fastrepl/anarlog`, fold the inline tables in [storage.rs](../../crates/agent-core/src/storage.rs) into the numbered migration sequence under [memory/migrations](../../crates/agent-core/src/memory/migrations), keeping migrations additive-only |
+| SQLite migrations | Unified append-only SQL migrations | Borrowing the layering approach from `fastrepl/anarlog`, the numbered migration sequence under [crates/agent-core/src/migrations](../../crates/agent-core/src/migrations) already carries `000_base.sql` through [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql); keep all future schema changes additive-only |
 
 Privacy authorization, strictly read-only raw sources and zero-residue forgetting are hard acceptance gates and cannot be traded off against other scores.
 
@@ -76,7 +76,9 @@ Following the principle that the runtime asks and never decides, hosts must pass
 ```rust
 pub enum ModelCallKind {
     ChatTurn,
-    CompactionSummary, // Compaction summaries are also subject to outbound audit
+    CompactionSummary,  // Compaction summaries are also subject to outbound audit
+    RetrievalPlanning,  // Distinct purpose/source snapshot; never reuses chat/extraction grants
+    WikiMaintenance,    // Distinct purpose/source snapshot for diagnosis or diff drafting
 }
 
 pub struct OutboundModelRequest {
@@ -121,7 +123,17 @@ pub trait SecurityGate: Send + Sync {
 Integration constraints with existing code:
 
 - [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) currently binds `Guard` to a single request. V0.6 upgrades this to "**run + approved `SourceRef` set + scope `sequence`**": within a multi-step run, calls may reuse approval only while no new unapproved sources are added and existing memory/Wiki versions remain unchanged. Whenever a tool retrieves new material or cloud compaction triggers, the gate returns `RequireUserApproval` and pauses for confirmation.
+- Planning (`RetrievalPlanning`) and maintenance (`WikiMaintenance`) calls must declare their own purpose, source snapshot, and scope and never reuse chat or memory-extraction approvals—nor authorize new reads or egress via an empty `active_sources` list.
 - Preserve the isolation rule in [budget.rs](../../crates/agent-core/src/context/budget.rs): user materials, memories, Wiki excerpts and tool outputs stay in `user` / tool messages and are never interpolated into the `system` role.
+
+### Read-only autonomous retrieval session (proposal)
+
+Rather than overloading the overflow-retry loop in [runner.rs](../../crates/agent-runtime/src/runner.rs) or enabling unrestricted tools on `DesktopSecurityGate`, `crates/agent-runtime` will host a separate **read-only retrieval session** with narrow host-validated operations (`search`, `read`, `expand_turn`, `resolve_entity`, `follow`, `timeline`):
+
+- **Per-turn short refs**: The host issues opaque short IDs bound to space, scope, purpose, and content version; models cannot pass SQL, file paths, or cross-space IDs.
+- **Two-step rollout**: Step 1 runs deterministic host-controlled multi-source lookup (zero planner model calls). Step 2 adds an optional constrained **local-model planner**, falling back to Step 1 on unavailability, invalid output, or timeout. Cloud retrieval planning is excluded from v1.
+- **Trial budgets and stop conditions** *(proposed starting values)*: Max **2 planning steps**, **6 local read ops**, **2 semantic relation hops**, **8 KiB cumulative planner excerpts**, and **8s active retrieval time** (paused during approval waits). Stop immediately on sufficient evidence, 2 consecutive no-progress steps, duplicate normalized ops on the same version, ambiguity, timeout, revocation, or cancellation.
+- **Read/write separation**: Retrieval sessions carry zero write, edit, or delete permissions and return an evidence ledger (`found`, `read`, `authorized`, `sent`, `cited`) alongside the final authorized references. See [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4-constrained-agent-autonomous-retrieval) for full rules.
 
 ### Linear middleware pipeline
 
@@ -154,7 +166,7 @@ The default `ModelMiddleware` stack runs in four fixed stages for straightforwar
 
 ## SQLite summaries and `source_ids` invalidation tables
 
-Add as an append-only, additive-only migration `005_runtime_compaction.sql` under `crates/agent-core/src/memory/migrations/`:
+Already landed as an append-only migration in [005_runtime_compaction.sql](../../crates/agent-core/src/migrations/005_runtime_compaction.sql) (followed by [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql)):
 
 ```sql
 -- 1. Session compaction summaries
@@ -199,46 +211,49 @@ CREATE INDEX idx_summary_sources_lookup
    - On correcting a memory or updating a Wiki page: set `status = 'stale'` and `invalidation_reason = 'source_updated'`.
 3. **Lazy rebuild on resume**: context assembly reads only `status = 'active'` summaries. For `stale` / `purged` spans, fetch raw turns, filter them through `outbound.rs` `memory_suppressions`, and regenerate a summary only if the filtered history still exceeds the budget (sending the new summary request through `SecurityGate`).
 
-## Memory graph proposal (V0.7)
+## Shared semantic and temporal relation layer (proposal)
 
-Given a local single-file SQLite store, personal scale (hundreds to tens of thousands of nodes) and strict forgetting requirements:
+Given a local single-file SQLite store, personal scale (hundreds to tens of thousands of nodes), zero new mandatory dependencies in Phases 0–4, and strict forgetting requirements:
 
 | Option | Trade-offs and risks | Decision |
 | --- | --- | --- |
 | Separate graph DB (Neo4j / SurrealDB / Kuzu) | Larger binary and cross-DB transactions; forgetting must clean SQLite and the graph store in lockstep, risking inconsistency and bypassing `secure_delete` | Rejected |
 | Heavy GraphRAG (LLM triple extraction + community summaries) | High token cost and noise; community summaries are hard to invalidate precisely when a source is forgotten, blurring facts and suggestions | Rejected |
-| SQLite `knowledge_edges` table + `WITH RECURSIVE` | Zero new dependencies, single-transaction cascade deletes, millisecond 1–2 hop queries; no global graph algorithms, which a personal assistant does not need | **Adopted** |
+| Dedicated vector DB (Qdrant / Milvus) / mandatory embeddings | Extra runtime complexity and upfront cost; Wiki-first + agentic FTS retrieval should be evaluated first | Deferred (optional `sqlite-vec` + local embeddings in Phase 5) |
+| SQLite shared semantic tables + `knowledge_edges` + `WITH RECURSIVE` | Zero new dependencies, single-transaction cascade deletes, millisecond 1–2 hop queries; matches personal scale | **Adopted** |
 
-Design constraints:
+Design constraints (aligned with [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md)):
 
-- **Reuse existing nodes**: do not duplicate node tables; keep 4 node kinds: `memory`, `wiki`, `material`, `source`.
-- **Edge table and relations**: add `knowledge_edges(id, scope_id, src_kind, src_id, dst_kind, dst_id, relation, origin, evidence_id, status, created_at)` with 6 relation types: `evidenced_by`, `links_to`, `relates_to`, `depends_on`, `supersedes`, `conflicts_with`.
-- **Layered generation**:
-  - Deterministic edges are created automatically at zero model cost from `memory_evidence`, Wiki `[[wikilinks]]` backlinks, correction version chains and co-occurrence.
-  - Model-suggested edges are generated on demand during Wiki organization or chat distillation, marked `origin = 'suggested'`, and routed through the existing confirm/reject/undo flow.
-- **Retrieval and forgetting**: after FTS5 trigram recall (and optional local vector search later), expand seed nodes by 1 hop via `WITH RECURSIVE` over `knowledge_edges` to pull related decisions, open questions and conflicts. Deleting or forgetting a source removes incident edges in the same transaction by node or `evidence_id`.
-- **UI scope**: display only a 1–2 hop local subgraph centered on the active memory or Wiki page (capped at 15–20 nodes), avoiding full-vault graph clutter.
+- **Reuse existing nodes and add staged semantic tables**: Keep core node kinds (`memory`, `wiki`, `material`, `source`) and layer additive tables for `claim_details`, `entities` / `mentions` (separating concept, product model, and personal instance), rebuildable `topics` / `topic_members`, typed `memory_links` / `knowledge_edges`, and acyclic `Derivation` reverse dependencies.
+- **Edge table and relations**: `knowledge_edges(id, scope_id, src_kind, src_id, dst_kind, dst_id, relation, origin, evidence_id, status, created_at)` covering `evidenced_by`, `links_to`, `relates_to`, `depends_on`, `supersedes`, and `conflicts_with`.
+- **Root-evidence deduplication and layered generation**: Deterministic edges come automatically from `memory_evidence`, Wiki `[[wikilinks]]`, correction chains, and co-occurrence. Model-suggested edges are marked `origin = 'suggested'` and go through confirm/reject/undo. Derived chains (`source → auto summary → reply`) count as one root source, never multiple independent votes.
+- **Retrieval, invalidation, and forgetting**: After FTS5/exact-ID recall (and optional Phase 5 local vectors), expand seeds by 1–2 hops via `WITH RECURSIVE`. Forgetting, deleting, withdrawing, or correcting a source updates `Derivation` dependents and deletes incident edges in the same transaction.
+- **UI scope**: Display only a 1–2 hop local subgraph centered on the active memory or Wiki page (capped at 15–20 nodes), avoiding full-vault graph clutter.
 
 ## Module change map
 
 | Module | Action | Notes |
 | --- | --- | --- |
-| `crates/agent-core/src/memory/` (including [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) and `memory_suppressions`) | Keep and extend | Reuse suppression, version checks and provenance; add `005_runtime_compaction.sql` and cascade invalidation hooks |
-| `crates/agent-core/src/storage.rs` | Refactor (V0.5) | Move inline outer-table DDL into append-only additive SQL migrations |
-| `crates/agent-core/src/context/` (including [budget.rs](../../crates/agent-core/src/context/budget.rs)) | Keep | Retain isolation between user materials and the `system` prompt |
-| `apps/desktop/native/src/harness.rs` | Refactor (V0.6) | Upgrade the single-shot `Prepared` state machine to host multi-step streaming `Run`s from `crates/agent-runtime` |
-| `crates/agent-runtime` | Add (V0.6) | Tokio loop, middleware stack, `SecurityGate`, compaction logic and `rig-core` adapter |
+| `crates/agent-core/src/memory/` (including [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) and `memory_suppressions`) | Keep and extend | Reuse suppression, version checks and provenance; add claim/semantic tables, `Derivation` invalidation, and rebuildable turn index |
+| `crates/agent-core/src/migrations/` (currently `000_base.sql`–`006_event_note.sql`) | Keep additive-only | `005_runtime_compaction.sql` and `006_event_note.sql` already landed; all future schema changes remain additive SQL files |
+| `crates/agent-core/src/context/` (including [budget.rs](../../crates/agent-core/src/context/budget.rs) and [gate.rs](../../crates/agent-core/src/context/gate.rs)) | Keep and extend | Retain `system` isolation; add distinct call purposes for `RetrievalPlanning` and `WikiMaintenance` |
+| `apps/desktop/native/src/harness.rs` | Refactor | Upgrade the single-shot `Prepared` state machine (currently passing empty `active_sources`) to host multi-step streaming `Run`s and read-only retrieval sessions |
+| `crates/agent-runtime` | Extend | Scaffolding, middleware, `SecurityGate`, and compaction exist; add read-only autonomous retrieval session, budget/stop controls, and optional local planner |
 | `apps/mcp-server` | Keep | Stay synchronous with explicit sharing; optionally grow CLI subcommands later |
-| `packages/agent-runtime/pi/` (including [piRuntime.ts](../../packages/agent-runtime/pi/piRuntime.ts)) | Remove after acceptance (V0.6) | Drop `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai`, leaving event subscription and UI state on the frontend |
+| `packages/agent-runtime/pi/` (including [piRuntime.ts](../../packages/agent-runtime/pi/piRuntime.ts)) | Retire after acceptance | Drop `@earendil-works/pi-agent-core` and `@earendil-works/pi-ai`, leaving event subscription and UI state on the frontend |
 
 ## Staged milestones and risks
 
+Aligned with the v4 Phases 0–5 roadmap in [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#4-staged-implementation-roadmap):
+
 | Milestone | Scope | Acceptance target |
 | --- | --- | --- |
-| **V0.5** | Finish release items in [PROGRESS.md](PROGRESS.md); pick an open-source license; unify [storage.rs](../../crates/agent-core/src/storage.rs) under append-only SQL migrations; verify `apps/mcp-server` with external clients | Existing DBs migrate cleanly; V0.5 release checklist and live MCP checks pass |
-| **V0.6 · M0** | Land `005_runtime_compaction.sql`, cascade invalidation and the `SecurityGate` contract in `crates/agent-core` | Pass all three hard automated tests below first |
-| **V0.6 · M1** | Add `crates/agent-runtime` (Option D) and refactor [harness.rs](../../apps/desktop/native/src/harness.rs); only run the 2-day Tauri spike if revisiting Option C | End-to-end pass for 100-turn auto-compaction, bulk PDF background Wiki organization, and closing/reopening the workbench mid-task |
-| **V0.7** | Ship `knowledge_edges` and 1–2 hop local subgraphs; revisit light reminders, lightweight desktop perception and external delegation | Same-transaction edge cleanup on forget and no ghost nodes in local subgraphs |
+| **Phase 0** | Fix deterministic defects (false regex writes, weekend anchor, unified 240 Unicode scalar note limit); freeze locator/scope/withdrawal rules; close V0.5 release items in [PROGRESS.md](PROGRESS.md) | Ordinary chat never intercepted; existing DBs migrate cleanly; live MCP checks pass |
+| **Phase 1** | Unified read-only evidence path across Memory, Wiki, authorized turns, and original passages with synchronous invalidation | Zero new cloud calls; honest unknown rationale; immediate withdrawal propagation |
+| **Phase 2** | Constrained read-only retrieval session in `crates/agent-runtime` (per-turn index, 6 read ops, evidence ledger, trial budgets, optional local planner) + M0 compaction/forgetting tests below | Simple turns add zero model calls; timeout/cancel/revocation halt cleanly; compaction M0 tests pass |
+| **Phase 3** | Shared semantic layer (`entities`/`mentions`, `topics`, `knowledge_edges`, `Derivation` root-evidence dedup) and stable `page_id` | Homonyms and concept/model/instance stay separated; same-transaction edge cleanup on forget |
+| **Phase 4A & 4B** | Unified Memory extraction (`claim` + trip adapter) and continuous Wiki maintenance (omission diagnosis, diff drafts, manual-edit protection) | Zero regex hijacking; catches omitted conditions; rejects stale base-version overwrites |
+| **Phase 5** | On-demand enhancements (cloud planning, derived observations, optional `sqlite-vec` / local embeddings, ranking tuning) | Adopted only when controlled ablations prove concrete recall gaps |
 
 Key risks and mitigations:
 

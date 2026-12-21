@@ -2,7 +2,7 @@
 
 [English](../en/RUNTIME.md) · [文档首页](../../README.zh-CN.md) · [架构提案](ARCHITECTURE.md) · [MVP 验收](MVP.md)
 
-> 提案 · 面向 V0.6–V0.7 架构演进，当前代码仍使用单轮 Pi 壳与本地规则检索。
+> 状态（`e31934c`）· 仓库已包含 `crates/agent-runtime` 初始脚手架、`SecurityGate` 与 [005_runtime_compaction.sql](../../crates/agent-core/src/migrations/005_runtime_compaction.sql)（以及随后的 [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql)）。桌面聊天目前仍走单轮路径，`DesktopSecurityGate` 拒绝工具调用并传入空的 `active_sources`。下文的多步运行时、自主检索与共享语义层仍为提案；语义提取、Wiki 持续维护与测评详情见[记忆、活 Wiki 与自主检索架构提案](MEMORY_ARCHITECTURE.md)。
 
 本文沉淀 Pudding Agent Runtime 的技术选型结论、方案 D（`rig-core` + 轻量 Tokio Middleware）的接口与表结构草案，以及 V0.7 记忆图谱演进方案，作为后续重构的设计依据。
 
@@ -18,7 +18,7 @@
 | 直接依赖 OpenHuman / TinyAgents | **不采用** | 虽为纯 Tokio 分层 Middleware，但整套仓库及其子模块为 `GPL-3.0-only` 且未发布到 crates.io，依赖多个嵌套 submodule 和 workspace `[patch]`，协议与维护成本过高；仅借鉴其设计思想 |
 | 方案 C（Rig Harness） | **备选验证** | 协议宽松、压缩与恢复测试较扎实，但引入 Bevy ECS 调度心智与 0.x 破坏性变更风险；仅在需要复用其现成插件时做 2 天限时 Tauri 嵌入验证 |
 | 方案 D（`rig-core` + 轻量 Tokio Middleware） | **推荐** | 零 ECS、无 GPL 传染、无 sidecar，完全掌控外发审批与记忆遗忘闭环；代价是需自行实现约几百行的 token 预算切分与工具配对安全压缩逻辑 |
-| SQLite 迁移 | 统一 append-only SQL 迁移 | 借鉴 `fastrepl/anarlog` 的分层原则，后续将 [storage.rs](../../crates/agent-core/src/storage.rs) 外层内联建表并入 [memory/migrations](../../crates/agent-core/src/memory/migrations) 的编号迁移序列，遵守 additive-only 规则 |
+| SQLite 迁移 | 统一 append-only SQL 迁移 | 借鉴 `fastrepl/anarlog` 的分层原则，[crates/agent-core/src/migrations](../../crates/agent-core/src/migrations) 已形成从 `000_base.sql` 到 [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql) 的编号迁移序列；后续所有结构变更继续遵守 additive-only 规则 |
 
 隐私授权、原始资料绝对只读与记忆遗忘零残留属于硬性验收条件，不以其他维度得分抵消。
 
@@ -76,7 +76,9 @@ pub enum SourceRef {
 ```rust
 pub enum ModelCallKind {
     ChatTurn,
-    CompactionSummary, // 压缩摘要请求同样纳入外发审计
+    CompactionSummary,  // 压缩摘要请求同样纳入外发审计
+    RetrievalPlanning,  // 独立目的与来源快照，禁止冒用聊天/提取授权
+    WikiMaintenance,    // 用于诊断或差异草稿的独立目的与来源快照
 }
 
 pub struct OutboundModelRequest {
@@ -121,7 +123,17 @@ pub trait SecurityGate: Send + Sync {
 与现有实现的衔接约束：
 
 - 现有 [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) 将 `Guard` 绑定到单次请求。V0.6 将其升级为「**本轮（Run）+ 已批准 `SourceRef` 集合 + scope `sequence`**」：同一轮多步调用中，若无新增未批准来源且已有记忆/Wiki 版本未变化，可复用本轮授权；一旦工具召回新资料或触发云端压缩摘要，必须返回 `RequireUserApproval` 挂起等待确认。
+- 规划（`RetrievalPlanning`）与维护（`WikiMaintenance`）调用必须显式声明各自的目的、来源快照与范围，绝不复用聊天或记忆提取授权，也不得用空的 `active_sources` 列表授权新的读取或外发。
 - 继续遵守 [budget.rs](../../crates/agent-core/src/context/budget.rs) 中的隔离约束：用户资料、记忆、Wiki 与工具输出只放入 `user` / 工具消息，绝不拼入 `system` role。
+
+### 只读自主检索会话（提案）
+
+`crates/agent-runtime` 将在不复用 [runner.rs](../../crates/agent-runtime/src/runner.rs) 上下文溢出重试循环、也不在 `DesktopSecurityGate` 放开通用工具的前提下，另设**只读检索会话**，仅暴露 6 个经宿主校验的窄化只读操作（`search`、`read`、`expand_turn`、`resolve_entity`、`follow`、`timeline`）：
+
+- **本轮短编号**：宿主发放绑定空间、作用域、用途与内容版本的短编号，模型不能传入 SQL、任意路径或跨空间 ID。
+- **两步接入**：第一步为宿主控制的确定性多来源本地联查（零规划模型调用）；第二步接入可选受限**本地模型规划器**，不可用、格式异常或超时时回退第一步。首版不包含云端规划。
+- **试配预算与停止条件** *（拟议初始值）*：最多 **2 次规划**、**6 次本地读操作**、**2 段语义关系**、累计供规划器读取摘录 **8 KiB**、主动检索时间 **8 秒**（审批等待暂停计时）。证据足够、连续 2 步无进展、同版本重复操作、歧义、超时、撤权或取消时立即停止。
+- **读写分离**：检索会话零写/改/删权限，返回证据清单（`found`、`read`、`authorized`、`sent`、`cited`）及最终获准引用。完整规则见 [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4受限-agent-自主检索)。
 
 ### 线性 Middleware 管道
 
@@ -154,7 +166,7 @@ pub trait ToolMiddleware: Send + Sync {
 
 ## SQLite 摘要与 `source_ids` 失效表
 
-作为新的 append-only、additive-only 迁移文件 `005_runtime_compaction.sql` 加入 `crates/agent-core/src/memory/migrations/`：
+已作为 append-only 迁移文件合入 [005_runtime_compaction.sql](../../crates/agent-core/src/migrations/005_runtime_compaction.sql)（其后为 [006_event_note.sql](../../crates/agent-core/src/migrations/006_event_note.sql)）：
 
 ```sql
 -- 1. 会话压缩摘要表
@@ -199,46 +211,49 @@ CREATE INDEX idx_summary_sources_lookup
    - 纠正记忆或更新 Wiki：将摘要设为 `status = 'stale'`、`invalidation_reason = 'source_updated'`。
 3. **恢复时懒重算（Lazy Rebuild）**：下次组装上下文时仅读取 `status = 'active'` 的摘要；遇到 `stale` / `purged` 区间时，先从 `turns` 拉取原始轮次并经过 `outbound.rs` 的 `memory_suppressions` 过滤，仅当过滤后历史仍超预算时才重新触发摘要生成（且新摘要请求同样通过 `SecurityGate`）。
 
-## 记忆图谱演进提案（V0.7）
+## 共享语义与时序关系层（提案）
 
-在个人本地知识库（几百至数万节点）、单文件 SQLite 与可遗忘硬性约束下，三种图谱方案对比如下：
+在个人本地知识库（几百至数万节点）、单文件 SQLite、Phase 0–4 零新增强制依赖以及严格可遗忘约束下，方案对比如下：
 
 | 方案 | 权衡与风险 | 结论 |
 | --- | --- | --- |
 | 独立图数据库（Neo4j / SurrealDB / Kuzu） | 增加体积与跨库事务；遗忘时需跨 SQLite 与图库同步清理，容易破坏一致性与 `secure_delete` | 不采用 |
 | 重度 GraphRAG（全量 LLM 抽三元组 + 社区摘要） | Token 成本与噪声高；源资料遗忘时社区摘要难精准失效，破坏事实与建议分离 | 不采用 |
-| SQLite `knowledge_edges` 显式边表 + `WITH RECURSIVE` | 零新依赖、单库事务级联清理、1～2 跳毫秒级；不支持全局图算法，但个人助手无需全库图计算 | **采用** |
+| 独立向量库（Qdrant / Milvus）/ 强制 Embedding | 增加运行复杂度与前期成本；应先验证 Wiki-First 与 Agent 自主 FTS 检索效果 | 后置（Phase 5 可选 `sqlite-vec` + 本地 Embedding） |
+| SQLite 共享语义表 + `knowledge_edges` + `WITH RECURSIVE` | 零新依赖、单库事务级联清理、1～2 跳毫秒级，契合个人规模 | **采用** |
 
-具体设计约束：
+具体设计约束（与 [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md) 对齐）：
 
-- **节点复用**：不重建节点表，固定 4 类节点：`memory`、`wiki`、`material`、`source`。
+- **节点复用与分阶段语义表**：保留 4 类核心节点（`memory`、`wiki`、`material`、`source`），按阶段追加 `claim_details`、`entities` / `mentions`（区分概念、产品型号与个人实例）、可重建 `topics` / `topic_members`、带类型的 `memory_links` / `knowledge_edges` 以及无环的 `Derivation` 反向依赖表。
 - **边表与关系**：在同库新增 `knowledge_edges(id, scope_id, src_kind, src_id, dst_kind, dst_id, relation, origin, evidence_id, status, created_at)`；关系类型控制在 6 种：`evidenced_by`、`links_to`、`relates_to`、`depends_on`、`supersedes`、`conflicts_with`。
-- **分层生成**：
-  - 确定性边默认自动建立（零模型成本）：来自 `memory_evidence`、Wiki `[[wikilinks]]` 反向链接、纠正版本链与同源共现。
-  - 模型建议边仅在整理 Wiki 或沉淀多轮对话时按需生成，标记 `origin = 'suggested'`，走现有确认/拒绝/撤销流程。
-- **检索与遗忘**：FTS5 trigram（后续可选叠加本地向量索引）召回种子节点后，用 `WITH RECURSIVE` 沿 `knowledge_edges` 扩展 1 跳补充相关决策、未决问题与冲突；遗忘或删除源记录时，在同一事务内按节点或 `evidence_id` 级联删边。
+- **根证据去重与分层生成**：确定性边自动来自 `memory_evidence`、Wiki `[[wikilinks]]`、纠正版本链与同源共现。模型建议边标为 `origin = 'suggested'`，走确认/拒绝/撤销流程。派生链路（`原文 → 自动摘要 → 回答`）只计为 1 份根来源，绝不重复投票。
+- **检索、失效与遗忘**：FTS5 / 精确 ID 召回（及可选 Phase 5 本地向量）后，用 `WITH RECURSIVE` 扩展 1～2 跳。遗忘、删除、撤回或纠正源记录时，在同一事务内更新 `Derivation` 依赖并级联删边。
 - **UI 展示**：仅在记忆详情页或 Wiki 侧栏展示当前项为中心的 1～2 跳局部子图（最多 15～20 个节点），不做全库关系图。
 
 ## 模块变更清单
 
 | 模块 | 处理方式 | 说明 |
 | --- | --- | --- |
-| `crates/agent-core/src/memory/`（含 [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) 与 `memory_suppressions`） | 保留并扩展 | 复用遗忘抑制、版本校验与来源模型，补 `005_runtime_compaction.sql` 与级联失效钩子 |
-| `crates/agent-core/src/storage.rs` | 重构（V0.5） | 将外层内联建表并入 append-only SQL 迁移序列，遵守 additive-only 原则 |
-| `crates/agent-core/src/context/`（含 [budget.rs](../../crates/agent-core/src/context/budget.rs)） | 保留 | 延续用户资料与 `system` 提示词隔离规则 |
-| `apps/desktop/native/src/harness.rs` | 重构（V0.6） | 从单次 `Prepared` 状态机升级为托管 `crates/agent-runtime` 的多步流式 `Run` |
-| `crates/agent-runtime` | 新增（V0.6） | 承载 Tokio 循环、Middleware、`SecurityGate`、压缩逻辑与 `rig-core` 适配 |
+| `crates/agent-core/src/memory/`（含 [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) 与 `memory_suppressions`） | 保留并扩展 | 复用遗忘抑制、版本校验与来源模型，补齐 claim/语义表、`Derivation` 失效与可重建会话索引 |
+| `crates/agent-core/src/migrations/`（当前为 `000_base.sql`–`006_event_note.sql`） | 保持 additive-only | `005_runtime_compaction.sql` 与 `006_event_note.sql` 已合入，后续均以追加编号 SQL 演进 |
+| `crates/agent-core/src/context/`（含 [budget.rs](../../crates/agent-core/src/context/budget.rs) 与 [gate.rs](../../crates/agent-core/src/context/gate.rs)） | 保留并扩展 | 延续 `system` 隔离规则，新增 `RetrievalPlanning` 与 `WikiMaintenance` 独立调用目的 |
+| `apps/desktop/native/src/harness.rs` | 重构 | 将单次 `Prepared` 状态机（当前传入空 `active_sources`）升级为托管多步流式 `Run` 与只读检索会话 |
+| `crates/agent-runtime` | 扩展 | 脚手架、Middleware、`SecurityGate` 与压缩已就位，新增只读自主检索会话、预算/停止控制与可选本地规划器 |
 | `apps/mcp-server` | 保留 | 维持同步编译与显式授权模型；按需在后续版本扩展 CLI 子命令 |
-| `packages/agent-runtime/pi/`（含 [piRuntime.ts](../../packages/agent-runtime/pi/piRuntime.ts)） | 验收后删除（V0.6） | 移除 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 依赖，前端只保留事件订阅与 UI 状态 |
+| `packages/agent-runtime/pi/`（含 [piRuntime.ts](../../packages/agent-runtime/pi/piRuntime.ts)） | 验收后删除 | 移除 `@earendil-works/pi-agent-core` 与 `@earendil-works/pi-ai` 依赖，前端只保留事件订阅与 UI 状态 |
 
 ## 分阶段里程碑与风险
 
+与 [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#4-分阶段实施路线) 中的 v4 Phase 0–5 对齐：
+
 | 阶段 | 交付重点 | 验收目标 |
 | --- | --- | --- |
-| **V0.5** | 沿用 [PROGRESS.md](PROGRESS.md) 收口发布；确定开源协议；统一 [storage.rs](../../crates/agent-core/src/storage.rs) 为 append-only SQL 迁移；完成 `apps/mcp-server` 外部客户端实测 | 现有库平滑升级，V0.5 发布项与 MCP 端到端链路通过 |
-| **V0.6 · M0** | 在 `crates/agent-core` 落地 `005_runtime_compaction.sql`、级联失效逻辑与 `SecurityGate` 契约 | 先跑通下方 3 条硬性自动化测试 |
-| **V0.6 · M1** | 新增 `crates/agent-runtime`（方案 D）并重构 [harness.rs](../../apps/desktop/native/src/harness.rs)；若选择验证方案 C，则先做 2 天限时 Tauri 嵌入验证 | 端到端跑通连续 100 轮自动压缩、批量导入 PDF 后台整理 Wiki、关闭工作台后后台执行与恢复 |
-| **V0.7** | 上线 `knowledge_edges` 与 1～2 跳局部子图；按需评估轻提醒、轻量桌面感知与外部委派 | 遗忘同事务断边、局部子图无幽灵节点 |
+| **Phase 0** | 修复确定性缺陷（误改写、周末日期锚点、统一 240 Unicode 标量备注上限）；冻结定位/空间/撤回规则；收口 [PROGRESS.md](PROGRESS.md) 中的 V0.5 发布项 | 普通聊天不被误拦，现有库平滑升级，MCP 实测通过 |
+| **Phase 1** | 打通 Memory、Wiki、获准会话与原文定位的统一只读证据路径，并落实同步失效 | 零新增云请求，无依据时诚实回答未知，撤回立即生效 |
+| **Phase 2** | 在 `crates/agent-runtime` 落地只读检索会话（按轮索引、6 个只读操作、证据清单、试配预算、可选本地规划器）与下方 M0 压缩遗忘测试 | 简单问题零额外调用，超时/取消/撤权干净终止，M0 自动化测试全过 |
+| **Phase 3** | 共享语义层（`entities`/`mentions`、`topics`、`knowledge_edges`、`Derivation` 根证据去重）与稳定 `page_id` | 同名及概念/型号/实例保持分离，遗忘同事务断边 |
+| **Phase 4A & 4B** | 统一 Memory 提取（`claim` + 行程兼容视图）与 Wiki 持续维护（遗漏诊断、差异草稿、人工正文保护） | 消除正则劫持，检出遗漏条件，拒绝过期基准版本覆盖 |
+| **Phase 5** | 按需增强（云端规划、派生归纳、可选 `sqlite-vec` / 本地 Embedding、排序调优） | 仅在对照测评证实明确缺口时启用 |
 
 主要风险与对策：
 
