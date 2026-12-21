@@ -19,6 +19,7 @@ export type TripRef = {
   start: string;
   end: string;
   zone: string;
+  note?: string;
 };
 export function memoryRef(m: Memory) {
   return {
@@ -37,8 +38,14 @@ export function confirmedTrip(trip?: Trip): TripRef | undefined {
     !validDates(trip.start, trip.end, trip.zone)
   )
     return;
-  const { start, end, zone } = trip;
-  return { kind: "trip", start, end, zone };
+  const { start, end, zone, note } = trip;
+  return {
+    kind: "trip",
+    start,
+    end,
+    zone,
+    ...(note?.trim() ? { note: note.trim() } : {}),
+  };
 }
 
 export function excerpts(
@@ -98,7 +105,8 @@ export function sameRef(a?: Reference, b?: Reference) {
       b.kind === "trip" &&
       a.start === b.start &&
       a.end === b.end &&
-      a.zone === b.zone
+      a.zone === b.zone &&
+      (a.note ?? undefined) === (b.note ?? undefined)
     );
   return (
     b.kind === "wiki" &&
