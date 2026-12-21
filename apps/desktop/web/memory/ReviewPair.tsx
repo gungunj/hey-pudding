@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSession } from "../chat/session";
 import type { Detail } from "@agent-runtime/memory/client";
 
 export function ReviewPair({
@@ -14,14 +15,18 @@ export function ReviewPair({
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const chats = useSession((s) => s.chats);
   const old = related.memory;
+  const isConflict = related.reason === "conflict";
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(
-    candidate.body.includes(old.body)
+    isConflict
       ? candidate.body
-      : old.body.includes(candidate.body)
-        ? old.body
-        : old.body + "\n" + candidate.body,
+      : candidate.body.includes(old.body)
+        ? candidate.body
+        : old.body.includes(candidate.body)
+          ? old.body
+          : old.body + "\n" + candidate.body,
   );
   const [schedule, setSchedule] = useState("candidate");
   const date = (m: Detail["memory"]) => {
@@ -32,13 +37,21 @@ export function ReviewPair({
         .join(" ") || t("reviewUndated")
     );
   };
+  const evidenceLabel = (e: NonNullable<Detail["related"]>["evidence"][number]) => {
+    if (e.kind === "agent") return t("mcpFrom", { client: e.native_key });
+    if (e.kind === "user_action") return t("claimManual");
+    if (e.kind === "turn") {
+      const [chat, step] = e.native_key.split(":").map(Number);
+      const quote = chats.find((c) => c.id === chat)?.turns[step]?.question;
+      if (quote) return `${t("source")}: “${quote}”`;
+    }
+    return e.native_key;
+  };
   const pair = { related_id: old.id, related_version: old.version };
   return (
     <section className="memory-pending-card memory-comparison">
       <strong>
-        {t(
-          related.reason === "duplicate" ? "reviewDuplicate" : "reviewConflict",
-        )}
+        {t(isConflict ? "reviewConflict" : "reviewDuplicate")}
       </strong>
       <small>
         {t("reviewExisting")} · {t(old.kind)}{" "}
@@ -46,17 +59,7 @@ export function ReviewPair({
       </small>
       <p>{old.body}</p>
       <small>
-        {[
-          ...new Set(
-            related.evidence.map((e) =>
-              e.kind === "agent"
-                ? t("mcpFrom", { client: e.native_key })
-                : e.kind === "user_action"
-                  ? t("claimManual")
-                  : e.native_key,
-            ),
-          ),
-        ].join(" · ")}
+        {[...new Set(related.evidence.map(evidenceLabel))].join(" · ")}
       </small>
       {candidate.kind === "event" && (
         <p>
@@ -126,8 +129,26 @@ export function ReviewPair({
         <>
           <small>{t("reviewSeparateHint")}</small>
           <div className="memory-action-row">
+            {isConflict && (
+              <button
+                className="btn-primary"
+                disabled={disabled}
+                onClick={() =>
+                  resolve({
+                    ...pair,
+                    choice: "replace",
+                    body: candidate.body,
+                    ...(candidate.kind === "event"
+                      ? { event_from: "candidate" }
+                      : {}),
+                  })
+                }
+              >
+                {t("reviewAcceptNew")}
+              </button>
+            )}
             <button
-              className="btn-primary"
+              className={isConflict ? "btn-secondary" : "btn-primary"}
               disabled={disabled}
               onClick={() => setEditing(true)}
             >

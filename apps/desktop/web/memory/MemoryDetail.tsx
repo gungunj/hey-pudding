@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, NotebookPen, Pencil, Trash2, Undo2 } from "lucide-react";
 import { useSession } from "../chat/session";
+import { formatEventDates } from "../chat/turnContext";
 import { catalog, type Material } from "../knowledge/materialClient";
 import { listNotes, resolveSource, title, type Note } from "../notes/notes";
 import { day, type Source } from "@agent-runtime/memory/memory";
@@ -21,6 +22,7 @@ export type SaveMemory = (
 
 export function MemoryDetail({
   detail,
+  scopeLabel,
   autoEdit,
   disabled,
   save,
@@ -29,6 +31,7 @@ export function MemoryDetail({
   openNote,
 }: {
   detail: Detail;
+  scopeLabel?: string;
   autoEdit: boolean;
   disabled: boolean;
   save: SaveMemory;
@@ -129,10 +132,18 @@ export function MemoryDetail({
   const act = (action: MemoryMutationAction, extra: object = {}) =>
     save(action, { ...target, ...extra });
 
+  const currentDates = formatEventDates(m.event);
+
   return (
     <div className="memory-detail">
       <div className="memory-detail-meta">
         <span className="memory-badge">{t(trip ? "tripEvent" : m.kind)}</span>
+        {scopeLabel && <span className="memory-badge scope">{scopeLabel}</span>}
+        <span
+          className={`memory-badge ${pending ? "pending" : "confirmed"}`}
+        >
+          {t(pending ? "claimPending" : "claimConfirmed")}
+        </span>
         {m.version > 1 && <small>v{m.version}</small>}
         {!active && (
           <span className="memory-badge muted">{t("claimPast")}</span>
@@ -143,6 +154,23 @@ export function MemoryDetail({
           </button>
         )}
       </div>
+      {(currentDates || m.event?.note) && (
+        <div className="memory-effective-meta">
+          {currentDates && (
+            <small className="memory-effective-dates">
+              {currentDates}
+              {m.event?.zone ? ` · ${m.event.zone}` : ""}
+              {m.event?.route_open ? ` · ${t("openRoute")}` : ""}
+            </small>
+          )}
+          {m.event?.note && (
+            <div className="memory-plan-note">
+              <span className="memory-badge muted">{t("tripPlanNote")}</span>
+              <span>{m.event.note}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {editing ? (
         <form
@@ -405,30 +433,140 @@ export function MemoryDetail({
       {error && <p role="alert">{t(error)}</p>}
 
       {history.length > 0 && (
-        <details className="memory-history">
-          <summary>{t("claimHistory")}</summary>
-          {history.map((h) => (
-            <div className="memory-history-row" key={h.seq}>
-              <small>
-                {t("memoryAction_" + h.action, { defaultValue: h.action })} ·{" "}
-                {new Date(h.created_at).toLocaleString()}
-              </small>
-              {active && h.undoable && h.versions[m.id] === m.version && (
-                <button
-                  className="btn-link"
-                  disabled={disabled}
-                  onClick={() =>
-                    void save("undo", {
-                      target_seq: h.seq,
-                      expected_versions: h.versions,
-                    })
-                  }
-                >
-                  {t("claimUndo")}
-                </button>
-              )}
-            </div>
-          ))}
+        <section className="memory-section memory-timeline">
+          <h3>{t("claimHistory")}</h3>
+          <ol className="memory-timeline-list">
+            {history.map((h) => {
+              const turnParts = h.turn_key?.split(":").map(Number);
+              const turnSource =
+                turnParts &&
+                turnParts.length === 2 &&
+                turnParts.every(Number.isFinite)
+                  ? { chat: turnParts[0], step: turnParts[1] }
+                  : undefined;
+              const turnQuote = turnSource
+                ? chats.find((c) => c.id === turnSource.chat)?.turns[
+                    turnSource.step
+                  ]?.question
+                : undefined;
+              const beforeDates = formatEventDates(h.before?.event);
+              const afterDates = formatEventDates(h.after?.event);
+              const beforeNote = h.before?.event?.note ?? undefined;
+              const afterNote = h.after?.event?.note ?? undefined;
+              const datesChanged =
+                Boolean(beforeDates || afterDates) &&
+                beforeDates !== afterDates;
+              const noteChanged =
+                Boolean(beforeNote || afterNote) && beforeNote !== afterNote;
+              const bodyChanged =
+                typeof h.before?.body === "string" &&
+                typeof h.after?.body === "string" &&
+                h.before.body !== h.after.body;
+              const actionKey =
+                h.action === "resolve_review" && h.choice === "replace"
+                  ? "memoryAction_replace"
+                  : "memoryAction_" + h.action;
+              const sourceLabel = h.caller_id?.startsWith("mcp:")
+                ? t("mcpFrom", { client: h.caller_id.slice(4) })
+                : h.caller_id === "rule"
+                  ? t("changeSource_rule")
+                  : h.caller_id === "host"
+                    ? t("changeSource_host")
+                    : t("changeSource_desktop");
+              return (
+                <li className="memory-timeline-item" key={h.seq}>
+                  <div className="memory-history-row">
+                    <small>
+                      <strong>
+                        {t(actionKey, { defaultValue: h.action })}
+                      </strong>{" "}
+                      · {new Date(h.created_at).toLocaleString()} · {sourceLabel}
+                    </small>
+                    {active && h.undoable && h.versions[m.id] === m.version && (
+                      <button
+                        className="btn-link"
+                        disabled={disabled}
+                        onClick={() =>
+                          void save("undo", {
+                            target_seq: h.seq,
+                            expected_versions: h.versions,
+                          })
+                        }
+                      >
+                        {t("claimUndo")}
+                      </button>
+                    )}
+                  </div>
+                  {(bodyChanged || datesChanged || noteChanged) && (
+                    <div className="memory-diff">
+                      {bodyChanged && (
+                        <>
+                          <div className="memory-diff-old">
+                            <span>{t("changeFrom")}</span>
+                            <p>{h.before?.body}</p>
+                          </div>
+                          <div className="memory-diff-new">
+                            <span>{t("changeTo")}</span>
+                            <p>{h.after?.body}</p>
+                          </div>
+                        </>
+                      )}
+                      {datesChanged && (
+                        <div className="memory-diff-dates">
+                          <span className="memory-diff-old">
+                            {beforeDates || t("reviewUndated")}
+                          </span>
+                          <span aria-hidden="true"> → </span>
+                          <span className="memory-diff-new">
+                            {afterDates || t("reviewUndated")}
+                          </span>
+                        </div>
+                      )}
+                      {noteChanged && (
+                        <div className="memory-diff-dates">
+                          {beforeNote && (
+                            <>
+                              <span className="memory-diff-old">
+                                {beforeNote}
+                              </span>
+                              <span aria-hidden="true"> → </span>
+                            </>
+                          )}
+                          <span className="memory-diff-new">
+                            {afterNote || "—"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {!bodyChanged &&
+                    !datesChanged &&
+                    !noteChanged &&
+                    (h.after?.body || afterDates) && (
+                      <p className="memory-timeline-summary">
+                        {h.after?.body || afterDates}
+                      </p>
+                    )}
+                  {turnSource && (
+                    <div className="memory-timeline-source">
+                      {turnQuote && (
+                        <span className="memory-muted">“{turnQuote}”</span>
+                      )}
+                      {turnQuote && (
+                        <button
+                          className="btn-link"
+                          onClick={() => jump(turnSource)}
+                        >
+                          {t("jumpToChat")}
+                          <ArrowUpRight size={12} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
           {before && (
             <button
               className="btn-ghost"
@@ -449,7 +587,7 @@ export function MemoryDetail({
               {t("moreClaims")}
             </button>
           )}
-        </details>
+        </section>
       )}
 
       {active && (
