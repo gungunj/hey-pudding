@@ -816,3 +816,528 @@ fn turn_context_resolves_versions_forgets_cleanly_guards_scopes_and_classifies_c
     assert!(after_forget["sent_memories"][0].get("title").is_none());
     assert!(after_forget["sent_memories"][0].get("event").is_none());
 }
+
+#[test]
+fn m03_trip_reschedule_persists_across_restart_and_records_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    let patch1: crate::storage::Patch = serde_json::from_value(json!({
+        "revision": 0,
+        "state": {"selected": 0, "nextId": 1, "order": [0]},
+        "removed": [],
+        "changes": [{
+            "id": 0,
+            "scope": "personal",
+            "draft": "",
+            "offset": 0,
+            "turns": [
+                {"question": "周末想去海边，路线还没定", "answer": "要我记下吗？", "local": true, "created": 100},
+                {"question": "对", "answer": "记下了", "local": true, "created": 200}
+            ]
+        }],
+        "memory": [{
+            "action": "trip",
+            "source": {"chat": 0, "step": 0},
+            "start": "2099-05-02",
+            "end": "2099-05-03",
+            "zone": "Asia/Shanghai",
+            "routeOpen": true,
+            "confirmed": true,
+            "askedAt": 0
+        }]
+    }))
+    .unwrap();
+    crate::storage::write(&mut db, patch1).unwrap();
+
+    // Reschedule +1 week via a linked local turn.
+    let patch2: crate::storage::Patch = serde_json::from_value(json!({
+        "revision": 1,
+        "state": {"selected": 0, "nextId": 1, "order": [0]},
+        "removed": [],
+        "changes": [{
+            "id": 0,
+            "scope": "personal",
+            "draft": "",
+            "offset": 2,
+            "turns": [
+                {
+                    "question": "把旅行推迟一周",
+                    "answer": "已改到下周",
+                    "local": true,
+                    "created": 300,
+                    "context": {"tripChangeId": "trip:0:0"}
+                }
+            ]
+        }],
+        "memory": [{
+            "action": "trip",
+            "source": {"chat": 0, "step": 0},
+            "start": "2099-05-09",
+            "end": "2099-05-10",
+            "zone": "Asia/Shanghai",
+            "routeOpen": true,
+            "confirmed": true,
+            "askedAt": 0,
+            "version": 1
+        }]
+    }))
+    .unwrap();
+    crate::storage::write(&mut db, patch2).unwrap();
+
+    drop(db);
+    let mut db = open(dir.path()).unwrap();
+    let proj = call(&mut db, json!({"action":"projection","scope_id":"personal"}));
+    assert_eq!(proj["trip"]["start"], "2099-05-09");
+    assert_eq!(proj["trip"]["end"], "2099-05-10");
+
+    let detail = call(
+        &mut db,
+        json!({"action":"inspect","scope_id":"personal","memory_id":"trip:0:0"}),
+    );
+    let history = detail["history"].as_array().unwrap();
+    assert_eq!(history[0]["action"], "reschedule");
+    assert_eq!(history[0]["before"]["event"]["start_date"], "2099-05-02");
+    assert_eq!(history[0]["after"]["event"]["start_date"], "2099-05-09");
+    assert_eq!(history[0]["turn_key"], "0:2");
+    assert!(history[0]["created_at"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn m04_one_off_exception_updates_trip_note_and_blocks_general_preference() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    let patch1: crate::storage::Patch = serde_json::from_value(json!({
+        "revision": 0,
+        "state": {"selected": 0, "nextId": 1, "order": [0]},
+        "removed": [],
+        "changes": [{
+            "id": 0,
+            "scope": "personal",
+            "draft": "",
+            "offset": 0,
+            "turns": [
+                {"question": "我通常自驾", "answer": "好的", "model": "mock", "created": 100},
+                {"question": "周末想去海边，路线还没定", "answer": "要我记下吗？", "local": true, "created": 200},
+                {"question": "对", "answer": "记下了", "local": true, "created": 300}
+            ]
+        }],
+        "memory": [
+            {
+                "action": "store",
+                "id": "0-0-0",
+                "category": "preference",
+                "text": "我通常自驾",
+                "source": {"chat": 0, "step": 0}
+            },
+            {
+                "action": "trip",
+                "source": {"chat": 0, "step": 1},
+                "start": "2099-05-02",
+                "end": "2099-05-03",
+                "zone": "Asia/Shanghai",
+                "routeOpen": true,
+                "confirmed": true,
+                "askedAt": 1
+            }
+        ]
+    }))
+    .unwrap();
+    crate::storage::write(&mut db, patch1).unwrap();
+
+    // Update trip note with a one-off exception.
+    let patch2: crate::storage::Patch = serde_json::from_value(json!({
+        "revision": 1,
+        "state": {"selected": 0, "nextId": 1, "order": [0]},
+        "removed": [],
+        "changes": [{
+            "id": 0,
+            "scope": "personal",
+            "draft": "",
+            "offset": 3,
+            "turns": [{
+                "question": "这次坐高铁",
+                "answer": "已更新本次行程安排",
+                "local": true,
+                "created": 400,
+                "context": {"tripChangeId": "trip:0:1"}
+            }]
+        }],
+        "memory": [{
+            "action": "trip",
+            "source": {"chat": 0, "step": 1},
+            "start": "2099-05-02",
+            "end": "2099-05-03",
+            "zone": "Asia/Shanghai",
+            "routeOpen": true,
+            "confirmed": true,
+            "askedAt": 1,
+            "version": 1,
+            "note": "这次坐高铁"
+        }]
+    }))
+    .unwrap();
+    crate::storage::write(&mut db, patch2).unwrap();
+
+    let proj = call(&mut db, json!({"action":"projection","scope_id":"personal"}));
+    assert_eq!(proj["trip"]["note"], "这次坐高铁");
+    assert_eq!(proj["memories"][0]["text"], "我通常自驾");
+
+    // Defense-in-depth: extraction cannot store a one-off exception as a general preference.
+    let rev = format!("{:x}", Sha256::digest("这次坐高铁"));
+    let err = execute(
+        &mut db,
+        &json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "ext-oneoff",
+            "context_origins": [],
+            "kind": "preference",
+            "title": "高铁",
+            "body": "坐高铁",
+            "origin": {"kind":"turn","native_key":"0:3","revision":rev,"locator":{"role":"user"}}
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "invalidInput");
+
+    let detail = call(
+        &mut db,
+        json!({"action":"inspect","scope_id":"personal","memory_id":"trip:0:1"}),
+    );
+    assert_eq!(detail["history"][0]["action"], "update_plan");
+    assert_eq!(detail["history"][0]["after"]["event"]["note"], "这次坐高铁");
+    assert_eq!(detail["history"][0]["turn_key"], "0:3");
+}
+
+#[test]
+fn m05_conflict_protection_blocks_silent_overwrite_and_supports_replace_and_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    db.execute("INSERT INTO chats(id,draft,scope_id) VALUES(0,'','personal')", [])
+        .unwrap();
+    let q0 = "我通常自驾";
+    let q1 = "我通常坐高铁";
+    let t0 = json!({"question": q0, "answer": "ok", "created": 100}).to_string();
+    let t1 = json!({"question": q1, "answer": "ok", "created": 200}).to_string();
+    db.execute("INSERT INTO turns(chat,step,body) VALUES(0,0,?)", [&t0])
+        .unwrap();
+    db.execute("INSERT INTO turns(chat,step,body) VALUES(0,1,?)", [&t1])
+        .unwrap();
+    let rev0 = format!("{:x}", Sha256::digest(q0));
+    let rev1 = format!("{:x}", Sha256::digest(q1));
+
+    let old = call(
+        &mut db,
+        json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "pref-drive",
+            "kind": "preference",
+            "title": "出行",
+            "body": q0,
+            "origin": {"kind":"turn","native_key":"0:0","revision":rev0,"locator":{"role":"user"}}
+        }),
+    );
+    let old_id = old["memory_id"].as_str().unwrap().to_owned();
+
+    // Conflicting extraction enters pending review and stays out of ordinary recall.
+    let cand = call(
+        &mut db,
+        json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "pref-train",
+            "context_origins": [],
+            "kind": "preference",
+            "title": "出行",
+            "body": q1,
+            "origin": {"kind":"turn","native_key":"0:1","revision":rev1,"locator":{"role":"user"}}
+        }),
+    );
+    let cand_id = cand["memory_id"].as_str().unwrap().to_owned();
+    assert_eq!(cand["confirmation"], "pending");
+    assert_eq!(cand["outcome"], "pending_review");
+
+    let recall = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","kinds":["preference"]}),
+    );
+    assert_eq!(recall["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(recall["hits"][0]["memory_id"], old_id);
+
+    let cand_detail = inspect(&mut db, &cand["memory_id"]);
+    assert_eq!(cand_detail["related"]["reason"], "conflict");
+    assert_eq!(cand_detail["related"]["memory"]["id"], old_id);
+
+    // Explicit acceptance via choice: "replace".
+    let accepted = call(
+        &mut db,
+        json!({
+            "action": "resolve_review",
+            "scope_id": "personal",
+            "op_id": "accept-train",
+            "memory_id": cand_id,
+            "expected_version": 1,
+            "related_id": old_id,
+            "related_version": 1,
+            "choice": "replace"
+        }),
+    );
+    let new_id = accepted["memory_id"].as_str().unwrap().to_owned();
+    let recall_after = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","kinds":["preference"]}),
+    );
+    assert_eq!(recall_after["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(recall_after["hits"][0]["memory_id"], new_id);
+
+    let new_detail = call(
+        &mut db,
+        json!({"action":"inspect","scope_id":"personal","memory_id":new_id}),
+    );
+    assert_eq!(new_detail["history"][0]["action"], "resolve_review");
+    assert_eq!(new_detail["history"][0]["choice"], "replace");
+    assert_eq!(new_detail["history"][0]["before"]["body"], q0);
+    assert_eq!(new_detail["history"][0]["after"]["body"], q1);
+    assert_eq!(new_detail["history"][0]["turn_key"], "0:1");
+    assert_eq!(new_detail["history"][0]["undoable"], true);
+
+    // Undo restores the original confirmed preference.
+    call(
+        &mut db,
+        json!({
+            "action": "undo",
+            "scope_id": "personal",
+            "op_id": "undo-replace",
+            "target_seq": accepted["seq"],
+            "expected_versions": accepted["versions"]
+        }),
+    );
+    let recall_undone = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","kinds":["preference"]}),
+    );
+    assert_eq!(recall_undone["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(recall_undone["hits"][0]["memory_id"], old_id);
+}
+
+#[test]
+fn m07_forget_trip_and_superseded_chain_redacts_history_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    db.execute(
+        "INSERT INTO materials VALUES('pdf-1','coast-guide.pdf','pdf',?)",
+        [b"%PDF-1.4 coast"],
+    )
+    .unwrap();
+    let patch: crate::storage::Patch = serde_json::from_value(json!({
+        "revision": 0,
+        "state": {"selected": 0, "nextId": 1, "order": [0]},
+        "removed": [],
+        "changes": [{
+            "id": 0,
+            "scope": "personal",
+            "draft": "",
+            "offset": 0,
+            "turns": [
+                {"question": "周末想去海边秘密路线，路线还没定", "answer": "要我记下吗？", "local": true, "created": 100},
+                {"question": "对", "answer": "记下了", "local": true, "created": 200}
+            ]
+        }],
+        "memory": [{
+            "action": "trip",
+            "source": {"chat": 0, "step": 0},
+            "start": "2099-07-04",
+            "end": "2099-07-05",
+            "zone": "Asia/Shanghai",
+            "routeOpen": true,
+            "confirmed": true,
+            "askedAt": 0
+        }]
+    }))
+    .unwrap();
+    crate::storage::write(&mut db, patch).unwrap();
+
+    // Reschedule once so history holds the old date before forgetting.
+    call(
+        &mut db,
+        json!({
+            "action": "reschedule",
+            "scope_id": "personal",
+            "op_id": "move-trip",
+            "memory_id": "trip:0:0",
+            "expected_version": 1,
+            "event": {"start_date": "2099-07-11", "end_date": "2099-07-12", "zone": "Asia/Shanghai"}
+        }),
+    );
+
+    // Forget a corrected preference chain as well.
+    let p1 = call(
+        &mut db,
+        json!({"action":"store","scope_id":"personal","op_id":"p1","kind":"preference","title":"Secret","body":"SECRET_OLD_PREF"}),
+    );
+    let p2 = call(
+        &mut db,
+        json!({"action":"correct","scope_id":"personal","op_id":"p2","memory_id":p1["memory_id"],"expected_version":1,"title":"Secret","body":"SECRET_NEW_PREF"}),
+    );
+
+    call(
+        &mut db,
+        json!({"action":"forget","scope_id":"personal","op_id":"forget-trip","memory_id":"trip:0:0","expected_version":2}),
+    );
+    call(
+        &mut db,
+        json!({"action":"forget","scope_id":"personal","op_id":"forget-pref","memory_id":p2["memory_id"],"expected_version":1}),
+    );
+
+    drop(db);
+    let mut db = open(dir.path()).unwrap();
+
+    // Projection, recall, FTS, inspect, and turn_context reveal nothing.
+    let proj = call(&mut db, json!({"action":"projection","scope_id":"personal"}));
+    assert!(proj.get("trip").is_none());
+    assert_eq!(proj["memories"], json!([]));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM memories_fts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        execute(
+            &mut db,
+            &json!({"action":"inspect","scope_id":"personal","memory_id":"trip:0:0"})
+        )
+        .unwrap_err()
+        .code,
+        "unavailable"
+    );
+    let tc = call(
+        &mut db,
+        json!({
+            "action": "turn_context",
+            "scope_id": "personal",
+            "chat": 0,
+            "step": 0,
+            "sent_memories": [{"id": "trip:0:0", "scope_id": "personal", "version": 1}]
+        }),
+    );
+    assert_eq!(tc["changes"], json!([]));
+    assert_eq!(tc["sent_memories"][0]["status"], "forgotten");
+    assert!(tc["sent_memories"][0].get("event").is_none());
+
+    // Zero leak in memory_changes and memories rows.
+    let leaked: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memory_changes WHERE result LIKE '%2099-07-%' OR result LIKE '%SECRET_%' OR inverse IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leaked, 0);
+    let leaked_mem: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories WHERE body LIKE '%海边秘密%' OR body LIKE '%SECRET_%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leaked_mem, 0);
+
+    // Original chat turns and read-only PDF remain intact.
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM materials WHERE id='pdf-1'", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn review_filters_and_source_search_scale_across_200_memories() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    db.execute("INSERT INTO chats(id,draft,scope_id) VALUES(0,'','personal')", [])
+        .unwrap();
+    let turn_q = "Project Zeppelin migration choice: Use local SQLite";
+    let t0 = json!({"question": turn_q, "answer": "ok", "created": 100}).to_string();
+    db.execute("INSERT INTO turns(chat,step,body) VALUES(0,0,?)", [&t0])
+        .unwrap();
+    let rev = format!("{:x}", Sha256::digest(turn_q));
+    call(
+        &mut db,
+        json!({
+            "action": "store",
+            "scope_id": "personal",
+            "op_id": "turn-linked",
+            "kind": "decision",
+            "title": "Choice",
+            "body": "Use local SQLite",
+            "origin": {"kind":"turn","native_key":"0:0","revision":rev,"locator":{"role":"user"}}
+        }),
+    );
+
+    for i in 0..199 {
+        let kind = match i % 3 {
+            0 => "decision",
+            1 => "preference",
+            _ => "event",
+        };
+        call(
+            &mut db,
+            json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": format!("bulk-{i}"),
+                "kind": kind,
+                "title": format!("Item {i}"),
+                "body": format!("Synthetic memory number {i}")
+            }),
+        );
+    }
+
+    let first_page = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","limit":25,"max_bytes":32768}),
+    );
+    assert_eq!(first_page["hits"].as_array().unwrap().len(), 25);
+    assert!(first_page["next_cursor"].is_string());
+
+    let ongoing = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","filter":"ongoing","limit":50,"max_bytes":32768}),
+    );
+    assert!(ongoing["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|h| h["kind"] == "event"));
+
+    let by_turn = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","query":"Zeppelin","limit":10,"max_bytes":32768}),
+    );
+    assert_eq!(by_turn["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(by_turn["hits"][0]["title"], "Choice");
+
+    let recent_before = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","filter":"recent","limit":10,"max_bytes":32768}),
+    );
+    assert_eq!(recent_before["hits"], json!([]));
+
+    let id = by_turn["hits"][0]["memory_id"].clone();
+    call(
+        &mut db,
+        json!({"action":"correct","scope_id":"personal","op_id":"corr-zep","memory_id":id,"expected_version":1,"title":"Choice","body":"Use local SQLite WAL"}),
+    );
+    let recent_after = call(
+        &mut db,
+        json!({"action":"fetch","scope_id":"personal","purpose":"review","filter":"recent","limit":10,"max_bytes":32768}),
+    );
+    assert_eq!(recent_after["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(recent_after["hits"][0]["excerpt"], "Use local SQLite WAL");
+}

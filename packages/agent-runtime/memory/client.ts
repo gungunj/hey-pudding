@@ -54,6 +54,14 @@ export type Projection = {
   snapshot_seq: number;
   pending_count?: number;
 };
+export type EventInfo = {
+  start_date?: string | null;
+  end_date?: string | null;
+  due_date?: string | null;
+  zone?: string | null;
+  route_open?: boolean | null;
+  note?: string | null;
+};
 export type Hit = {
   outbound: boolean;
   memory_id: string;
@@ -63,6 +71,9 @@ export type Hit = {
   kind: Category;
   confirmation: ConfirmationState | string;
   evidence_count?: number;
+  updated_at?: number;
+  semantic_key?: string | null;
+  event?: EventInfo | null;
   citations: Evidence[];
 };
 export type Evidence = {
@@ -88,10 +99,19 @@ export type Page = {
   snapshot_seq: number;
   truncated: boolean;
 };
+export type ChangeSnapshot = {
+  body?: string;
+  event?: EventInfo | null;
+};
 export type Change = {
   seq: number;
+  caller_id?: string;
   versions: Record<string, number>;
   action: string;
+  before?: ChangeSnapshot | null;
+  after?: ChangeSnapshot | null;
+  choice?: string | null;
+  turn_key?: string | null;
   undoable: boolean;
   created_at: number;
 };
@@ -114,13 +134,7 @@ export type Detail = {
     reason?: string;
     visibility: Visibility | string;
     supersedes_id?: string;
-    event?: {
-      start_date?: string;
-      end_date?: string;
-      due_date?: string;
-      zone?: string;
-      route_open?: boolean;
-    };
+    event?: EventInfo;
   };
   evidence: Evidence[];
   history: Change[];
@@ -136,13 +150,7 @@ export type TurnContextMemory = {
   version?: number | null;
   current_version?: number;
   confirmation?: ConfirmationState | string;
-  event?: {
-    start_date?: string;
-    end_date?: string;
-    due_date?: string;
-    zone?: string;
-    route_open?: boolean;
-  } | null;
+  event?: EventInfo | null;
   source?: { chat: number; step: number } | null;
 };
 

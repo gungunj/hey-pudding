@@ -9,6 +9,11 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
+vi.mock("@desktop/chat/session", () => ({
+  useSession: (selector: (state: unknown) => unknown) =>
+    selector({ chats: [] }),
+}));
+
 it("shows the existing agent source, conflicting schedules and review choices", () => {
   const candidate: Detail["memory"] = {
     id: "new",
@@ -52,6 +57,7 @@ it("shows the existing agent source, conflicting schedules and review choices", 
     "2099-02-01",
     "2099-02-02",
     "reviewConflict",
+    "reviewAcceptNew",
     "reviewMerge",
     "reviewSeparate",
     "reviewIgnore",

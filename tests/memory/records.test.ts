@@ -206,3 +206,20 @@ it("switches to an isolated project without forgetting or copying another space"
     "未发送的内容",
   );
 });
+
+it("M04: extracts standing transport preferences and skips one-off exceptions", () => {
+  expect(extract("我通常自驾", source).map((m) => m.category)).toEqual([
+    "preference",
+  ]);
+  expect(extract("I usually drive", source).map((m) => m.category)).toEqual([
+    "preference",
+  ]);
+  for (const oneOff of [
+    "这次坐高铁",
+    "这趟我偏好坐高铁",
+    "I prefer taking the train this time",
+    "For this trip I usually take the train",
+  ]) {
+    expect(extract(oneOff, source), oneOff).toEqual([]);
+  }
+});

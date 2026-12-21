@@ -14,6 +14,8 @@ pub enum Reference {
         start: String,
         end: String,
         zone: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     Memory {
         category: String,
@@ -45,13 +47,20 @@ pub fn build(
     let mut excerpt_bytes = 0;
     for source in &references {
         match source {
-            Reference::Trip { start, end, zone }
-                if !trip
-                    && start.len() == 10
-                    && end.len() == 10
-                    && start <= end
-                    && !zone.is_empty()
-                    && zone.len() <= 128 =>
+            Reference::Trip {
+                start,
+                end,
+                zone,
+                note,
+            } if !trip
+                && start.len() == 10
+                && end.len() == 10
+                && start <= end
+                && !zone.is_empty()
+                && zone.len() <= 128
+                && note
+                    .as_deref()
+                    .is_none_or(|n| !n.trim().is_empty() && n.len() <= 480) =>
             {
                 trip = true
             }

@@ -55,6 +55,8 @@ pub enum Change {
         confirmed: bool,
         asked_at: Option<u32>,
         version: Option<i64>,
+        #[serde(default)]
+        note: Option<String>,
     },
     ClearTrip {
         id: String,
@@ -228,9 +230,23 @@ pub fn apply(
                 confirmed,
                 asked_at,
                 version,
+                note,
             } => {
                 date(&start, &zone)?;
                 date(&end, &zone)?;
+                let clean_note = match note {
+                    Some(raw) => {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty()
+                            || trimmed.chars().count() > 240
+                            || trimmed.contains('\0')
+                        {
+                            return Err(INVALID);
+                        }
+                        Some(trimmed.to_owned())
+                    }
+                    None => None,
+                };
                 if turn_is_no_record(db, source.chat, source.step)? {
                     return Err(INVALID);
                 }
@@ -287,6 +303,7 @@ pub fn apply(
                     db.execute("UPDATE memories SET confirmation=?,updated_at=?,version=version+1 WHERE id=?",params![confirmation,now,id])?;
                 }
                 // A manual edit has no chat turn. Only a new local reply can claim an update.
+                let mut linked_turn: Option<Source> = None;
                 if turn_key.is_none() {
                     for &(chat, step) in added {
                         let linked: bool = db.query_row(
@@ -297,22 +314,74 @@ pub fn apply(
                              AND json_extract(t.body,'$.context.tripChangeId')=?)",
                             params![chat, step, scope, id], |r| r.get(0),
                         )?;
-                        if linked && turn_key.replace(format!("{chat}:{step}")).is_some() {
-                            return Err(INVALID);
+                        if linked {
+                            if turn_key.replace(format!("{chat}:{step}")).is_some() {
+                                return Err(INVALID);
+                            }
+                            linked_turn = Some(Source {
+                                chat: chat.try_into().map_err(|_| INVALID)?,
+                                step: step.try_into().map_err(|_| INVALID)?,
+                            });
                         }
                     }
                 }
-                service::logged(
+                if let Some(ref extra) = linked_turn {
+                    if old.is_some() {
+                        let text = question(db, extra.chat, extra.step)?;
+                        let key = format!("{}:{}", extra.chat, extra.step);
+                        let origin = format!("turn:{scope}:{key}");
+                        let revision = format!("{:x}", Sha256::digest(&text));
+                        db.execute(
+                            "INSERT INTO memory_sources(id,scope_id,kind,native_key,revision,chat,step)
+                             VALUES(?,?,'turn',?,?,?,?) ON CONFLICT(scope_id,kind,native_key,revision) DO NOTHING",
+                            params![origin, scope, key, revision, extra.chat, extra.step],
+                        )?;
+                        let locator = json!({"role":"user"}).to_string();
+                        let fingerprint = format!(
+                            "{:x}",
+                            Sha256::digest(json!([origin, revision, locator, text]).to_string())
+                        );
+                        db.execute(
+                            "INSERT INTO memory_evidence(id,memory_id,source_id,locator,actor_kind,session_id,fingerprint,observed_at)
+                             SELECT ?,?,?,?,'user',?,?,json_extract(body,'$.created') FROM turns WHERE chat=? AND step=?
+                             ON CONFLICT(memory_id,fingerprint) DO NOTHING",
+                            params![format!("e:{id}:{}:{}", extra.chat, extra.step), id, origin, locator, extra.chat.to_string(), fingerprint, extra.chat, extra.step],
+                        )?;
+                    }
+                }
+                let dates_changed = before.as_ref().is_some_and(|e| {
+                    e["start_date"].as_str() != Some(start.as_str())
+                        || e["end_date"].as_str() != Some(end.as_str())
+                        || e["zone"].as_str() != Some(zone.as_str())
+                });
+                let action = if old.is_none() {
+                    "store"
+                } else if old.as_ref().is_some_and(|v| v.1 == "pending") && confirmed {
+                    "confirm"
+                } else if dates_changed {
+                    "reschedule"
+                } else {
+                    "update_plan"
+                };
+                db.execute("INSERT INTO memory_events(memory_id,start_date,end_date,zone,route_open,asked_at,note) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(memory_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,
+                    zone=excluded.zone,route_open=excluded.route_open,asked_at=excluded.asked_at,note=excluded.note",
+                    params![id,start,end,zone,route_open,asked_at,clean_note])?;
+                let after_event = service::event_snapshot(db, &id)?;
+                let mut detail = json!({
+                    "memory_id": id,
+                    "turn_key": turn_key,
+                    "after": { "body": body, "event": after_event },
+                });
+                if let Some(ref prev) = before {
+                    detail["before"] = json!({ "event": prev });
+                }
+                service::logged_detail(
                     db,
                     &scope,
-                    if old.is_none() {
-                        "store"
-                    } else if old.as_ref().is_some_and(|v| v.1 == "pending") && confirmed {
-                        "confirm"
-                    } else {
-                        "reschedule"
-                    },
+                    action,
                     &id,
+                    detail,
                     match before {
                         None => json!({"withdraw":true}),
                         Some(_) if old.as_ref().is_some_and(|v| v.1 == "pending") && confirmed => {
@@ -320,13 +389,8 @@ pub fn apply(
                         }
                         Some(event) => json!({"event":event,"trip":true}),
                     },
-                    turn_key,
                 )
                 .map_err(|_| INVALID)?;
-                db.execute("INSERT INTO memory_events(memory_id,start_date,end_date,zone,route_open,asked_at) VALUES(?,?,?,?,?,?)
-                    ON CONFLICT(memory_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,
-                    zone=excluded.zone,route_open=excluded.route_open,asked_at=excluded.asked_at",
-                    params![id,start,end,zone,route_open,asked_at])?;
             }
         }
     }
@@ -340,7 +404,7 @@ pub fn project(db: &Connection, state: &mut Value) -> Result<()> {
     let mut stmt=db.prepare("SELECT m.id,m.kind,m.body,s.chat,s.step,e.due_date,e.zone,e.start_date,e.end_date,e.route_open,e.asked_at,m.confirmation,m.version,m.semantic_key,(m.visibility!='local_only' AND
         (SELECT visibility FROM memory_scopes WHERE id=m.scope_id)!='local_only'
         AND NOT EXISTS (SELECT 1 FROM memory_evidence ev JOIN memory_sources origin ON origin.id=ev.source_id
-        WHERE ev.memory_id=m.id AND (origin.visibility='local_only' OR origin.state!='active' OR origin.kind NOT IN ('turn','user_action'))))
+        WHERE ev.memory_id=m.id AND (origin.visibility='local_only' OR origin.state!='active' OR origin.kind NOT IN ('turn','user_action')))),e.note
         FROM memories m JOIN memory_sources s ON s.id=(SELECT v.source_id FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id=m.id AND src.state='active' ORDER BY (src.kind='turn') DESC,v.rowid LIMIT 1)
         LEFT JOIN memory_events e ON e.memory_id=m.id
         WHERE m.scope_id=? AND m.status='active'
@@ -369,6 +433,11 @@ pub fn project(db: &Connection, state: &mut Value) -> Result<()> {
                 "confirmed":row.get::<_,String>(11)?=="confirmed"});
             if let Some(step) = row.get::<_, Option<u32>>(10)? {
                 trip["askedAt"] = json!(step);
+            }
+            if let Some(note) = row.get::<_, Option<String>>(15)? {
+                if !note.trim().is_empty() {
+                    trip["note"] = json!(note);
+                }
             }
             trip["outbound"] = json!(row.get::<_, bool>(14)?);
             state["trip"] = trip;
