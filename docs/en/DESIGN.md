@@ -17,9 +17,9 @@ Restore the last selected chat if available, otherwise open New chat. Preserve d
 | Bottom left | Show progress only during background work. Keep the companion toggle and Settings here. Settings covers models, memory and privacy, capabilities and connections, language and data. |
 | Center and right | Chat defaults to one column. Turn context and document preview share a single optional right panel. |
 
-## Home is the empty state of New chat
+## New chat empty state
 
-1. Focus the single composer for typing, pasting and dropping materials. Show the current pose and a short greeting above it. Home has no sidebar entry or separate conversation.
+1. Focus the single composer for typing, pasting and dropping materials. Show the current pose and a short greeting above it. The sidebar contains only New chat, Search, Library, Memory and recent threads, with no standalone home or dashboard page.
 2. Offer at most one explicit unfinished item in the current space, such as “We still need a place to stay on the coast.” Allow dismissal and disabling. Leave the space empty if nothing qualifies. Skip daily briefings.
 3. “Continue” opens the original thread and preserves the unsent new draft. Sending directly starts a fresh thread. The suggestion itself stays out of the request. Collapse the greeting and large character on the first message while keeping the composer in place. Cancellation or failure leaves the draft editable. Retry in the same thread.
 
@@ -91,38 +91,8 @@ Lock the body silhouette, gradients and stroke style from [pudding.svg](../../ap
 
 Priority order: **hidden/paused > working (`working`) > writing (`writing`) > awaiting user (`waiting`) > pinned/latest active life theme (`trip`/`study`) > idle (`idle`)**. Long-tail life themes later generate scoped prop SVG patches matching the palette and anchor slots, cached locally.
 
-## Visual style and early concept references
+## Visual style
 
 Use warm white surfaces (`#FDFBF7` / `#F5F2EC`), dark charcoal ink (`#1F1B16`) and restrained caramel accents (`#C8741E`). Avoid pill clutter; rely on whitespace, 1px warm hairlines and crisp typography for a native macOS feel.
 
-Below are early exam-week static concepts preserved for historical layout comparison (exercises are illustrative only; teaching widgets are out of scope):
-
-### Historical concept · Retired standalone Home design
-
-![Home · Suggested next steps](../visuals/exam-week/01-home-suggestions.png)
-
-### Chat, first turn · Exam date
-
-![Chat, first turn · Exam date](../visuals/exam-week/02a-chat-exam.png)
-
-### Chat, second turn · Review notes and conditional probability
-
-![Chat, second turn · Review notes and conditional probability](../visuals/exam-week/02b-chat-review.png)
-
-### Notes · Edit and compare with the original conversation
-
-![Notes · Edit and compare with the original conversation](../visuals/exam-week/03-note.png)
-
-### Memory · Trace an exam to its chat, notes and tasks
-
-![Memory · Trace an exam to its chat, notes and tasks](../visuals/exam-week/04-memory-graph.png)
-
-[List view](../visuals/exam-week/04-memory.png)
-
-### Tasks · Review the exact text destined for Codex
-
-![Tasks · Review the exact text destined for Codex](../visuals/exam-week/05-task.png)
-
-### Desktop companion · Start practicing or defer
-
-![Desktop companion · Start practicing or defer](../visuals/exam-week/06-desktop.png)
+The unified chat window, two-layer Library, Memory list and 6-pose layered desktop companion are the current design baseline. Early standalone home and exam-practice mockups have been retired and are no longer design references.

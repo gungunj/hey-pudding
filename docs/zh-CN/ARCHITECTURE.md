@@ -2,11 +2,11 @@
 
 [English](../en/ARCHITECTURE.md) · [文档首页](../../README.zh-CN.md)
 
-目标是让角色在本地响应事件，只有需要理解语言或执行任务时才运行模型。首轮候选为 macOS、Tauri、Rust、React、TypeScript 与 SQLite。选型前先测透明窗口的焦点、拖动、多屏行为和空闲资源占用。
+目标是让角色在本地响应事件，只有需要理解语言或执行任务时才运行模型。当前采用 macOS、Tauri、Rust、React、TypeScript 与 SQLite 技术栈，持续优化透明窗口的焦点、拖动、多屏行为和空闲资源占用。
 
 ## 客户端源码目录
 
-[main.tsx](../../apps/desktop/web/main.tsx) 启动目标窗口。前端测试统一放在仓库根目录的 [tests](../../tests) 下，按 `src` 的功能目录分组。运行 `pnpm test` 可执行全部前端测试，运行 `pnpm test tests/agent` 可单独检查 Agent。[styles.css](../../apps/desktop/web/app/styles.css) 统一维护公共样式和功能样式的加载顺序。
+[main.tsx](../../apps/desktop/web/main.tsx) 启动目标窗口。前端测试统一放在仓库根目录的 [tests](../../tests) 下，按功能目录分组。运行 `pnpm test` 可执行全部前端测试，运行 `pnpm test tests/agent` 可单独检查 Agent。[styles.css](../../apps/desktop/web/app/styles.css) 统一维护公共样式和功能样式的加载顺序。
 
 | 目录 | 职责 |
 | --- | --- |
@@ -14,7 +14,7 @@
 | [agent](../../packages/agent-runtime) | 模型设置、回合调度与本地检索 |
 | [chat](../../apps/desktop/web/chat) | 输入框、引用选择、会话状态与持久化 |
 | [knowledge](../../apps/desktop/web/knowledge) | 资料导入、Wiki 索引、阅读与修订 |
-| [memory](../../apps/desktop/web/memory) | 行程识别、确认与查看 |
+| [memory](../../apps/desktop/web/memory) | 按空间管理记忆列表、变更时间线、待处理审阅、撤销与遗忘 |
 | [notes](../../apps/desktop/web/notes) | 笔记编辑、修改对比与来源关联 |
 | [companion](../../apps/desktop/web/companion) | 桌宠交互、姿态与图形资源 |
 | [shared](../../apps/desktop/web/shared) | Markdown 渲染、翻译与桌面窗口接口 |
@@ -58,10 +58,9 @@ React 管理设置、发送预览与流式展示。[上下文模块](../../crate
 
 ```text
 当前原型（e31934c）：
-Consent → Observation → Clue ─┐
-Chat ─────────────────────────┴→ Event review → Memory → Theme → Desktop / Home
-Chat selection → Wiki draft → Review → Markdown → Search / Backlinks
-Task + approved excerpts → Agent loop → Adapter → Result draft
+Chat → 本地检索 + 原地预览/审批 → 模型流式回复 → 后台记忆提取 / 待处理审阅 → 主题与桌面姿态
+只读资料（导入 / Obsidian 挂载）+ 多轮对话沉淀 → 本地 Wiki 整理与修订 → 可选 Pudding/ 导出
+已确认记忆 + 已索引文档（按项目显式共享）→ 本地 MCP 服务（pudding-mcp）→ Codex / Claude Code / Cursor 等 Agent Harness
 
 目标 v4 共享语义链路（提案）：
 L0 原始证据（会话、资料、网页归档、快照）
@@ -76,7 +75,7 @@ L0 原始证据（会话、资料、网页归档、快照）
 
 | 模块 | 负责 | 边界 |
 | --- | --- | --- |
-| 桌面与小屋 | 展示主题、即时动作、任务进度 | 使用同一份状态。动画不触发推理。 |
+| 桌面与主窗口 | 展示姿态、主题、对话流与后台进度 | 使用同一份状态。动画不触发推理。 |
 | 感知 | 订阅获准来源，先过滤排除项，再做本地聚合 | 默认关闭。撤权时取消订阅并清空未处理队列。 |
 | 记忆 | 记录事件来源、确认状态、有效期、纠正历史 | 线索只能请求确认。过期或撤销事件不能恢复主题。 |
 | 共享语义层 *（提案）* | 实体、动态主题、带类型关系、根证据依赖 | 位于 SQLite 内的读侧对齐层，不合并写权限、不复制正文。 |

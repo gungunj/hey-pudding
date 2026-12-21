@@ -2,11 +2,11 @@
 
 [简体中文](../zh-CN/ARCHITECTURE.md) · [Overview](../../README.md)
 
-Keep character reactions local. Invoke a model for language understanding or tasks. Initial candidates are macOS, Tauri, Rust, React, TypeScript and SQLite. Prototype focus, dragging, multi-display behavior and idle resource use before adopting the stack.
+Keep character reactions local. Invoke a model for language understanding or tasks. The client uses macOS, Tauri, Rust, React, TypeScript and SQLite, with ongoing focus on transparent-window focus, dragging, multi-display behavior and idle resource use.
 
 ## Client source layout
 
-[main.tsx](../../apps/desktop/web/main.tsx) starts the selected window. Frontend tests live in the top-level [tests](../../tests) directory and mirror the feature folders under `src`. Run all tests with `pnpm test` or a single feature with `pnpm test tests/agent`. [styles.css](../../apps/desktop/web/app/styles.css) preserves the load order of shared and feature styles.
+[main.tsx](../../apps/desktop/web/main.tsx) starts the selected window. Frontend tests live in the top-level [tests](../../tests) directory, grouped by feature area. Run all tests with `pnpm test` or a single feature with `pnpm test tests/agent`. [styles.css](../../apps/desktop/web/app/styles.css) preserves the load order of shared and feature styles.
 
 | Directory | Responsibilities |
 | --- | --- |
@@ -14,7 +14,7 @@ Keep character reactions local. Invoke a model for language understanding or tas
 | [agent](../../packages/agent-runtime) | model settings, turn orchestration and local retrieval |
 | [chat](../../apps/desktop/web/chat) | Composer, reference selection, conversation state and persistence |
 | [knowledge](../../apps/desktop/web/knowledge) | Document import, Wiki index, reader and revisions |
-| [memory](../../apps/desktop/web/memory) | Trip recognition, confirmation and review |
+| [memory](../../apps/desktop/web/memory) | Scoped memory list, change timeline, pending review, undo and forgetting |
 | [notes](../../apps/desktop/web/notes) | Note editing, comparison and source links |
 | [companion](../../apps/desktop/web/companion) | Desktop pet, poses and artwork |
 | [shared](../../apps/desktop/web/shared) | Markdown rendering, translations and desktop window access |
@@ -58,10 +58,9 @@ The [vault module](../../apps/desktop/native/src/knowledge/vault.rs) accepts fol
 
 ```text
 Current prototype (e31934c):
-Consent → Observation → Clue ─┐
-Chat ─────────────────────────┴→ Event review → Memory → Theme → Desktop / Home
-Chat selection → Wiki draft → Review → Markdown → Search / Backlinks
-Task + approved excerpts → Agent loop → Adapter → Result draft
+Chat → Local retrieval + inline preview/approval → Streaming reply → Background memory extraction / Pending review → Theme & desktop pose
+Read-only sources (imports / Obsidian mount) + chat distillation → Local Wiki organization & revisions → Optional Pudding/ export
+Confirmed memories + indexed docs (explicitly shared per project) → Local MCP server (pudding-mcp) → Codex / Claude Code / Cursor & other Agent Harnesses
 
 Target v4 shared semantic flow (proposal):
 L0 Raw evidence (chats, files, web archives, snapshots)
@@ -76,7 +75,7 @@ L0 Raw evidence (chats, files, web archives, snapshots)
 
 | Module | Owns | Boundary |
 | --- | --- | --- |
-| Desktop and Home | Themes, actions and task status | Share state. Animations never initiate inference. |
+| Desktop and main window | Poses, themes, chat flow and background status | Share state. Animations never initiate inference. |
 | Observation | Subscribe to allowed sources, filter exclusions before aggregating locally | Off by default. Revocation stops subscriptions and clears pending events. |
 | Memory | Source, confirmation, validity and corrections | Clues can prompt confirmation. Expired or withdrawn events cannot restore a theme. |
 | Shared semantic layer *(proposal)* | Entities, dynamic topics, typed relations, root-evidence dependencies | Read-side alignment inside SQLite; never merges write permissions or duplicates bodies. |

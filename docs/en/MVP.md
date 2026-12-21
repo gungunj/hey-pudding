@@ -34,7 +34,7 @@ These are acceptance targets for [interaction design](DESIGN.md). See [progress]
 
 | ID | Action | Pass condition |
 | --- | --- | --- |
-| C01 | On first launch, drop a guide and send. Expand quick chat into the main window | No standalone Home. One composer becomes an active thread in place. Expansion keeps thread, draft and attachments. Retry creates no duplicate thread. |
+| C01 | On first launch, drop a guide and send. Expand quick chat into the main window | One focused composer in New chat becomes an active thread in place. Expansion keeps thread, draft and attachments. Retry creates no duplicate thread. |
 | C02 | With lodging unresolved, separately try sending directly, continuing and hiding the suggestion | Direct send starts fresh without attaching the hint. Continue opens the original thread and keeps the new draft. Disabling hides hints. Reopening restores the last available thread. |
 | M01 | Record a Friday exam, weekend trip and unresolved lodging. Restart tomorrow and ask in a new chat what remains open after the exam | Recover the unresolved lodging question and jump to the original statement without repeating context. |
 | M02 | Compare a local answer, sending after removing a reference and sending with sources. Revisit after rescheduling | Distinguish local matches, actual sends, explicit citations and new writes. Removed items never count as sent. Show the historical version or mark it unavailable. |
