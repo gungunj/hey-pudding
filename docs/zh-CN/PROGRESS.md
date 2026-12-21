@@ -28,7 +28,7 @@
 | 只读资料 | 导入 Markdown、TXT、PDF、PNG 和 JPEG，保存只读副本，支持去重、文本提取和 OCR。可只读挂载一个 Obsidian 目录、刷新、按篇整理、受限写入 `Pudding/` 子目录（含冲突保护与撤销）或解除挂载 | 外部 Agent 会话导入 |
 | 本地 Wiki | Ollama 整理主题、合并同名词条并生成跨资料综述。支持目录、反向链接、局部主题图谱、编辑历史、并发冲突 Diff 合并、撤销整理以及带 `[[wikilinks]]` 的 `Pudding/` Markdown 同步 | 稳定 `page_id`、遗漏诊断、增量差异草稿与保护手工正文的持续维护（v4 Phase 4B）；`Pudding/` 同步保持显式触发 |
 | 问答检索 | 直接回忆最多显示 5 条。模型自动检索最多附带 1 条行程、2 条记忆和 2 篇 Wiki 摘录。支持手选、取消引用，审批时复核记忆是否变更 | 补齐可重建按轮会话索引、6 个只读操作、证据清单与可选本地规划器（v4 Phase 1–2）；可选本地向量检索由 Phase 5 对照实验决定 |
-| 本地 MCP（`pudding-mcp`） | 内置 stdio 服务，支持按项目授权、显式逐项共享已确认记忆与已索引文档（排除仅限本机与挂载目录）、`recall_wiki` / `fetch_memory` / `store_memory`（提议进入待处理）、令牌摘要存储与即时吊销 | Codex、Claude Code 与 Cursor 的实际配置写入及端到端调用实测 |
+| 本地 MCP（`pudding-mcp`） | 内置 stdio 服务，支持按项目授权、Codex / Claude Code / Cursor 预设及可复制的 stdio 配置（供其他兼容 MCP 的 Agent Harness 接入）、显式逐项共享已确认记忆与已索引文档（排除仅限本机与挂载目录）、`recall_wiki` / `fetch_memory` / `store_memory`（提议进入待处理）、令牌摘要存储与即时吊销 | Codex、Claude Code、Cursor 及其他 Agent Harness 的实际配置写入与端到端调用实测 |
 | 国际化 | 支持简体中文和英文界面 | 走完双语核心流程，核对切换语言后记忆、资料、笔记和引用保持不变 |
 
 ## 后续开发顺序

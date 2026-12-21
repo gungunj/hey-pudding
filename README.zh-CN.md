@@ -5,7 +5,7 @@
 <h1 align="center">Pudding · 布丁</h1>
 
 <p align="center">
-  <strong>本地优先的 macOS AI 记忆与活 Wiki 中枢 —— 桌面随时聊，更能通过本地 MCP 直接接入 Codex、Claude Code 和 Cursor。</strong>
+  <strong>本地优先的 macOS AI 记忆与活 Wiki 中枢 —— 桌面随时聊，更能通过本地 MCP 直接接入 Codex、Claude Code、Cursor 等 Agent Harness。</strong>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 现在的 AI 什么都记，偏偏记的都不是你想要的那样。随口问一句，长期偏好就被改得面目全非；新旧规则打架，回答前后横跳；存了几百个 PDF 和书签，两周后彻底吃灰；在 ChatGPT、Claude、Ollama、Codex 和 Cursor 之间切来切去，几个月的项目上下文说没就没。
 
-**布丁**是你 Mac 本机的记忆与活 Wiki 中枢。平时在安静的桌面伙伴里聊天、丢入 PDF / 截图 / Markdown，同时通过内置的本地 MCP 服务（`pudding-mcp`）把你显式勾选的项目记忆与资料直接开放给 **Codex、Claude Code 和 Cursor**。原文件纹丝不动，所有改动有出处、可撤销，你常用的 AI 工具共用同一份上下文。
+**布丁**是你 Mac 本机的记忆与活 Wiki 中枢。平时在安静的桌面伙伴里聊天、丢入 PDF / 截图 / Markdown，同时通过内置的本地 MCP 服务（`pudding-mcp`）把你显式勾选的项目记忆与资料直接开放给 **Codex、Claude Code、Cursor 等 Agent Harness**。原文件纹丝不动，所有改动有出处、可撤销，你常用的 AI 工具共用同一份上下文。
 
 不用注册云账号，不用先装 Obsidian（用 Obsidian 也可以可选只读挂载），也不用折腾 Docker、Python 或外部向量数据库。
 
@@ -50,7 +50,7 @@
 
 - **“换个模型上下文清零，自己维护记忆文件又像多份家务。”**
   绑死一家云端服务既怕涨价又怕关停，可天天手动同步规则文件谁也坚持不下来。
-  *布丁把数据放在本地 SQLite + 纯 Markdown*，BYOK / Ollama 随时换模型；平时静默捕获只给轻提示，还能通过内置的 **`pudding-mcp`** 按项目显式共享给 **Codex、Claude Code 和 Cursor**。
+  *布丁把数据放在本地 SQLite + 纯 Markdown*，BYOK / Ollama 随时换模型；平时静默捕获只给轻提示，还能通过内置的 **`pudding-mcp`** 按项目显式共享给 **Codex、Claude Code、Cursor 等 Agent Harness**。
 
 - **“全局知识图谱截图很好看，过几百个节点就是一团毛线球。”**
   大图根本没法日常找东西，扁平列表又容易丢掉“当初为什么这么选”和“还有什么没定”。
@@ -68,11 +68,11 @@
 
 **第 2 天 — 按 `⌘N` 问，或者直接在编程 Agent 里查**
 在布丁里问：「咱们当初为什么选 SQLite？手册里到底支不支持离线同步？」布丁召回决策、引用 PDF 里的准确段落，如果你当时没说过选型原因，它会老实告诉你「还没记录理由」，而不是自己编一套。
-也可以在 **Codex、Claude Code 或 Cursor** 里通过 `pudding-mcp` 直接查同一个已显式共享的项目（`recall_wiki` / `fetch_memory`）；外部 Agent 提交的新建议（`store_memory`）会安全落入 **记忆 → 待处理** 等你确认。
+也可以在 **Codex、Claude Code、Cursor 或其他兼容 MCP 的 Agent Harness** 里通过 `pudding-mcp` 直接查同一个已显式共享的项目（`recall_wiki` / `fetch_memory`）；外部 Agent 提交的新建议（`store_memory`）会安全落入 **记忆 → 待处理** 等你确认。
 
 ## 里面有什么
 
-- **本地 MCP 开放接入（`pudding-mcp`）** — 通过本地 stdio MCP 把显式勾选的项目记忆与已索引文档开放给 **Codex、Claude Code 和 Cursor**。本地只存令牌摘要、随时一键吊销，外部 `store_memory` 提议先进入**待处理**审核。
+- **本地 MCP 开放接入（`pudding-mcp`）** — 通过本地 stdio MCP 把显式勾选的项目记忆与已索引文档开放给 **Codex、Claude Code、Cursor 等 Agent Harness**。本地只存令牌摘要、随时一键吊销，外部 `store_memory` 提议先进入**待处理**审核。
 - **可审计、可撤销的记忆** — 按空间管理决策、事件与偏好，带「本轮关联」、`before → after` 变化时间线、重复/冲突待审队列、撤销与零泄露遗忘。
 - **只读资料 + 活 Wiki** — 本地 PDFKit/Vision OCR、`notes/` 逐行修改对比、多轮对话一键沉淀、Ollama 自动整理 Wiki、云端逐篇确认，以及可选 Obsidian 只读挂载和隔离 `Pudding/` 导出。
 - **安静的 macOS 桌面伙伴** — 6 套由真实 Agent 状态驱动的分层 SVG 姿态、菜单栏控制、`Esc` 收起、键盘操作、减弱动效，感知默认**关闭**。
@@ -163,8 +163,8 @@ flowchart TD
 
 macOS 应用内置 `pudding-mcp`。单独编译开发版运行 `cargo build -p pudding-mcp`。首次使用先启动桌面应用升级工作区，无需监听网络端口。
 
-1. 在「记忆」中选中项目，打开**设置 → 本地 MCP 连接**，选择 Codex、Claude Code 或 Cursor，分别授予读取或提交建议权限。新项目默认不共享任何内容。
-2. 点击「授权并生成配置」，选择「写入客户端配置」或「复制配置」并重启客户端。配置以 `PUDDING_MCP_TOKEN` 明文保存令牌，请勿提交到仓库。客户端名称只是授权标签，不验证进程身份。
+1. 在「记忆」中选中项目，打开**设置 → 本地 MCP 连接**，选择预设（Codex、Claude Code 或 Cursor），分别授予读取或提交建议权限。新项目默认不共享任何内容。
+2. 点击「授权并生成配置」，选择「写入客户端配置」（预设客户端）或「复制配置」（也可用于其他兼容 stdio MCP 的 Agent Harness），并重启客户端。配置以 `PUDDING_MCP_TOKEN` 明文保存令牌，请勿提交到仓库。客户端名称只是授权标签，不验证进程身份。
 3. 显式勾选要共享的已确认记忆与已索引文档（仅限本机内容和挂载目录不可共享；修改记忆会清除其共享状态）。外部客户端可能将结果发给自己的模型。
 4. 用 `recall_wiki` 查询 `{"query":"SQLite"}`，用 `store_memory` 提交 `{"op_id":"atlas-1","kind":"decision","body":"Atlas 采用 SQLite"}`（仅重试同一次提交时复用 `op_id`）。在记忆页确认并勾选共享后，再用 `fetch_memory` 查回。
 5. 点击「撤销授权」后令牌在下一次调用立即失效（需另行清理客户端配置）。恢复备份会清除所有授权与共享清单。上述控制无法隔离同一 macOS 用户下其他进程对本地文件的访问。

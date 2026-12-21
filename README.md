@@ -5,7 +5,7 @@
 <h1 align="center">Pudding</h1>
 
 <p align="center">
-  <strong>Local-first AI memory & living Markdown Wiki hub for macOS — chat on your desktop or plug straight into Codex, Claude Code & Cursor via local MCP.</strong>
+  <strong>Local-first AI memory & living Markdown Wiki hub for macOS — chat on your desktop or plug straight into Codex, Claude Code, Cursor & other Agent Harnesses via local MCP.</strong>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@
 
 Your AI remembers everything—just never the way you meant it. One casual question rewrites your preferences. Old rules fight new ones. Four hundred saved PDFs and bookmarks rot in a folder you never open. Bounce between ChatGPT, Claude, Ollama, Codex, and Cursor, and months of project context vanish overnight.
 
-**Pudding** is a local-first memory & living Wiki hub on your Mac. Use the quiet desktop companion to chat or drop in PDFs, screenshots, and Markdown—and expose explicitly shared project memories and docs over the built-in local MCP server (`pudding-mcp`) straight to **Codex, Claude Code, and Cursor**. Your originals stay untouched, everything is traceable and reversible, and every AI you use works off the same context.
+**Pudding** is a local-first memory & living Wiki hub on your Mac. Use the quiet desktop companion to chat or drop in PDFs, screenshots, and Markdown—and expose explicitly shared project memories and docs over the built-in local MCP server (`pudding-mcp`) straight to **Codex, Claude Code, Cursor, and other Agent Harnesses**. Your originals stay untouched, everything is traceable and reversible, and every AI you use works off the same context.
 
 No cloud account. No Obsidian required (optional read-only mount if you use it). No Docker, Python, or external vector DB.
 
@@ -50,7 +50,7 @@ These aren't hypotheticals—they're the same complaints showing up across Reddi
 
 - **“Switching models wipes my context—but maintaining memory files feels like a second job.”**
   Cloud lock-in hurts, yet hand-curating prompt files and multi-tool sync pipelines quickly turns into chore work.
-  *Pudding lives in local SQLite + plain Markdown* with BYOK / Ollama across providers, quiet automatic capture, and a bundled **`pudding-mcp`** server to explicitly share project memories with **Codex, Claude Code, and Cursor**.
+  *Pudding lives in local SQLite + plain Markdown* with BYOK / Ollama across providers, quiet automatic capture, and a bundled **`pudding-mcp`** server to explicitly share project memories with **Codex, Claude Code, Cursor, and other Agent Harnesses**.
 
 - **“Global knowledge graphs look cool in screenshots, then turn into spaghetti.”**
   Past a few hundred nodes, giant graphs stop helping—while flat lists lose *why* a choice was made or what’s still open.
@@ -68,11 +68,11 @@ Pudding keeps your PDF read-only, records the scoped decision, and logs the trai
 
 **Day 2 — Press `⌘N` or open your coding agent**
 Ask in Pudding: *“Why did we pick SQLite, and does the manual actually support offline sync?”* Pudding recalls your decision, cites the exact read-only PDF passage, and tells you honestly if you never stated *why*—instead of making up a reason from the manual.
-Or query the same explicitly shared project from **Codex, Claude Code, or Cursor** via `pudding-mcp` (`recall_wiki` / `fetch_memory`)—and any new note an external agent suggests (`store_memory`) lands safely in **Memory → Pending** for you to review.
+Or query the same explicitly shared project from **Codex, Claude Code, Cursor, or another MCP-compatible Agent Harness** via `pudding-mcp` (`recall_wiki` / `fetch_memory`)—and any new note an external agent suggests (`store_memory`) lands safely in **Memory → Pending** for you to review.
 
 ## What's inside
 
-- **Open to your coding agents via local MCP (`pudding-mcp`)** — Expose explicitly shared project memories and indexed docs over local stdio MCP to **Codex, Claude Code, and Cursor**. Token hashes stay local, revocation is instant, and external `store_memory` suggestions land in **Pending** review.
+- **Open to your Agent Harnesses via local MCP (`pudding-mcp`)** — Expose explicitly shared project memories and indexed docs over local stdio MCP to **Codex, Claude Code, Cursor, and other Agent Harnesses**. Token hashes stay local, revocation is instant, and external `store_memory` suggestions land in **Pending** review.
 - **Auditable, reversible memory** — Scoped decisions, events, and preferences with `Turn context`, `before → after` history, pending duplicate/conflict review, undo, and zero-leak forget.
 - **Read-only sources + living local Wiki** — Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, Ollama auto-Wiki, cloud per-doc confirmation, plus optional read-only Obsidian mount and isolated `Pudding/` export.
 - **Quiet macOS companion** — 6 layered SVG poses driven by real Agent state, menu bar controls, `Esc` dismiss, keyboard access, reduced motion, and observation **off**.
@@ -163,8 +163,8 @@ Snapshots are unencrypted SQLite files under `backups/` on the same disk as the 
 
 The macOS bundle includes `pudding-mcp`. For a standalone build, run `cargo build -p pudding-mcp`. Start the desktop app once to upgrade the workspace; no network listener is required.
 
-1. In **Memory**, select a project. In **Settings → Local MCP connections**, choose Codex, Claude Code, or Cursor and grant read access, suggestion submission, or both. New projects share nothing by default.
-2. Choose **Authorize and generate configuration**, then **Write client configuration** or **Copy configuration**, and restart the client. The config holds a plaintext bearer token in `PUDDING_MCP_TOKEN`; keep it out of repositories. The client label identifies the grant, not a verified executable.
+1. In **Memory**, select a project. In **Settings → Local MCP connections**, choose a preset (Codex, Claude Code, or Cursor) and grant read access, suggestion submission, or both. New projects share nothing by default.
+2. Choose **Authorize and generate configuration**, then **Write client configuration** (for presets) or **Copy configuration** (also usable in other stdio MCP-compatible Agent Harnesses), and restart the client. The config holds a plaintext bearer token in `PUDDING_MCP_TOKEN`; keep it out of repositories. The client label identifies the grant, not a verified executable.
 3. Explicitly select confirmed memories and indexed documents to share (device-only content and mounted folders are excluded; editing a memory clears its share). External clients may forward search results to their own model.
 4. Test `recall_wiki` with `{"query":"SQLite"}` and `store_memory` with `{"op_id":"atlas-1","kind":"decision","body":"Atlas uses SQLite"}` (reuse `op_id` only for retries). Confirm the suggestion in Memory and share it before querying with `fetch_memory`.
 5. **Revoke** disables the token on the next call (remove the inactive client entry separately). Restoring a backup clears all grants and shares. Service checks cannot isolate other processes running as the same macOS user.
