@@ -5,7 +5,7 @@
 <h1 align="center">Pudding</h1>
 
 <p align="center">
-  <strong>Local-first AI memory & living Markdown Wiki for macOS — with receipts, undo, and zero lock-in.</strong>
+  <strong>Local-first AI memory & living Markdown Wiki hub for macOS — chat on your desktop or plug straight into Codex, Claude Code & Cursor via local MCP.</strong>
 </p>
 
 <p align="center">
@@ -30,11 +30,11 @@
 
 ---
 
-Your AI remembers everything—just never the way you meant it. One casual question rewrites your preferences. Old rules fight new ones. Four hundred saved PDFs and bookmarks rot in a folder you never open. Switch models, and three months of project context vanish overnight.
+Your AI remembers everything—just never the way you meant it. One casual question rewrites your preferences. Old rules fight new ones. Four hundred saved PDFs and bookmarks rot in a folder you never open. Bounce between ChatGPT, Claude, Ollama, Codex, and Cursor, and months of project context vanish overnight.
 
-**Pudding** fixes that quietly on your Mac. Drop in PDFs, screenshots, Markdown files, or just chat—Pudding keeps your originals untouched, turns useful threads into a traceable local Wiki and cross-session memory, and sits softly in the corner of your desktop without stealing focus.
+**Pudding** is a local-first memory & living Wiki hub on your Mac. Use the quiet desktop companion to chat or drop in PDFs, screenshots, and Markdown—and expose explicitly shared project memories and docs over the built-in local MCP server (`pudding-mcp`) straight to **Codex, Claude Code, and Cursor**. Your originals stay untouched, everything is traceable and reversible, and every AI you use works off the same context.
 
-No Obsidian required. No cloud account. No Docker, Python, or external vector DB.
+No cloud account. No Obsidian required (optional read-only mount if you use it). No Docker, Python, or external vector DB.
 
 ## Sound familiar?
 
@@ -66,12 +66,13 @@ These aren't hypotheticals—they're the same complaints showing up across Reddi
 Drop `offline-spec.pdf` and say: *“Use SQLite for the local demo—Postgres stays for prod. And this weekend I’ll take the train instead of driving.”*
 Pudding keeps your PDF read-only, records the scoped decision, and logs the train as a one-off trip note without overwriting your driving preference.
 
-**Day 2 — Press `⌘N` and ask without repeating background**
-Ask: *“Why did we pick SQLite, and does the manual actually support offline sync?”*
-Pudding recalls your decision, cites the exact read-only PDF passage, and tells you honestly if you never stated *why*—instead of making up a reason from the manual.
+**Day 2 — Press `⌘N` or open your coding agent**
+Ask in Pudding: *“Why did we pick SQLite, and does the manual actually support offline sync?”* Pudding recalls your decision, cites the exact read-only PDF passage, and tells you honestly if you never stated *why*—instead of making up a reason from the manual.
+Or query the same explicitly shared project from **Codex, Claude Code, or Cursor** via `pudding-mcp` (`recall_wiki` / `fetch_memory`)—and any new note an external agent suggests (`store_memory`) lands safely in **Memory → Pending** for you to review.
 
 ## What's inside
 
+- **Open to your coding agents via local MCP (`pudding-mcp`)** — Expose explicitly shared project memories and indexed docs over local stdio MCP to **Codex, Claude Code, and Cursor**. Token hashes stay local, revocation is instant, and external `store_memory` suggestions land in **Pending** review.
 - **Auditable, reversible memory** — Scoped decisions, events, and preferences with `Turn context`, `before → after` history, pending duplicate/conflict review, undo, and zero-leak forget.
 - **Read-only sources + living local Wiki** — Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, Ollama auto-Wiki, cloud per-doc confirmation, plus optional read-only Obsidian mount and isolated `Pudding/` export.
 - **Quiet macOS companion** — 6 layered SVG poses driven by real Agent state, menu bar controls, `Esc` dismiss, keyboard access, reduced motion, and observation **off**.
