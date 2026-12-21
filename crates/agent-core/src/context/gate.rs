@@ -42,6 +42,8 @@ pub enum ModelCallKind {
     ChatTurn,
     CompactionSummary,
     MemoryExtraction,
+    RetrievalPlanning,
+    WikiMaintenance,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +145,18 @@ impl RunApproval {
             if !allowed {
                 return GateDecision::Deny {
                     reason: "extractionDenied",
+                };
+            }
+        }
+        if matches!(
+            req.kind,
+            ModelCallKind::RetrievalPlanning | ModelCallKind::WikiMaintenance
+        ) {
+            // Planning and Wiki maintenance never reuse chat/extraction grants.
+            // Cloud planning is disallowed in v4 Phase 2.
+            if !req.is_local {
+                return GateDecision::Deny {
+                    reason: "cloudPlanningDisabled",
                 };
             }
         }

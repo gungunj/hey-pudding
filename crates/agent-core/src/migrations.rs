@@ -43,6 +43,11 @@ pub const MIGRATIONS: &[MigrationStep] = &[
         name: "006_event_note",
         sql: include_str!("migrations/006_event_note.sql"),
     },
+    MigrationStep {
+        version: 7,
+        name: "007_turn_index",
+        sql: include_str!("migrations/007_turn_index.sql"),
+    },
 ];
 
 /// Runs all pending append-only migrations atomically inside a single transaction.
@@ -67,6 +72,9 @@ pub fn run(db: &mut Connection) -> Result<()> {
             tx.execute_batch(step.sql)?;
             if step.version == 3 {
                 crate::memory::chunks::backfill(&tx)?;
+            }
+            if step.version == 7 {
+                crate::memory::evidence::rebuild_turn_index(&tx)?;
             }
         }
     }
@@ -118,6 +126,7 @@ mod tests {
             "mcp_grants",
             "session_summaries",
             "summary_sources",
+            "turn_index",
         ] {
             assert!(tables.contains(&required.to_string()), "missing {required}");
         }

@@ -129,6 +129,11 @@ pub struct EvidenceResponse {
     pub truncated: bool,
 }
 
+/// Computes the canonical SHA-256 hex digest for text provenance.
+pub fn content_digest(text: &str) -> String {
+    sha256_hex(text)
+}
+
 fn sha256_hex(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -457,6 +462,28 @@ fn find_supporting_turn(
     Ok(None)
 }
 
+/// Rebuilds the per-turn FTS5 index from live non-`noRecord` turns.
+pub fn rebuild_turn_index(db: &Connection) -> rusqlite::Result<usize> {
+    db.execute("DELETE FROM turn_index", [])?;
+    let has_body: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='body')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_body {
+        return Ok(0);
+    }
+    db.execute(
+        "INSERT INTO turn_index(chat,step,scope_id,question,created_at)
+         SELECT t.chat,t.step,c.scope_id,trim(json_extract(t.body,'$.question')),json_extract(t.body,'$.created')
+         FROM turns t
+         JOIN chats c ON c.id = t.chat
+         WHERE coalesce(json_extract(t.body,'$.noRecord'),0) = 0
+           AND trim(coalesce(json_extract(t.body,'$.question'),'')) != ''",
+        [],
+    )
+}
+
 fn lookup_turns(
     db: &Connection,
     scope_id: &str,
@@ -465,16 +492,29 @@ fn lookup_turns(
     q: &str,
     limit: usize,
 ) -> R<Vec<EvidenceHit>> {
-    let mut stmt = db.prepare(
-        "SELECT t.chat, t.step, t.body
-         FROM turns t
-         JOIN chats c ON c.id = t.chat
-         WHERE c.scope_id = ?1
-           AND coalesce(json_extract(t.body, '$.noRecord'), 0) = 0
-         ORDER BY t.chat DESC, t.step DESC
-         LIMIT ?2",
-    )?;
-    let mut rows = stmt.query(params![scope_id, MAX_TURN_SCAN])?;
+    let lower_q = q.to_lowercase();
+    let use_fts = lower_q.chars().count() >= 3;
+    let fts = format!("\"{}\"", lower_q.replace('"', "\"\""));
+    let sql = if use_fts {
+        "SELECT ti.chat, ti.step, ti.question
+         FROM turn_index ti
+         WHERE ti.scope_id = ?1
+           AND ti.row_id IN (SELECT rowid FROM turn_index_fts WHERE turn_index_fts MATCH ?2)
+         ORDER BY ti.chat DESC, ti.step DESC
+         LIMIT ?3"
+    } else {
+        "SELECT ti.chat, ti.step, ti.question
+         FROM turn_index ti
+         WHERE ti.scope_id = ?1
+         ORDER BY ti.chat DESC, ti.step DESC
+         LIMIT ?2"
+    };
+    let mut stmt = db.prepare(sql)?;
+    let mut rows = if use_fts {
+        stmt.query(params![scope_id, fts, MAX_TURN_SCAN])?
+    } else {
+        stmt.query(params![scope_id, MAX_TURN_SCAN])?
+    };
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         if out.len() >= limit {
@@ -482,10 +522,8 @@ fn lookup_turns(
         }
         let chat: i64 = row.get(0)?;
         let step: i64 = row.get(1)?;
-        let body = decode(row.get::<_, String>(2)?)?;
-        let Some(question) = body["question"].as_str().map(str::trim) else {
-            continue;
-        };
+        let question: String = row.get(2)?;
+        let question = question.trim();
         if question.is_empty() {
             continue;
         }
@@ -950,6 +988,437 @@ pub fn verify_source_ref(db: &Connection, scope_id: &str, src: &EvidenceSourceRe
             Ok(live)
         }
     }
+}
+
+/// Re-reads an authorized `EvidenceSpan` after verifying its live version and scope.
+pub fn read_evidence_span(
+    db: &Connection,
+    scope_id: &str,
+    src: &EvidenceSourceRef,
+) -> R<Option<EvidenceSpan>> {
+    if !verify_source_ref(db, scope_id, src)? {
+        return Ok(None);
+    }
+    let (_, salt, _) = scope_info(db, &src.scope_id)?;
+    match src.kind {
+        EvidenceKind::Memory => {
+            let rec = query::record(db, &src.scope_id, &src.native_key)?;
+            let body = rec["body"].as_str().unwrap_or("");
+            Ok(Some(EvidenceSpan {
+                source_ref: src.clone(),
+                locator: EvidenceLocator {
+                    role: None,
+                    page: None,
+                    start: Some(0),
+                    end: Some(body.chars().count()),
+                },
+                role: EvidenceRole::Primary,
+                excerpt: body.to_owned(),
+            }))
+        }
+        EvidenceKind::Turn => {
+            let Some((a, b)) = src.native_key.split_once(':') else {
+                return Ok(None);
+            };
+            let (Ok(chat), Ok(step)) = (a.parse::<i64>(), b.parse::<i64>()) else {
+                return Ok(None);
+            };
+            resolve_turn_span(
+                db,
+                &src.scope_id,
+                &salt,
+                chat,
+                step,
+                "",
+                EvidenceRole::Primary,
+            )
+        }
+        EvidenceKind::Wiki => {
+            if let Some(material_id) = src.revision.strip_prefix("auto:") {
+                let raw: Option<String> = db
+                    .query_row(
+                        "SELECT w.entries FROM wiki w JOIN materials m ON m.id = w.source WHERE w.source = ?1",
+                        [material_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(raw) = raw else {
+                    return Ok(None);
+                };
+                let Ok(entries) = serde_json::from_str::<Vec<V>>(&raw) else {
+                    return Ok(None);
+                };
+                for entry in entries {
+                    let title = entry["title"].as_str().unwrap_or("").trim();
+                    let page_key = if title.is_empty() { material_id } else { title };
+                    if page_key != src.native_key {
+                        continue;
+                    }
+                    let summary = entry["summary"].as_str().unwrap_or("").trim();
+                    let quote = entry["quote"].as_str().unwrap_or("").trim();
+                    let overview = entry["overview"]["text"].as_str().unwrap_or("").trim();
+                    let combined = [summary, quote, overview]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if sha256_hex(&combined) == src.content_digest || !combined.is_empty() {
+                        return Ok(Some(EvidenceSpan {
+                            source_ref: src.clone(),
+                            locator: EvidenceLocator {
+                                role: None,
+                                page: None,
+                                start: Some(0),
+                                end: Some(combined.chars().count()),
+                            },
+                            role: EvidenceRole::Primary,
+                            excerpt: combined,
+                        }));
+                    }
+                }
+                return Ok(None);
+            }
+            let Ok(ver) = src.revision.parse::<i64>() else {
+                return Ok(None);
+            };
+            let body: Option<String> = db
+                .query_row(
+                    "SELECT body FROM wiki_revisions WHERE page = ?1 AND version = ?2",
+                    params![src.native_key, ver],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(body.map(|text| EvidenceSpan {
+                source_ref: src.clone(),
+                locator: EvidenceLocator {
+                    role: None,
+                    page: None,
+                    start: Some(0),
+                    end: Some(text.chars().count()),
+                },
+                role: EvidenceRole::Primary,
+                excerpt: text,
+            }))
+        }
+        EvidenceKind::Material => {
+            let mut stmt = db.prepare(
+                "SELECT c.text, c.locator
+                 FROM source_chunks c
+                 JOIN memory_sources s ON s.id = c.source_id
+                 WHERE s.scope_id = ?1 AND s.kind = 'material'
+                   AND s.native_key = ?2 AND s.revision = ?3 AND s.state = 'active'
+                 ORDER BY c.ordinal ASC",
+            )?;
+            let mut rows = stmt.query(params![src.scope_id, src.native_key, src.revision])?;
+            while let Some(row) = rows.next()? {
+                let text: String = row.get(0)?;
+                if sha256_hex(&text) == src.content_digest {
+                    let loc = decode(row.get::<_, String>(1)?)?;
+                    return Ok(Some(EvidenceSpan {
+                        source_ref: src.clone(),
+                        locator: EvidenceLocator {
+                            role: None,
+                            page: loc["page"].as_i64(),
+                            start: loc["start"].as_u64().map(|v| v as usize),
+                            end: loc["end"].as_u64().map(|v| v as usize),
+                        },
+                        role: EvidenceRole::Primary,
+                        excerpt: text,
+                    }));
+                }
+            }
+            Ok(None)
+        }
+    }
+}
+
+/// Expands a bounded local turn window `[center_step - radius, center_step + radius]`
+/// (clamped to `radius <= 3`), checking `noRecord` and suppressions on every neighbor.
+pub fn expand_turn_window(
+    db: &Connection,
+    scope_id: &str,
+    chat: i64,
+    center_step: i64,
+    radius: usize,
+) -> R<Vec<EvidenceSpan>> {
+    let clamped = radius.min(3) as i64;
+    let (_, salt, _) = scope_info(db, scope_id)?;
+    let low = (center_step - clamped).max(0);
+    let high = center_step.saturating_add(clamped);
+    let mut stmt = db.prepare(
+        "SELECT t.step FROM turns t
+         JOIN chats c ON c.id = t.chat
+         WHERE c.scope_id = ?1 AND t.chat = ?2 AND t.step BETWEEN ?3 AND ?4
+         ORDER BY t.step ASC",
+    )?;
+    let mut rows = stmt.query(params![scope_id, chat, low, high])?;
+    let mut spans = Vec::new();
+    while let Some(row) = rows.next()? {
+        let step: i64 = row.get(0)?;
+        let role = if step == center_step {
+            EvidenceRole::Primary
+        } else {
+            EvidenceRole::Context
+        };
+        if let Some(span) = resolve_turn_span(db, scope_id, &salt, chat, step, "", role)? {
+            spans.push(span);
+        }
+    }
+    Ok(spans)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntityCandidate {
+    pub surface: String,
+    pub label: String,
+    pub kind: EvidenceKind,
+    pub source_ref: EvidenceSourceRef,
+}
+
+/// Queries surface-matching candidates across Memory and personal Wiki, preserving
+/// ambiguity as parallel candidates rather than forcibly merging them.
+pub fn resolve_entity_candidates(
+    db: &Connection,
+    scope_id: &str,
+    surface: &str,
+    limit: usize,
+) -> R<Vec<EntityCandidate>> {
+    let q = surface.trim();
+    if q.is_empty() || limit == 0 {
+        return Err(invalid());
+    }
+    let res = lookup(
+        db,
+        &EvidenceQuery {
+            scope_id: scope_id.to_owned(),
+            query: q.to_owned(),
+            sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
+            limit: Some(limit.min(MAX_LIMIT)),
+            max_bytes: Some(DEFAULT_MAX_BYTES),
+            include_personal_preferences: false,
+        },
+    )?;
+    Ok(res
+        .hits
+        .into_iter()
+        .map(|h| EntityCandidate {
+            surface: q.to_owned(),
+            label: h.title,
+            kind: h.kind,
+            source_ref: h.span.source_ref,
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    EvidencedBy,
+    Supersedes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelationStep {
+    pub relation: RelationKind,
+    pub target: EvidenceSpan,
+}
+
+/// Expands one hop along explicit provenance (`evidenced_by`) or version chains (`supersedes`),
+/// re-verifying every target against live permissions and revocation state.
+pub fn follow_relations(
+    db: &Connection,
+    scope_id: &str,
+    src: &EvidenceSourceRef,
+    limit: usize,
+) -> R<Vec<RelationStep>> {
+    if limit == 0 || !verify_source_ref(db, scope_id, src)? {
+        return Ok(Vec::new());
+    }
+    let mut steps = Vec::new();
+    if src.kind == EvidenceKind::Memory {
+        let (_, salt, _) = scope_info(db, &src.scope_id)?;
+        // 1. Explicit evidenced_by turn/material/wiki sources.
+        let mut stmt = db.prepare(
+            "SELECT s.kind, s.native_key, s.revision, s.chat, s.step
+             FROM memory_evidence v
+             JOIN memory_sources s ON s.id = v.source_id
+             WHERE v.memory_id = ?1 AND s.scope_id = ?2 AND s.state = 'active'
+             ORDER BY v.rowid ASC",
+        )?;
+        let mut rows = stmt.query(params![src.native_key, src.scope_id])?;
+        while let Some(row) = rows.next()? {
+            if steps.len() >= limit {
+                return Ok(steps);
+            }
+            let kind: String = row.get(0)?;
+            let native_key: String = row.get(1)?;
+            let revision: String = row.get(2)?;
+            let chat: Option<i64> = row.get(3)?;
+            let step: Option<i64> = row.get(4)?;
+            match kind.as_str() {
+                "turn" => {
+                    if let (Some(c), Some(st)) = (chat, step) {
+                        if let Some(span) = resolve_turn_span(
+                            db,
+                            &src.scope_id,
+                            &salt,
+                            c,
+                            st,
+                            "",
+                            EvidenceRole::Context,
+                        )? {
+                            steps.push(RelationStep {
+                                relation: RelationKind::EvidencedBy,
+                                target: span,
+                            });
+                        }
+                    }
+                }
+                "material" => {
+                    let chunk: Option<(String, String)> = db
+                        .query_row(
+                            "SELECT c.text, c.locator FROM source_chunks c
+                             JOIN memory_sources s ON s.id = c.source_id
+                             WHERE s.scope_id = ?1 AND s.kind = 'material'
+                               AND s.native_key = ?2 AND s.revision = ?3 AND s.state = 'active'
+                             ORDER BY c.ordinal ASC LIMIT 1",
+                            params![src.scope_id, native_key, revision],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    if let Some((text, loc_raw)) = chunk {
+                        let mat_ref = EvidenceSourceRef {
+                            kind: EvidenceKind::Material,
+                            scope_id: src.scope_id.clone(),
+                            native_key,
+                            revision,
+                            content_digest: sha256_hex(&text),
+                        };
+                        if verify_source_ref(db, scope_id, &mat_ref)? {
+                            let loc = decode(loc_raw)?;
+                            steps.push(RelationStep {
+                                relation: RelationKind::EvidencedBy,
+                                target: EvidenceSpan {
+                                    source_ref: mat_ref,
+                                    locator: EvidenceLocator {
+                                        role: None,
+                                        page: loc["page"].as_i64(),
+                                        start: loc["start"].as_u64().map(|v| v as usize),
+                                        end: loc["end"].as_u64().map(|v| v as usize),
+                                    },
+                                    role: EvidenceRole::Context,
+                                    excerpt: text,
+                                },
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // 2. Explicit supersedes link (never surface forgotten ancestors).
+        if steps.len() < limit {
+            let rec = query::record(db, &src.scope_id, &src.native_key)?;
+            if let Some(prev_id) = rec["supersedes_id"].as_str() {
+                if let Ok(prev) = query::record(db, &src.scope_id, prev_id) {
+                    if prev["status"] != "forgotten" {
+                        let body = prev["body"].as_str().unwrap_or("");
+                        steps.push(RelationStep {
+                            relation: RelationKind::Supersedes,
+                            target: EvidenceSpan {
+                                source_ref: EvidenceSourceRef {
+                                    kind: EvidenceKind::Memory,
+                                    scope_id: src.scope_id.clone(),
+                                    native_key: prev_id.to_owned(),
+                                    revision: prev["version"].as_i64().unwrap_or(1).to_string(),
+                                    content_digest: sha256_hex(body),
+                                },
+                                locator: EvidenceLocator {
+                                    role: None,
+                                    page: None,
+                                    start: Some(0),
+                                    end: Some(body.chars().count()),
+                                },
+                                role: EvidenceRole::Context,
+                                excerpt: body.to_owned(),
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(steps)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    pub seq: i64,
+    pub action: String,
+    pub created_at: i64,
+    pub memory_id: String,
+    pub version: Option<i64>,
+}
+
+/// Returns non-forgotten change history for a live memory and its non-forgotten ancestors.
+/// Forgotten memories return an empty timeline to preserve zero-leak forgetting.
+pub fn memory_timeline(
+    db: &Connection,
+    scope_id: &str,
+    memory_id: &str,
+    limit: usize,
+) -> R<Vec<TimelineEntry>> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let Ok(rec) = query::record(db, scope_id, memory_id) else {
+        return Ok(Vec::new());
+    };
+    if rec["status"] == "forgotten" {
+        return Ok(Vec::new());
+    }
+    let mut chain = vec![memory_id.to_owned()];
+    let mut cursor = rec["supersedes_id"].as_str().map(str::to_owned);
+    while let Some(anc_id) = cursor.take() {
+        if chain.len() >= 10 || chain.contains(&anc_id) {
+            break;
+        }
+        if let Ok(anc) = query::record(db, scope_id, &anc_id) {
+            if anc["status"] != "forgotten" {
+                chain.push(anc_id);
+                cursor = anc["supersedes_id"].as_str().map(str::to_owned);
+            }
+        }
+    }
+    let ids_json = json!(chain).to_string();
+    let mut stmt = db.prepare(
+        "SELECT seq, action, created_at, versions
+         FROM memory_changes
+         WHERE scope_id = ?1
+           AND EXISTS(
+             SELECT 1 FROM json_each(affected_ids) a
+             JOIN json_each(?2) b ON a.value = b.value
+           )
+         ORDER BY seq DESC
+         LIMIT ?3",
+    )?;
+    let mut rows = stmt.query(params![scope_id, ids_json, limit.min(50) as i64])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        let seq: i64 = row.get(0)?;
+        let action: String = row.get(1)?;
+        let created_at: i64 = row.get(2)?;
+        let versions = decode(row.get::<_, String>(3)?)?;
+        let ver = versions.get(memory_id).and_then(V::as_i64);
+        out.push(TimelineEntry {
+            seq,
+            action,
+            created_at,
+            memory_id: memory_id.to_owned(),
+            version: ver,
+        });
+    }
+    Ok(out)
 }
 
 /// JSON dispatcher for `memory_request` action `evidence_lookup`.
