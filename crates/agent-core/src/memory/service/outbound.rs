@@ -130,11 +130,16 @@ pub fn bind(
                     return Err(unavailable());
                 }
             }
-            Reference::Trip { start, end, zone }
-                if m["semantic_key"] == "trip"
-                    && e["start_date"] == *start
-                    && e["end_date"] == *end
-                    && e["zone"] == *zone => {}
+            Reference::Trip {
+                start,
+                end,
+                zone,
+                note,
+            } if m["semantic_key"] == "trip"
+                && e["start_date"] == *start
+                && e["end_date"] == *end
+                && e["zone"] == *zone
+                && e["note"].as_str() == note.as_deref() => {}
             _ => return Err(unavailable()),
         }
         guard

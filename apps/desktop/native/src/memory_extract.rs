@@ -26,6 +26,7 @@ Rules:
 - Prior user messages are ALREADY PROCESSED read-only context. Use them ONLY to resolve pronouns or missing details in the Current user message (e.g. combining a prior destination with a new duration).
 - NEVER output any fact that only appears in Prior user messages or matches an Already saved memory unless the Current user message adds a new detail or changes it.
 - Emit each distinct new fact at most once, choosing the single best kind (never emit the same fact as both decision and preference).
+- Do NOT emit one-off exceptions for a single trip or occasion (e.g. \"Train this time\", \"这次坐高铁\", \"this weekend only\") as a general preference.
 - Ignore greetings, filler, general knowledge questions, or speculation. Return {\"memories\":[]} when nothing new is worth remembering.
 - Keep title under 24 chars and body concise in the user's language. Return at most 2 items.";
 

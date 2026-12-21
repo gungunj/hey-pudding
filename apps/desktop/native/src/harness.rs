@@ -495,6 +495,7 @@ mod tests {
                 start: "2031-05-17".into(),
                 end: "2031-05-18".into(),
                 zone: "Asia/Shanghai".into(),
+                note: None,
             },
             Reference::Wiki {
                 title: "集合点".into(),

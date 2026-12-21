@@ -79,13 +79,147 @@ fn has_cjk(text: &str) -> bool {
     text.chars().any(|c| ('\u{3400}'..='\u{9FFF}').contains(&c))
 }
 
+fn has_ascii_word(lower: &str, word: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == word)
+}
+
+fn facet(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    const TRANSPORT_CJK: &[&str] = &[
+        "自驾", "开车", "驾车", "高铁", "动车", "火车", "列车", "飞机", "航班", "大巴", "客车",
+        "地铁", "公交", "打车", "网约车", "骑行", "步行",
+    ];
+    const TRANSPORT_EN: &[&str] = &[
+        "drive", "driving", "car", "train", "rail", "flight", "fly", "plane", "bus", "subway",
+        "metro", "taxi", "bike", "walk",
+    ];
+    if TRANSPORT_CJK.iter().any(|w| lower.contains(w))
+        || TRANSPORT_EN.iter().any(|w| has_ascii_word(&lower, w))
+    {
+        return Some("transport");
+    }
+    const REPLY_CJK: &[&str] = &[
+        "简洁", "简短", "精炼", "简明", "详细", "详尽", "长回复", "短回复",
+    ];
+    const REPLY_EN: &[&str] = &[
+        "concise", "brief", "short", "detailed", "verbose", "thorough", "long",
+    ];
+    if REPLY_CJK.iter().any(|w| lower.contains(w))
+        || REPLY_EN.iter().any(|w| has_ascii_word(&lower, w))
+    {
+        return Some("reply_style");
+    }
+    const LANG_CJK: &[&str] = &["中文", "英文", "英语", "日文", "日语"];
+    const LANG_EN: &[&str] = &["chinese", "english", "japanese"];
+    if LANG_CJK.iter().any(|w| lower.contains(w))
+        || LANG_EN.iter().any(|w| has_ascii_word(&lower, w))
+    {
+        return Some("language");
+    }
+    const LODGING_CJK: &[&str] = &["酒店", "民宿", "青旅", "露营"];
+    const LODGING_EN: &[&str] = &["hotel", "hostel", "airbnb", "homestay", "camping"];
+    if LODGING_CJK.iter().any(|w| lower.contains(w))
+        || LODGING_EN.iter().any(|w| has_ascii_word(&lower, w))
+    {
+        return Some("lodging");
+    }
+    None
+}
+
+fn strip_boilerplate(text: &str) -> String {
+    let mut s = strip_punct(text);
+    const PREFIXES: &[&str] = &[
+        "个人偏好",
+        "项目决策",
+        "我个人",
+        "我更喜欢",
+        "我平时",
+        "我通常",
+        "我一般",
+        "我喜欢",
+        "我偏好",
+        "我习惯",
+        "我们决定",
+        "preference",
+        "decision",
+        "iusually",
+        "igenerally",
+        "iprefer",
+        "ilike",
+        "偏好",
+        "决策",
+        "决定",
+    ];
+    for _ in 0..3 {
+        let mut changed = false;
+        for prefix in PREFIXES {
+            if let Some(rest) = s.strip_prefix(prefix) {
+                if !rest.is_empty() {
+                    s = rest.to_owned();
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    s
+}
+
+pub(super) fn is_one_off_exception(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    const ONE_OFF_CJK: &[&str] = &["这次", "这趟", "本次", "这周末", "临时", "仅这次", "只这一次"];
+    const ONE_OFF_EN: &[&str] = &[
+        "this time",
+        "this trip",
+        "this weekend",
+        "just this once",
+        "for this trip",
+        "this once",
+    ];
+    const GENERAL_CJK: &[&str] = &[
+        "以后都", "今后都", "从现在开始", "以后改", "通常", "平时", "一般都", "长期",
+    ];
+    const GENERAL_EN: &[&str] = &[
+        "from now on",
+        "in general",
+        "usually",
+        "normally",
+        "always",
+    ];
+    let has_one_off = ONE_OFF_CJK.iter().any(|w| lower.contains(w))
+        || ONE_OFF_EN.iter().any(|w| lower.contains(w));
+    let has_general = GENERAL_CJK.iter().any(|w| lower.contains(w))
+        || GENERAL_EN.iter().any(|w| lower.contains(w));
+    has_one_off && !has_general
+}
+
+fn cjk_bigrams(text: &str) -> std::collections::HashSet<(char, char)> {
+    let chars: Vec<char> = text
+        .chars()
+        .filter(|c| ('\u{3400}'..='\u{9FFF}').contains(c))
+        .collect();
+    chars.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
 fn relation(a: &str, b: &str) -> Option<&'static str> {
-    let left = strip_punct(a);
-    let right = strip_punct(b);
+    let left = strip_boilerplate(a);
+    let right = strip_boilerplate(b);
     let wa = ascii_content_words(a);
     let wb = ascii_content_words(b);
     let shared = wa.intersection(&wb).count();
     let same = normalize(a) == normalize(b);
+    if !same {
+        if let (Some(fa), Some(fb)) = (facet(a), facet(b)) {
+            if fa == fb {
+                return Some("conflict");
+            }
+        }
+    }
     let contained = left.chars().count().min(right.chars().count()) >= 4
         && (left.contains(&right) || right.contains(&left));
     let prefix = left
@@ -99,9 +233,14 @@ fn relation(a: &str, b: &str) -> Option<&'static str> {
             .filter(|c| !c.is_ascii_digit() && !matches!(c, '不' | '没' | '别' | '勿' | '非'))
             .collect::<String>()
     };
+    let ba = cjk_bigrams(&left);
+    let bb = cjk_bigrams(&right);
+    let shared_cjk = ba.intersection(&bb).count();
     let same_topic = (has_cjk(a)
         && has_cjk(b)
-        && (prefix >= 4 || (changed && without_modifiers(&left) == without_modifiers(&right))))
+        && (prefix >= 4
+            || (shared_cjk >= 2 && shared_cjk * 2 >= ba.len().max(bb.len()))
+            || (changed && without_modifiers(&left) == without_modifiers(&right))))
         || (shared >= 2 && shared * 2 >= wa.len().max(wb.len()))
         || (changed && shared > 0 && (wa.is_subset(&wb) || wb.is_subset(&wa)));
     if same || (contained && !changed) {

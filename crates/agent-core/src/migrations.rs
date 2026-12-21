@@ -38,6 +38,11 @@ pub const MIGRATIONS: &[MigrationStep] = &[
         name: "005_runtime_compaction",
         sql: include_str!("migrations/005_runtime_compaction.sql"),
     },
+    MigrationStep {
+        version: 6,
+        name: "006_event_note",
+        sql: include_str!("migrations/006_event_note.sql"),
+    },
 ];
 
 /// Runs all pending append-only migrations atomically inside a single transaction.
