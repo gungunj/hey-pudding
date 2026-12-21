@@ -6,13 +6,25 @@
 
 Work on the same project gets scattered across dozens of AI chats, PDFs, web links, and screenshots. Two weeks later, recovering a decision means digging through dead threads. Pudding turns those inputs into a traceable local Wiki and cross-session memory, paired with a quiet desktop companion that reflects your current state without stealing focus—no Obsidian or external note app required.
 
+## Who is Pudding for?
+
+Built around recurring pain points across developer, PKM, and AI companion communities (Reddit, Hacker News, OpenAI Community, V2EX, LINUX DO, Zhihu, SSPai, and Xiaohongshu):
+
+| Audience | Common pain point | How Pudding responds |
+| --- | --- | --- |
+| **Heavy AI users** | Black-box background summaries blur exact rules into vague mush; one-off questions pollute long-term preferences; old and new rules coexist and flip-flop; you can't tell *why* the model mentioned something. | Message provenance, **Turn context** separating what actually went to the model from local-only hits, a `before` → `after` timeline separating exceptions from lasting preferences, a per-turn **Don't record** switch, and locked user-confirmed entries. |
+| **Knowledge workers** | Bookmarks, screenshots, and PDFs turn into a "read-it-never" graveyard where search only works if you remember saving it—or auto-tags and unverified summaries mix hallucinations with originals. | Originals stay **strictly read-only**; Pudding distills materials and chats into a traceable local **living Wiki** with line-by-line diffs and one-click **Undo indexing**, surfacing relevant passages back inside future chats. |
+| **Developers & builders** | Switching between cloud models or local inference resets project context; cloud-only tools bring lock-in and shutdown/privacy anxiety; yet hand-maintaining memory files or multi-tool PKM workflows feels like a second job. | **Local-first SQLite + plain Markdown + BYOK / Ollama** across models, low-friction automatic capture with quiet notices, and a local **MCP server (`pudding-mcp`)** with explicit per-project sharing for Codex, Claude Code, and Cursor. |
+| **Multi-project thinkers** | Global knowledge graphs turn into unreadable "hairballs" after a few hundred nodes, while flat note dumps lose *why* a choice was made, which environment it applies to, or what remains open. | Searchable lists and tight **1-hop local context** come first, spaces isolate personal vs. project work, and the v4 design adds dynamic entities/topics plus bounded multi-source retrieval that states unknown rationale honestly. |
+| **Users who value calm** | Proactive daily AI digests quickly become noisy feeds with a creepy "watched" feel, and heavy OS permissions on day one break trust. | Activity observation starts **off**, no daily briefings are pushed, New Chat shows at most one dismissible unfinished item, and 6 quiet desktop poses reflect real Agent states (`Esc` dismisses without stealing focus). |
+
 ## Core principles
 
-- **Read-only sources, independent living Wiki** — Dropped PDFs, Markdown files, web archives, and screenshots stay deduplicated read-only copies. Pudding writes only to its own local Wiki (or opt-in isolated `Pudding/` export) and never overwrites your originals.
-- **Evidence-grounded & epistemically honest** — Every memory and Wiki entry links back to its exact message or source span, with line-by-line diff review and one-click undo. When no rationale is recorded for a decision, Pudding states it is unknown rather than guessing from manuals.
-- **LLM understands, deterministic Rust enforces** *(v4 direction)* — Models extract structured candidates and plan bounded read-only lookups. Deterministic Rust owns validation, dates/time zones, scope isolation, outbound approvals, transactions, undo, and zero-leak forgetting.
-- **Explicit, tiered outbound control** — Press Enter or Send once for ordinary chat and manual references. Cloud automatic retrieval and cloud Wiki indexing stay separately controlled with inline or per-document confirmation.
-- **Calm, native macOS footprint** — Built with Tauri, Rust, SQLite, and FTS5 ([Rust Agent Runtime](crates/agent-runtime/src/runner.rs), no Node/Bun sidecar, no Python runtime, no external graph or vector server). Press `Esc` to return focus to your editor immediately.
+- **Read-only sources, independent living Wiki** — Dropped files, web archives, and screenshots stay deduplicated read-only copies; Pudding writes only to its own local Wiki (or opt-in isolated `Pudding/` export).
+- **Evidence-grounded & epistemically honest** — Every entry links back to its exact message or span with reversible edits; when decision rationale is unrecorded, Pudding says so instead of guessing from manuals.
+- **LLM understands, deterministic Rust enforces** *(v4 direction)* — Models extract structured candidates and plan bounded read-only lookups; deterministic Rust owns validation, dates/time zones, scope isolation, outbound approvals, transactions, undo, and zero-leak forgetting.
+- **Explicit, tiered outbound control** — Send once for ordinary chat and manual references; cloud automatic retrieval and cloud Wiki indexing stay separately controlled with inline or per-document confirmation.
+- **Calm, native macOS footprint** — Tauri, Rust, SQLite, and FTS5 ([Rust Agent Runtime](crates/agent-runtime/src/runner.rs), no Node/Bun sidecar, no Python runtime, no external graph or vector server).
 
 ## Architecture at a glance
 
