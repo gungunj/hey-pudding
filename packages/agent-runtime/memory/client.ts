@@ -15,6 +15,7 @@ export type MemoryStatus = "active" | "superseded" | "withdrawn" | "expired" | "
 
 export type MemoryQueryAction =
   | "fetch"
+  | "evidence_lookup"
   | "inspect"
   | "turn_context"
   | "changes_since"
@@ -176,6 +177,64 @@ export type TurnContextResponse = {
   changes: TurnContextChange[];
 };
 
+export type UnifiedEvidenceKind = "memory" | "wiki" | "material" | "turn";
+export type UnifiedEvidenceOrigin =
+  | "user_stated"
+  | "observed"
+  | "suggested"
+  | "inferred";
+export type UnifiedEvidenceRole = "primary" | "context";
+
+export type EvidenceLocator = {
+  role?: string;
+  page?: number;
+  start?: number;
+  end?: number;
+};
+
+export type EvidenceSourceRef = {
+  kind: UnifiedEvidenceKind;
+  scope_id: string;
+  native_key: string;
+  revision: string;
+  content_digest: string;
+};
+
+export type EvidenceSpan = {
+  source_ref: EvidenceSourceRef;
+  locator: EvidenceLocator;
+  role: UnifiedEvidenceRole;
+  excerpt: string;
+};
+
+export type EvidenceHit = {
+  kind: UnifiedEvidenceKind;
+  origin: UnifiedEvidenceOrigin;
+  title: string;
+  span: EvidenceSpan;
+  memory_kind?: string;
+  rationale?: string;
+  outbound_allowed: boolean;
+  supporting_turn?: EvidenceSpan;
+};
+
+export type EvidenceLookupQuery = {
+  scope_id: string;
+  query: string;
+  sources?: UnifiedEvidenceKind[];
+  limit?: number;
+  max_bytes?: number;
+  include_personal_preferences?: boolean;
+};
+
+export type EvidenceLookupResponse = {
+  scope_id: string;
+  snapshot_seq: number;
+  source_seq: number;
+  hits: EvidenceHit[];
+  truncated: boolean;
+};
+
 export type Receipt = Change & {
   scope?: Scope;
   memory_id?: string;
@@ -198,4 +257,7 @@ export async function request<T>(
 }
 export function mutate(action: MemoryMutationAction, fields: object) {
   return request<Receipt>(action, { op_id: crypto.randomUUID(), ...fields });
+}
+export function lookupEvidence(query: EvidenceLookupQuery) {
+  return request<EvidenceLookupResponse>("evidence_lookup", query);
 }

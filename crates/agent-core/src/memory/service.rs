@@ -96,7 +96,13 @@ fn execute_bound(db: &mut Connection, r: &V, desktop: bool) -> R<V> {
     let action = string(r, "action")?;
     let read = matches!(
         action,
-        "fetch" | "inspect" | "turn_context" | "changes_since" | "list_scopes" | "projection"
+        "fetch"
+            | "evidence_lookup"
+            | "inspect"
+            | "turn_context"
+            | "changes_since"
+            | "list_scopes"
+            | "projection"
     );
     let tx = db.transaction_with_behavior(if read {
         TransactionBehavior::Deferred
@@ -157,7 +163,13 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
     let space = scope(db, s)?;
     if matches!(
         action,
-        "changes_since" | "projection" | "fetch" | "turn_context" | "store" | "confirm"
+        "changes_since"
+            | "projection"
+            | "fetch"
+            | "evidence_lookup"
+            | "turn_context"
+            | "store"
+            | "confirm"
     ) {
         expire(db, s)?;
     }
@@ -166,6 +178,7 @@ fn dispatch(db: &Connection, r: &V, desktop: bool) -> R<V> {
             crate::mcp::manage(db, r, &space, desktop)
         }
         "fetch" => query::fetch(db, r, &space),
+        "evidence_lookup" => super::evidence::dispatch_lookup(db, r, s),
         "inspect" => query::inspect(db, r, s),
         "turn_context" => query::turn_context(db, r, s),
         "changes_since" => query::changes(db, r, s),

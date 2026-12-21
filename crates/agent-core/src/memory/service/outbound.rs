@@ -11,7 +11,7 @@ pub struct Guard {
     wiki: Vec<(Vec<String>, String, Option<u64>)>,
 }
 
-pub(super) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
+pub(crate) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
     let m = query::record(db, space, id)?;
     if m["status"] != "active"
         || m["confirmation"] != "confirmed"
