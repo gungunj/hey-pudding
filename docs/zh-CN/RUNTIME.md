@@ -122,8 +122,8 @@ pub trait SecurityGate: Send + Sync {
 
 与现有实现的衔接约束：
 
-- 现有 [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) 将 `Guard` 绑定到单次请求。V0.6 将其升级为「**本轮（Run）+ 已批准 `SourceRef` 集合 + scope `sequence`**」：同一轮多步调用中，若无新增未批准来源且已有记忆/Wiki 版本未变化，可复用本轮授权；一旦工具召回新资料或触发云端压缩摘要，必须返回 `RequireUserApproval` 挂起等待确认。
-- 规划（`RetrievalPlanning`）与维护（`WikiMaintenance`）调用必须显式声明各自的目的、来源快照与范围，绝不复用聊天或记忆提取授权，也不得用空的 `active_sources` 列表授权新的读取或外发。
+- [Guard](../../crates/agent-core/src/memory/service/outbound.rs) 校验当前会话、空间和版本。每轮绑定已配置的模型地址。检索到新资料或压缩历史时重新检查来源，无需用户再次确认。拒绝未配置的目标。
+- 规划与 Wiki 维护须声明用途和来源快照。记忆提取绑定成功回合。模型信任不授予 MCP 访问或写入权限。
 - 继续遵守 [budget.rs](../../crates/agent-core/src/context/budget.rs) 中的隔离约束：用户资料、记忆、Wiki 与工具输出只放入 `user` / 工具消息，绝不拼入 `system` role。
 
 ### 只读自主检索会话（提案）
@@ -133,7 +133,7 @@ pub trait SecurityGate: Send + Sync {
 - **本轮短编号**：宿主发放绑定空间、作用域、用途与内容版本的短编号，模型不能传入 SQL、任意路径或跨空间 ID。
 - **两步接入**：第一步为宿主控制的确定性多来源本地联查（零规划模型调用）；第二步接入可选受限**本地模型规划器**，不可用、格式异常或超时时回退第一步。首版不包含云端规划。
 - **试配预算与停止条件** *（拟议初始值）*：最多 **2 次规划**、**6 次本地读操作**、**2 段语义关系**、累计供规划器读取摘录 **8 KiB**、主动检索时间 **8 秒**（审批等待暂停计时）。证据足够、连续 2 步无进展、同版本重复操作、歧义、超时、撤权或取消时立即停止。
-- **读写分离**：检索会话零写/改/删权限，返回证据清单（`found`、`read`、`authorized`、`sent`、`cited`）及最终获准引用。完整规则见 [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4受限-agent-自主检索)。
+- **读写分离**：检索会话零写/改/删权限，返回证据清单（`found`、`read`、`sent`、`cited`）及最终获准引用。完整规则见 [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4受限-agent-自主检索)。
 
 ### 线性 Middleware 管道
 
@@ -265,4 +265,4 @@ CREATE INDEX idx_summary_sources_lookup
 
 1. **单次压缩后遗忘**：预置含唯一标记的记忆 → 压缩生成 `S1` → 遗忘该记忆 → 断言 `S1.status == 'purged'` 且 `S1.body == ""` → 下一轮发送给模型的请求中不包含该标记。
 2. **二次增量压缩后遗忘**：`S1` 合并进 `S2` 后遗忘最早那条记忆 → 断言 `S1` 与 `S2` 同步失效并清空正文，标记不会通过 `S2` 复现。
-3. **压缩与工具新来源外发复核**：云端模型下，触发摘要压缩或工具召回新资料时，`SecurityGate` 返回 `RequireUserApproval`，未获批准前不得发出请求。
+3. **模型信任**。验证已配置的模型可以压缩历史和引用新证据，地址变化、跨空间来源和已撤销证据均会被拒绝。

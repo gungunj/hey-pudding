@@ -174,7 +174,7 @@ impl Permissions {
             .cloned()
             .collect();
         let source = Source { step, receipt };
-        source.read(db, source.receipt.profile.local())?;
+        source.read(db)?;
         if s.recent.len() >= 32 {
             s.recent.pop_front();
         }
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn local_only_source_is_excluded_from_cloud_history_after_switch() {
+    fn mcp_visibility_does_not_exclude_configured_model_history() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = db();
         let policy = Permissions::new(dir.path().into());
@@ -392,12 +392,12 @@ mod tests {
         db.execute("UPDATE memory_sources SET visibility='local_only'", [])
             .unwrap();
         let next = record(&db, &policy, &profile("cloud"), 1, "new question").unwrap();
-        assert!(!next.prompt.contains("private theme"));
+        assert!(next.prompt.contains("private theme"));
         assert!(next.allowed(&db));
     }
 
     #[test]
-    fn credential_change_and_local_only_scope_invalidate_cloud_extraction() {
+    fn credential_change_invalidates_extraction_but_mcp_visibility_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let db = db();
         let policy = Permissions::new(dir.path().into());
@@ -410,7 +410,7 @@ mod tests {
             [],
         )
         .unwrap();
-        assert!(record(&db, &policy, &p, 1, "private question").is_none());
+        assert!(record(&db, &policy, &p, 1, "private question").is_some());
     }
 
     #[test]
@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_includes_only_unedited_non_local_only_prior_memories_for_cloud() {
+    fn prompt_includes_unedited_prior_memories_regardless_of_mcp_visibility() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = db();
         let policy = Permissions::new(dir.path().into());
@@ -502,13 +502,8 @@ mod tests {
             .expect("missing saved section");
         assert!(saved_section.contains("- [preference] 偏好深蓝色主题"));
         assert!(!saved_section.contains("已经改过的旧偏好"));
-        assert!(!saved_section.contains("仅本地的私密偏好"));
+        assert!(saved_section.contains("仅本地的私密偏好"));
 
-        // Marking turn 0 source local_only excludes both its text and its memory from cloud.
-        db.execute("UPDATE memory_sources SET visibility='local_only' WHERE chat=0 AND step=0", [])
-            .unwrap();
-        let after = record(&db, &policy, &cloud, 4, "下周三开会").unwrap();
-        assert!(!after.prompt.contains("偏好深蓝色主题"));
     }
 
     #[test]

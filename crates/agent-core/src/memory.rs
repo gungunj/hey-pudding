@@ -402,10 +402,8 @@ pub fn apply(
 pub fn project(db: &Connection, state: &mut Value) -> Result<()> {
     let scope = service::selected(db)?;
     state["memorySeq"] = json!(service::sequence(db, &scope)?);
-    let mut stmt=db.prepare("SELECT m.id,m.kind,m.body,s.chat,s.step,e.due_date,e.zone,e.start_date,e.end_date,e.route_open,e.asked_at,m.confirmation,m.version,m.semantic_key,(m.visibility!='local_only' AND
-        (SELECT visibility FROM memory_scopes WHERE id=m.scope_id)!='local_only'
-        AND NOT EXISTS (SELECT 1 FROM memory_evidence ev JOIN memory_sources origin ON origin.id=ev.source_id
-        WHERE ev.memory_id=m.id AND (origin.visibility='local_only' OR origin.state!='active' OR origin.kind NOT IN ('turn','user_action')))),e.note
+    let mut stmt=db.prepare("SELECT m.id,m.kind,m.body,s.chat,s.step,e.due_date,e.zone,e.start_date,e.end_date,e.route_open,e.asked_at,m.confirmation,m.version,m.semantic_key,NOT EXISTS (SELECT 1 FROM memory_evidence ev JOIN memory_sources origin ON origin.id=ev.source_id
+        WHERE ev.memory_id=m.id AND (origin.state!='active' OR origin.kind NOT IN ('turn','user_action','material','wiki'))),e.note
         FROM memories m JOIN memory_sources s ON s.id=(SELECT v.source_id FROM memory_evidence v JOIN memory_sources src ON src.id=v.source_id WHERE v.memory_id=m.id AND src.state='active' ORDER BY (src.kind='turn') DESC,v.rowid LIMIT 1)
         LEFT JOIN memory_events e ON e.memory_id=m.id
         WHERE m.scope_id=? AND m.status='active'

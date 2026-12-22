@@ -105,6 +105,8 @@ Memory, Wiki, and Sources share semantic understanding inside the same SQLite da
 | `RetrievalHit` | Matched object, evidence span, match reason, version, verification handle | Re-verified by the owning domain before display or outbound use |
 | `ChangePlan` | Target domain, target ID, base version, proposed diff, evidence, operation ID | Routed to one domain writer; models never commit directly |
 
+Evidence hits carry provenance without a model permission flag. Verify scope, source dependencies and versions at use time. Wiki synthesis may send quotations from matching topics to the configured provider. MCP access remains separate.
+
 Dynamic organization rules:
 
 - **No hardcoded business scenario categories**: Scenario lists (e.g., engineering, study, hobbies, travel) serve solely as evaluation fixtures, never as runtime classification enums or branch menus.
@@ -145,14 +147,14 @@ Retrieval runs through **six narrow, host-validated read-only operations** (no r
 
 Key safeguards:
 
-- **Evidence ledger & epistemic honesty**: Track `found`, `read`, `authorized`, `sent`, and `cited` separately. Never equate "not found", "timeout", or "out of scope" with "never happened". When only a decision is recorded without stated rationale, report the rationale as unknown rather than borrowing from a manual.
+- **Evidence ledger & epistemic honesty**: Track `found`, `read`, `sent`, and `cited` separately. Never equate "not found", "timeout", or "out of scope" with "never happened". When only a decision is recorded without stated rationale, report the rationale as unknown rather than borrowing from a manual.
 - **Stop conditions & initial trial budgets** *(proposed starting values, not measured benchmarks)*:
   - Simple direct questions skip planning entirely.
   - Complex queries cap at **2 planning steps**, **6 local read operations**, **2 semantic relation hops**, **8 KiB cumulative planner excerpts**, and **8 seconds active retrieval time** (paused while awaiting user approval).
   - Stop immediately on sufficient evidence, **2 consecutive no-progress steps**, duplicate normalized operation on the same version, unresolved ambiguity (ask clarification), timeout, revocation, or cancellation.
 - **Two-step rollout**:
   - **Step 1**: Host-controlled deterministic multi-source local lookup (no planner LLM calls).
-  - **Step 2**: Optional constrained local-model planner; falls back to Step 1 on unavailability, invalid output, or timeout. Cloud retrieval planning is excluded from v1 (if ever evaluated, every step's query, summary, and excerpts require explicit disclosure and approval).
+  - **Step 2**: Optional constrained local-model planner; falls back to Step 1 on unavailability, invalid output, or timeout. Cloud retrieval planning is excluded from v1. Configured model trust does not enable a cloud planner by itself.
 - **Read/Write isolation**: Retrieval cannot edit Memory or Wiki. When it encounters a source-vs-Wiki mismatch, it answers from direct evidence and logs only a minimal local review clue (`page_id`, `base_version`, `evidence_ref`, `issue_type`, `rule_version`—no raw prompt/reply text, and skipped under `noRecord`).
 
 ## 3. Storage, concurrency, migration and invalidation

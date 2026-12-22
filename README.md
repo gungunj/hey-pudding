@@ -74,7 +74,7 @@ Or query the same explicitly shared project from **Codex, Claude Code, Cursor, o
 
 - **Open to your Agent Harnesses via local MCP (`pudding-mcp`)** — Expose explicitly shared project memories and indexed docs over local stdio MCP to **Codex, Claude Code, Cursor, and other Agent Harnesses**. Token hashes stay local, revocation is instant, and external `store_memory` suggestions land in **Pending** review.
 - **Auditable, reversible memory** — Scoped decisions, events, and preferences with `Turn context`, `before → after` history, pending duplicate/conflict review, undo, and zero-leak forget.
-- **Read-only sources + living local Wiki** — Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, Ollama auto-Wiki, cloud per-doc confirmation, plus optional read-only Obsidian mount and isolated `Pudding/` export.
+- **Read-only sources + living local Wiki** — Local PDFKit/Vision OCR, `notes/` line-diff review, multi-turn chat distillation, automatic Wiki indexing with configured models, plus optional read-only Obsidian mount and isolated `Pudding/` export.
 - **Quiet macOS companion** — 6 layered SVG poses driven by real Agent state, menu bar controls, `Esc` dismiss, keyboard access, reduced motion, and observation **off**.
 - **Native stack, zero heavy backend** — Tauri, Rust, SQLite, and FTS5 via the [Rust Agent Runtime](crates/agent-runtime/src/runner.rs). No Node/Bun sidecar, no Python runtime, no Neo4j, no external vector server.
 
@@ -141,8 +141,8 @@ flowchart TD
 <details>
 <summary>Current prototype status, limits & storage notes</summary>
 
-- **Model providers**: **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with local storage and request preview, pending live verification.
-- **Chat & document limits**: Single-shot requests send system instructions, current input, up to 6 recent same-chat exchanges, plus optional 1 trip, up to 2 memories, and 2 Wiki excerpts. Automatic-match cloud previews expire after 5 minutes. Files: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 chunks.
+- **Model providers**: **Ollama** (`qwen2.5:7b`) verified end-to-end. OpenAI, DeepSeek, and custom Chat Completions endpoints are wired with local storage and source auditing, pending live verification.
+- **Chat & document limits**: Single-shot requests send system instructions, current input, up to 6 recent same-chat exchanges, plus optional 1 trip, up to 2 memories, and 2 Wiki excerpts. Prepared requests expire after 5 minutes. Files: UTF-8 Markdown, TXT, PDF, PNG, or JPEG up to 16 MiB; unlocked PDFs up to 200 pages and 32 chunks.
 - **Storage & license**: Local SQLite (`workspace-m1/pudding.sqlite3`), `notes/`, and `credentials.json` (mode `0600`) are currently stored unencrypted in the macOS app data directory. This build starts with an empty workspace and does not import legacy databases. An open-source license has not yet been selected.
 
 </details>
@@ -190,8 +190,8 @@ Open **Library → Documents → Connect folder** and select a vault or subfolde
 - **Cloud per-document confirmation (default)**: Each confirmed request sends indexing instructions, extracted text from that document, and topics from earlier chunks of the same document. Historical titles, excerpts, and cross-document overviews stay local; matching titles merge on the Mac.
 - **Cloud automatic indexing (opt-in)**: Under **Settings → Cloud Wiki indexing**, enable **Automatically send new imports**. Editing the model ID or custom base URL resets this setting. Vault mounts/refreshes never trigger indexing.
 - **Limits & cancellation**: 32 chunks and 15 minutes per document (up to 2 minutes for local overviews). Cancel queued/running jobs or retry failures in **Documents**. Canceling or undoing cannot retract content already sent to a provider. Archiving a URL still contacts the original website.
-- **Global memory extraction**: **Settings → Models → Automatically extract memories across models** starts on (honoring legacy per-service opt-outs). In-flight tasks stay bound to their original model; new replies may share up to 3 recent same-chat user questions while excluding `local_only` scopes and sources from cloud calls. Review possible duplicates, conflicts, and MCP suggestions in **Memory → Pending**.
-- **Provider live verification**: Enter secrets only in Settings (stored in plaintext `credentials.json`, mode `0600`; custom base URLs omit `/chat/completions`). For OpenAI, DeepSeek, and custom endpoints: start a fresh chat and verify one-send streaming; manually attach a synthetic memory and confirm it travels with the message; enable **Auto search with review**, verify inline destination/excerpt preview, cancel to preserve draft, or choose **Send without references**.
+- **Global memory extraction**: **Settings → Models → Automatically extract memories across models** starts on (honoring legacy per-service opt-outs). In-flight tasks stay bound to their original model; new replies may share up to 3 recent same-chat user questions within the same scope. Review possible duplicates, conflicts, and MCP suggestions in **Memory → Pending**.
+- **Provider live verification**: Enter secrets only in Settings (stored in plaintext `credentials.json`, mode `0600`; custom base URLs omit `/chat/completions`). For OpenAI, DeepSeek, and custom endpoints: start a fresh chat and verify one-send streaming; manually attach a synthetic memory and confirm it travels with the message; verify automatic references, manual mode and the sent-source audit without a confirmation dialog.
 
 </details>
 

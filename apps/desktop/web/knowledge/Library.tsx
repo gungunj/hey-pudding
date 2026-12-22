@@ -62,12 +62,11 @@ export default function Library({
     setFilter(text);
     setVisibleCount(100);
   }
-  const [outbound, setOutbound] = useState<Material>();
   const [undo, confirmUndo] = useState<Material>();
   const confirmation = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (undo || outbound) confirmation.current?.showModal();
-  }, [undo, outbound]);
+    if (undo) confirmation.current?.showModal();
+  }, [undo]);
   useImperativeHandle(ref, () => ({
     focusSearch() {
       if (tab === "documents") {
@@ -148,33 +147,6 @@ export default function Library({
   );
   return (
     <div className="library">
-      {outbound && profile && (
-        <dialog
-          className="notes lib-confirm"
-          ref={confirmation}
-          aria-labelledby="wiki-review"
-          onCancel={() => setOutbound(undefined)}
-        >
-          <h2 id="wiki-review">{t("wikiCloud")}</h2>
-          <p>{outbound.name}</p>
-          <p>
-            {t("wikiConfirm", { base: profile.base, model: profile.model })}
-          </p>
-          <footer>
-            <button onClick={() => setOutbound(undefined)}>
-              {t("cancel")}
-            </button>
-            <button
-              onClick={() => {
-                void updateWiki(outbound.id, profile, "confirmed");
-                setOutbound(undefined);
-              }}
-            >
-              {t("sendCloudWiki")}
-            </button>
-          </footer>
-        </dialog>
-      )}
       {undo && (
         <dialog
           aria-label={t("wikiUndo")}
@@ -353,9 +325,7 @@ export default function Library({
                         ? cancelWiki(file.id)
                         : indexed
                           ? confirmUndo(file)
-                          : profile?.provider === "ollama"
-                            ? void updateWiki(file.id, profile)
-                            : setOutbound(file)
+                          : void updateWiki(file.id, profile, "confirmed")
                     }
                   >
                     {t(

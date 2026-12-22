@@ -1,7 +1,5 @@
 //! End-to-end tests for v4 Phase 2 bounded read-only autonomous retrieval.
-use agent_core::context::gate::{
-    GateDecision, ModelCallKind, OutboundModelRequest, RunApproval,
-};
+use agent_core::context::gate::{GateDecision, ModelCallKind, OutboundModelRequest, RunApproval};
 use agent_core::memory::evidence::{content_digest, rebuild_turn_index, EvidenceKind};
 use agent_core::memory::service::execute;
 use agent_core::storage::open;
@@ -126,11 +124,25 @@ async fn complex_query_executes_read_expand_follow_timeline_and_skips_no_record(
     let mut db = open(dir.path()).unwrap();
 
     // Adjacent turns around the decision turn, including a noRecord turn that must stay hidden.
-    seed_turn(&db, 1, "personal", 1, "Before: comparing storage options.", false);
+    seed_turn(
+        &db,
+        1,
+        "personal",
+        1,
+        "Before: comparing storage options.",
+        false,
+    );
     let q2 = "We decided Atlas uses SQLite for local demo.";
     seed_turn(&db, 1, "personal", 2, q2, false);
     seed_turn(&db, 1, "personal", 3, "SECRET_NO_RECORD_NEIGHBOR", true);
-    seed_turn(&db, 1, "personal", 4, "After: Postgres remains for prod.", false);
+    seed_turn(
+        &db,
+        1,
+        "personal",
+        4,
+        "After: Postgres remains for prod.",
+        false,
+    );
 
     execute(
         &mut db,
@@ -249,7 +261,9 @@ async fn complex_query_executes_read_expand_follow_timeline_and_skips_no_record(
             let texts: Vec<&str> = spans.iter().map(|s| s.excerpt.as_str()).collect();
             assert!(texts.iter().any(|t| t.contains("Before")));
             assert!(texts.iter().any(|t| t.contains("After")));
-            assert!(!texts.iter().any(|t| t.contains("SECRET_NO_RECORD_NEIGHBOR")));
+            assert!(!texts
+                .iter()
+                .any(|t| t.contains("SECRET_NO_RECORD_NEIGHBOR")));
         }
         _ => panic!("expected turn window"),
     }
@@ -258,7 +272,14 @@ async fn complex_query_executes_read_expand_follow_timeline_and_skips_no_record(
     assert_eq!(session.hops_used, 1);
 
     // Also verify the async planner loop runs cleanly when query has complex marker.
-    seed_turn(&db, 1, "personal", 5, "为什么选择 SQLite 而不是 Postgres？", false);
+    seed_turn(
+        &db,
+        1,
+        "personal",
+        5,
+        "为什么选择 SQLite 而不是 Postgres？",
+        false,
+    );
     let complex_report = run_bounded_retrieval(
         &db,
         "personal",
@@ -419,7 +440,7 @@ fn duplicate_op_no_progress_revocation_and_cancel_stop_cleanly() {
 }
 
 #[tokio::test]
-async fn planner_error_falls_back_to_step1_and_cloud_planning_is_denied() {
+async fn planner_error_falls_back_to_step1_and_cloud_planning_requires_configured_destination() {
     let dir = tempfile::tempdir().unwrap();
     let db = open(dir.path()).unwrap();
     seed_turn(&db, 1, "personal", 1, "为什么选择 SQLite 本地存储？", false);
@@ -430,10 +451,7 @@ async fn planner_error_falls_back_to_step1_and_cloud_planning_is_denied() {
     assert_eq!(indexed, 1);
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let failing = CountingPlanner {
-        calls,
-        fail: true,
-    };
+    let failing = CountingPlanner { calls, fail: true };
     let report = run_bounded_retrieval(
         &db,
         "personal",
@@ -448,8 +466,7 @@ async fn planner_error_falls_back_to_step1_and_cloud_planning_is_denied() {
     assert_eq!(report.stop_reason, StopReason::PlannerFallback);
     assert_eq!(report.hits.len(), 1);
 
-    // SecurityGate denies cloud RetrievalPlanning while allowing local planning.
-    let approval = RunApproval::capture(&db, "personal".into()).unwrap();
+    let mut approval = RunApproval::capture(&db, "personal".into()).unwrap();
     let cloud_plan = OutboundModelRequest {
         kind: ModelCallKind::RetrievalPlanning,
         destination: "https://api.openai.com".into(),
@@ -460,8 +477,13 @@ async fn planner_error_falls_back_to_step1_and_cloud_planning_is_denied() {
     assert_eq!(
         approval.authorize_model_call(&db, &cloud_plan),
         GateDecision::Deny {
-            reason: "cloudPlanningDisabled"
+            reason: "unconfiguredModel"
         }
+    );
+    approval.bind_model(cloud_plan.destination.clone());
+    assert_eq!(
+        approval.authorize_model_call(&db, &cloud_plan),
+        GateDecision::Allow
     );
     let local_plan = OutboundModelRequest {
         kind: ModelCallKind::RetrievalPlanning,

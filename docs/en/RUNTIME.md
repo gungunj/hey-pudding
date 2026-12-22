@@ -122,8 +122,8 @@ pub trait SecurityGate: Send + Sync {
 
 Integration constraints with existing code:
 
-- [outbound.rs](../../crates/agent-core/src/memory/service/outbound.rs) currently binds `Guard` to a single request. V0.6 upgrades this to "**run + approved `SourceRef` set + scope `sequence`**": within a multi-step run, calls may reuse approval only while no new unapproved sources are added and existing memory/Wiki versions remain unchanged. Whenever a tool retrieves new material or cloud compaction triggers, the gate returns `RequireUserApproval` and pauses for confirmation.
-- Planning (`RetrievalPlanning`) and maintenance (`WikiMaintenance`) calls must declare their own purpose, source snapshot, and scope and never reuse chat or memory-extraction approvals—nor authorize new reads or egress via an empty `active_sources` list.
+- [Guard](../../crates/agent-core/src/memory/service/outbound.rs) checks the active chat, scope and versions. Bind the configured destination once per run. Newly retrieved evidence and compaction require fresh source checks without a user prompt. Deny unconfigured destinations.
+- Declare the purpose and source snapshot for planning and Wiki maintenance. Keep extraction tied to successful turns. Model trust never grants MCP access or write permissions.
 - Preserve the isolation rule in [budget.rs](../../crates/agent-core/src/context/budget.rs): user materials, memories, Wiki excerpts and tool outputs stay in `user` / tool messages and are never interpolated into the `system` role.
 
 ### Read-only autonomous retrieval session (proposal)
@@ -133,7 +133,7 @@ Rather than overloading the overflow-retry loop in [runner.rs](../../crates/agen
 - **Per-turn short refs**: The host issues opaque short IDs bound to space, scope, purpose, and content version; models cannot pass SQL, file paths, or cross-space IDs.
 - **Two-step rollout**: Step 1 runs deterministic host-controlled multi-source lookup (zero planner model calls). Step 2 adds an optional constrained **local-model planner**, falling back to Step 1 on unavailability, invalid output, or timeout. Cloud retrieval planning is excluded from v1.
 - **Trial budgets and stop conditions** *(proposed starting values)*: Max **2 planning steps**, **6 local read ops**, **2 semantic relation hops**, **8 KiB cumulative planner excerpts**, and **8s active retrieval time** (paused during approval waits). Stop immediately on sufficient evidence, 2 consecutive no-progress steps, duplicate normalized ops on the same version, ambiguity, timeout, revocation, or cancellation.
-- **Read/write separation**: Retrieval sessions carry zero write, edit, or delete permissions and return an evidence ledger (`found`, `read`, `authorized`, `sent`, `cited`) alongside the final authorized references. See [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4-constrained-agent-autonomous-retrieval) for full rules.
+- **Read/write separation**: Retrieval sessions carry zero write, edit, or delete permissions and return an evidence ledger (`found`, `read`, `sent`, `cited`) alongside the final authorized references. See [MEMORY_ARCHITECTURE.md](MEMORY_ARCHITECTURE.md#l4-constrained-agent-autonomous-retrieval) for full rules.
 
 ### Linear middleware pipeline
 
@@ -265,4 +265,4 @@ Key risks and mitigations:
 
 1. **Forget after single compaction**: seed a memory with a unique marker → compact into `S1` → forget the memory → assert `S1.status == 'purged'` and `S1.body == ""` → assert the next outbound model request excludes the marker.
 2. **Forget after chained incremental compaction**: merge `S1` into `S2` and then forget the original memory → assert both `S1` and `S2` are invalidated and purged so the marker cannot resurface through `S2`.
-3. **Approval re-check on compaction and new tool sources**: under a cloud profile, verify that triggering compaction or retrieving new material via a tool causes `SecurityGate` to return `RequireUserApproval` and blocks dispatch until approved.
+3. **Model trust**. Verify compaction and new evidence proceed for the configured destination. Reject a changed destination, cross-scope sources and withdrawn evidence.

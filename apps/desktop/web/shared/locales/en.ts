@@ -5,7 +5,7 @@ export const en = {
   editSpace: "Space settings",
   privateSpace: "Private",
   sharedSpace: "Shared with permission",
-  onlyLocal: "On this device only",
+  onlyLocal: "Local passage viewer",
   newClaim: "Add memory",
   claimBody: "Memory text",
   claimKey: "Optional key, e.g. database.engine",
@@ -241,8 +241,7 @@ export const en = {
   previewPrivacy:
     "Local demo only. Activity tracking is off. Reloading clears chats, drafts, memory and notes.",
   demo: "Local demo",
-  privacy:
-    "Activity tracking is off. Send shares your message, system instructions, up to 6 recent exchanges and any references you select with the chosen model.",
+  privacy: "When you save and enable a cloud model, its provider can receive messages, recent history and relevant sources for chat, memory extraction and Wiki updates. Enabled features send data without asking again.",
   provider: "Provider",
   model: "Model ID",
   custom: "Custom (OpenAI compatible)",
@@ -257,7 +256,7 @@ export const en = {
   clearSessionKey: "Clear temporary key",
   cloudRetrieval: "Local references",
   manualOnly: "Manual only",
-  reviewAuto: "Auto search with review",
+  reviewAuto: "Automatically include relevant sources",
   manualRefHint:
     "Send includes only the references you select here. Select up to one trip, one memory and one Wiki page.",
   keyHint:
@@ -398,18 +397,13 @@ export const en = {
   memoryExtractionHint:
     "After each reply, the responding model may receive an extra request with your question and up to three recent questions from this chat, including those sent to other models. Cloud charges may apply. Local rules still work when off.",
   wikiCloud: "Cloud Wiki indexing",
-  wikiManual: "Confirm each document",
+  wikiManual: "Add documents manually",
   wikiAutomatic: "Automatically send new imports",
-  wikiPermission:
-    "Automatic indexing sends extracted text from imported files, saved web pages and notes added to Sources to {{model}} at {{base}}. Previous documents stay local. Usage charges may apply.",
-  wikiConfirm:
-    "Send this document’s extracted text to {{model}} at {{base}}? No other documents will be included. Usage charges may apply.",
-  wikiManualHint:
-    "Saved locally. Choose Add to Wiki in Documents to review and send one document.",
+  wikiPermission: "Indexing sends extracted text to {{model}} at {{base}}. Topic overviews can also include quotes from earlier sources on the same topic. Usage charges may apply.",
+  wikiManualHint: "Saved locally. Choose Add to Wiki to send this document for indexing.",
   wikiAutoHint:
     "New imports are automatically sent to {{model}} for cloud indexing.",
   saveSource: "Save to Sources",
-  sendCloudWiki: "Send for cloud indexing",
   sendNoteToWiki: "Add to local Wiki",
   noteSentToWiki: "Saved to Sources and queued for Wiki indexing.",
   noteImportedToSources: "Saved locally. Open Documents to add it to the Wiki.",
@@ -470,27 +464,16 @@ export const en = {
   cancel: "Cancel",
   automaticRefs: "Auto search",
   withoutRefs: "No references",
-  reviewWithout: "Send without references",
   lookupFailed: "Wiki lookup failed. No Wiki excerpts were included.",
   attachRef: "References",
   tripRef: "Confirmed trip",
   refHint:
-    "Automatic lookup can include a trip, two memories and two Wiki excerpts. Select up to one of each here, or leave all unchecked to skip retrieval. Automatically added references require review before cloud use.",
+    "Automatic lookup can include a trip, two memories and two Wiki excerpts. Select up to one of each here, or leave all unchecked to skip retrieval.",
   loadingRefs: "Loading Wiki…",
   useRefs: "Apply",
   removeRef: "Remove reference",
   attachedRefs: "Provided to model",
   referenceError: "Reference changed or expired. Choose it again.",
-  review: "Send to {{host}}?",
-  reviewScope: "System instructions and this message",
-  reviewHistory: "Recent exchanges · {{count}}",
-  reviewSources: "References",
-  reviewContent: "Review message contents",
-  reviewSystem: "System instructions",
-  reviewUser: "You",
-  reviewAssistant: "Pudding",
-  returnToReview: "Return to pending request",
-  approve: "Send once",
   stop: "Stop",
   thinking: "Thinking…",
   busy: "View active chat",

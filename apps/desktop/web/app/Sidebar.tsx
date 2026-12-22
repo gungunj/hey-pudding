@@ -119,9 +119,8 @@ export function Sidebar({
             {run?.chatId === c.id ? (
               <span
                 className="run-dot"
-                data-waiting={!!run.preview}
                 role="img"
-                aria-label={t(run.preview ? "awaiting" : "thinking")}
+                aria-label={t("thinking")}
               />
             ) : c.draft ? (
               <small>{t("draftLabel")}</small>

@@ -26,7 +26,7 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const activity = useModel((s) =>
-    s.run?.preview ? "waiting" : s.run ? "working" : undefined,
+    s.run ? "working" : undefined,
   );
 
   const [paused, setPaused] = useState(

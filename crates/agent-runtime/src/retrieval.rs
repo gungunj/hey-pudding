@@ -145,12 +145,11 @@ pub enum OpOutcome {
     },
 }
 
-/// Epistemic ledger separating what was found, read, authorized, sent, and cited.
+/// Epistemic ledger separating what was found, read, sent, and cited.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceLedger {
     pub found: Vec<EvidenceSourceRef>,
     pub read: Vec<EvidenceSourceRef>,
-    pub authorized: Vec<EvidenceSourceRef>,
     pub sent: Vec<EvidenceSourceRef>,
     pub cited: Vec<EvidenceSourceRef>,
 }
@@ -170,10 +169,6 @@ impl EvidenceLedger {
 
     pub fn record_read(&mut self, src: &EvidenceSourceRef) -> bool {
         Self::push_unique(&mut self.read, src)
-    }
-
-    pub fn record_authorized(&mut self, src: &EvidenceSourceRef) -> bool {
-        Self::push_unique(&mut self.authorized, src)
     }
 
     pub fn record_sent(&mut self, src: &EvidenceSourceRef) -> bool {
@@ -419,9 +414,6 @@ impl RetrievalSession {
                     let h = self.issue_handle(hit.span.source_ref.clone());
                     handles.push(h);
                     added_evidence |= self.ledger.record_found(&hit.span.source_ref);
-                    if hit.outbound_allowed {
-                        self.ledger.record_authorized(&hit.span.source_ref);
-                    }
                     self.account_excerpt_bytes(&hit.span.excerpt)?;
                     if let Some(turn_ctx) = &hit.supporting_turn {
                         self.issue_handle(turn_ctx.source_ref.clone());

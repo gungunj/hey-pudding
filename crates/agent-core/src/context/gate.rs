@@ -2,7 +2,6 @@
 use crate::memory::service::sequence;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContentOrigin {
@@ -95,8 +94,7 @@ pub enum ScreenOutcome {
 pub struct RunApproval {
     pub scope_id: String,
     pub scope_seq: i64,
-    approved_sources: HashSet<SourceRef>,
-    compaction_approved: bool,
+    configured_destination: Option<String>,
     extraction: Option<(String, Vec<SourceRef>)>,
 }
 
@@ -105,8 +103,7 @@ impl RunApproval {
         Self {
             scope_id,
             scope_seq,
-            approved_sources: HashSet::new(),
-            compaction_approved: false,
+            configured_destination: None,
             extraction: None,
         }
     }
@@ -117,11 +114,9 @@ impl RunApproval {
         Ok(Self::new(scope_id, scope_seq))
     }
 
-    pub fn grant(&mut self, kind: ModelCallKind, sources: impl IntoIterator<Item = SourceRef>) {
-        if kind == ModelCallKind::CompactionSummary {
-            self.compaction_approved = true;
-        }
-        self.approved_sources.extend(sources);
+    /// Bind the endpoint selected by the host, never a destination proposed by a tool.
+    pub fn bind_model(&mut self, destination: String) {
+        self.configured_destination = Some(destination);
     }
 
     pub fn grant_extraction(&mut self, destination: String, sources: Vec<SourceRef>) {
@@ -148,20 +143,8 @@ impl RunApproval {
                 };
             }
         }
-        if matches!(
-            req.kind,
-            ModelCallKind::RetrievalPlanning | ModelCallKind::WikiMaintenance
-        ) {
-            // Planning and Wiki maintenance never reuse chat/extraction grants.
-            // Cloud planning is disallowed in v4 Phase 2.
-            if !req.is_local {
-                return GateDecision::Deny {
-                    reason: "cloudPlanningDisabled",
-                };
-            }
-        }
         for source in &req.active_sources {
-            if let Err(reason) = verify_source(db, source, req.is_local) {
+            if let Err(reason) = verify_source(db, &self.scope_id, source) {
                 return GateDecision::Deny { reason };
             }
         }
@@ -184,28 +167,30 @@ impl RunApproval {
         if req.kind == ModelCallKind::MemoryExtraction {
             return GateDecision::Allow;
         }
-        let added_sources: Vec<SourceRef> = req
-            .active_sources
-            .iter()
-            .filter(|s| !self.approved_sources.contains(*s))
-            .cloned()
-            .collect();
-        if (req.kind == ModelCallKind::CompactionSummary && !self.compaction_approved)
-            || !added_sources.is_empty()
+        if req.destination.trim().is_empty()
+            || self.configured_destination.as_ref() != Some(&req.destination)
         {
-            return GateDecision::RequireUserApproval { added_sources };
+            return GateDecision::Deny {
+                reason: "unconfiguredModel",
+            };
         }
         GateDecision::Allow
     }
 }
 
-fn verify_source(db: &Connection, source: &SourceRef, is_local: bool) -> Result<(), &'static str> {
+fn verify_source(db: &Connection, scope: &str, source: &SourceRef) -> Result<(), &'static str> {
     match source {
+        SourceRef::Memory { scope_id, .. } if scope_id != scope => Err("scopeMismatch"),
+        SourceRef::Wiki { .. } | SourceRef::Material { .. } if scope != "personal" => {
+            Err("scopeMismatch")
+        }
         SourceRef::Turn { chat, step } => {
             let exists: bool = db
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM turns WHERE chat=?1 AND step=?2)",
-                    params![chat, step],
+                    "SELECT EXISTS(SELECT 1 FROM turns t JOIN chats c ON c.id=t.chat
+                        WHERE t.chat=?1 AND t.step=?2 AND c.scope_id=?3
+                        AND coalesce(json_extract(t.body,'$.noRecord'),0)=0)",
+                    params![chat, step, scope],
                     |r| r.get(0),
                 )
                 .map_err(|_| "storageError")?;
@@ -214,8 +199,8 @@ fn verify_source(db: &Connection, source: &SourceRef, is_local: bool) -> Result<
         SourceRef::Summary { id } => {
             let status: Option<String> = db
                 .query_row(
-                    "SELECT status FROM session_summaries WHERE id=?1",
-                    [id],
+                    "SELECT status FROM session_summaries WHERE id=?1 AND scope_id=?2",
+                    params![id, scope],
                     |r| r.get(0),
                 )
                 .optional()
@@ -231,28 +216,25 @@ fn verify_source(db: &Connection, source: &SourceRef, is_local: bool) -> Result<
             id,
             version,
         } => {
-            let row: Option<(String, String, String, i64, String)> = db
+            let row: Option<(String, String, i64)> = db
                 .query_row(
-                    "SELECT m.status,m.confirmation,m.visibility,m.version,s.visibility
+                    "SELECT m.status,m.confirmation,m.version
                      FROM memories m JOIN memory_scopes s ON s.id=m.scope_id
                      WHERE m.scope_id=?1 AND m.id=?2",
                     params![scope_id, id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .map_err(|_| "storageError")?;
-            let Some((status, confirmation, visibility, current_ver, scope_vis)) = row else {
+            let Some((status, confirmation, current_ver)) = row else {
                 return Err("sourceUnavailable");
             };
             if status != "active" || confirmation != "confirmed" || current_ver != *version {
                 return Err("sourceUnavailable");
             }
-            if !is_local && (visibility == "local_only" || scope_vis == "local_only") {
-                return Err("localOnlySource");
-            }
             Ok(())
         }
-        SourceRef::Material { id } => verify_material(db, id, is_local),
+        SourceRef::Material { id } => verify_material(db, id),
         SourceRef::Wiki {
             page,
             version,
@@ -273,14 +255,14 @@ fn verify_source(db: &Connection, source: &SourceRef, is_local: bool) -> Result<
                 return Err("sourceUnavailable");
             }
             for mat_id in material_ids {
-                verify_material(db, mat_id, is_local)?;
+                verify_material(db, mat_id)?;
             }
             Ok(())
         }
     }
 }
 
-fn verify_material(db: &Connection, id: &str, is_local: bool) -> Result<(), &'static str> {
+fn verify_material(db: &Connection, id: &str) -> Result<(), &'static str> {
     let exists: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM materials WHERE id=?1)",
@@ -290,18 +272,6 @@ fn verify_material(db: &Connection, id: &str, is_local: bool) -> Result<(), &'st
         .map_err(|_| "storageError")?;
     if !exists {
         return Err("sourceUnavailable");
-    }
-    if !is_local {
-        let local_only: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE kind='material' AND native_key=?1 AND visibility='local_only')",
-                [id],
-                |r| r.get(0),
-            )
-            .map_err(|_| "storageError")?;
-        if local_only {
-            return Err("localOnlySource");
-        }
     }
     Ok(())
 }
@@ -379,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn cloud_compaction_and_new_tool_sources_require_approval() {
+    fn configured_model_accepts_live_sources_but_not_endpoint_changes() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = open(dir.path()).unwrap();
         let mem1 = seed_memory(&mut db, "m1", "Short replies");
@@ -404,29 +374,39 @@ mod tests {
 
         let mut approval = RunApproval::capture(&db, "personal".into()).unwrap();
 
-        // Cloud compaction requires explicit approval even with no sources.
         let compact_req = request(ModelCallKind::CompactionSummary, false, vec![ref1.clone()]);
-        assert_eq!(
-            approval.authorize_model_call(&db, &compact_req),
-            GateDecision::RequireUserApproval {
-                added_sources: vec![ref1.clone()]
-            }
-        );
-
-        approval.grant(ModelCallKind::CompactionSummary, [ref1.clone()]);
+        approval.bind_model(compact_req.destination.clone());
         assert_eq!(
             approval.authorize_model_call(&db, &compact_req),
             GateDecision::Allow
         );
+        let mut foreign = compact_req.clone();
+        foreign.active_sources = vec![SourceRef::Memory {
+            scope_id: "other".into(),
+            id: "foreign".into(),
+            version: 1,
+        }];
+        assert_eq!(
+            approval.authorize_model_call(&db, &foreign),
+            GateDecision::Deny {
+                reason: "scopeMismatch"
+            }
+        );
+        let mut switched = compact_req.clone();
+        switched.destination = "https://other.invalid".into();
+        assert_eq!(
+            approval.authorize_model_call(&db, &switched),
+            GateDecision::Deny {
+                reason: "unconfiguredModel"
+            }
+        );
 
-        // Same approved source set reuses approval for follow-up chat call.
         let chat_req = request(ModelCallKind::ChatTurn, false, vec![ref1.clone()]);
         assert_eq!(
             approval.authorize_model_call(&db, &chat_req),
             GateDecision::Allow
         );
 
-        // Newly retrieved memory or material triggers re-approval listing only new sources.
         let expanded = request(
             ModelCallKind::ChatTurn,
             false,
@@ -434,9 +414,7 @@ mod tests {
         );
         assert_eq!(
             approval.authorize_model_call(&db, &expanded),
-            GateDecision::RequireUserApproval {
-                added_sources: vec![ref2, mat_ref]
-            }
+            GateDecision::Allow
         );
     }
 
@@ -455,7 +433,7 @@ mod tests {
         let sum_ref = SourceRef::Summary { id: "S1".into() };
 
         let mut approval = RunApproval::capture(&db, "personal".into()).unwrap();
-        approval.grant(ModelCallKind::ChatTurn, [mem_ref.clone(), sum_ref.clone()]);
+        approval.bind_model("https://api.openai.com".into());
         assert_eq!(
             approval.authorize_model_call(
                 &db,

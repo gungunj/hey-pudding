@@ -214,7 +214,6 @@ export type EvidenceHit = {
   span: EvidenceSpan;
   memory_kind?: string;
   rationale?: string;
-  outbound_allowed: boolean;
   supporting_turn?: EvidenceSpan;
 };
 

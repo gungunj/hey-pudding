@@ -3,7 +3,7 @@
 //!
 //! All queries execute inside the caller's SQLite transaction with zero model
 //! calls and zero outbound network requests.
-use crate::memory::service::{self, decode, digest, invalid, outbound, query, sequence, Error, R};
+use crate::memory::service::{self, decode, digest, invalid, query, sequence, Error, R};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as V};
@@ -101,7 +101,6 @@ pub struct EvidenceHit {
     pub memory_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
-    pub outbound_allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supporting_turn: Option<EvidenceSpan>,
 }
@@ -226,11 +225,11 @@ fn excerpt_window(
     (slice, win_start, win_end)
 }
 
-fn scope_info(db: &Connection, scope_id: &str) -> R<(String, String, i64)> {
+fn scope_info(db: &Connection, scope_id: &str) -> R<(String, i64)> {
     db.query_row(
-        "SELECT visibility, coalesce(salt,''), source_seq FROM memory_scopes WHERE id=?",
+        "SELECT coalesce(salt,''), source_seq FROM memory_scopes WHERE id=?",
         [scope_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()?
     .ok_or_else(service::unavailable)
@@ -245,7 +244,12 @@ fn turn_is_suppressed(
     question: &str,
 ) -> R<bool> {
     let revision = sha256_hex(question);
-    let origin = digest(&json!([scope_id, "turn", format!("{chat}:{step}"), revision]));
+    let origin = digest(&json!([
+        scope_id,
+        "turn",
+        format!("{chat}:{step}"),
+        revision
+    ]));
     let legacy = format!("turn:{scope_id}:{chat}:{step}");
     let suppressed: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM memory_suppressions WHERE scope_id=?1 AND origin_digest IN (?2,?3))",
@@ -349,7 +353,7 @@ fn lookup_memories(
         let target_salt = if target_scope == scope_id {
             salt.to_owned()
         } else {
-            scope_info(db, target_scope)?.1
+            scope_info(db, target_scope)?.0
         };
         let mut stmt = db.prepare(
             "SELECT m.id, m.kind, m.semantic_key, m.title, m.body, m.assertion_type, m.version, m.reason
@@ -403,7 +407,6 @@ fn lookup_memories(
 
             let (excerpt, win_start, win_end) = excerpt_window(&body, body_span, EXCERPT_CHARS);
             let (start, end) = body_span.unwrap_or((win_start, win_end));
-            let outbound_allowed = outbound::eligible(db, target_scope, &id).is_ok();
             out.push(EvidenceHit {
                 kind: EvidenceKind::Memory,
                 origin: EvidenceOrigin::from_assertion(&assertion_type),
@@ -427,7 +430,6 @@ fn lookup_memories(
                 },
                 memory_kind: Some(kind),
                 rationale: reason,
-                outbound_allowed,
                 supporting_turn,
             });
         }
@@ -487,7 +489,6 @@ pub fn rebuild_turn_index(db: &Connection) -> rusqlite::Result<usize> {
 fn lookup_turns(
     db: &Connection,
     scope_id: &str,
-    scope_visibility: &str,
     salt: &str,
     q: &str,
     limit: usize,
@@ -533,15 +534,6 @@ fn lookup_turns(
         if turn_is_suppressed(db, scope_id, salt, chat, step, question)? {
             continue;
         }
-        let turn_local_only: bool = db.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM memory_sources
-                WHERE scope_id = ?1 AND kind = 'turn' AND chat = ?2 AND step = ?3
-                  AND visibility = 'local_only'
-            )",
-            params![scope_id, chat, step],
-            |r| r.get(0),
-        )?;
         let (excerpt, _, _) = excerpt_window(question, Some(span_match), EXCERPT_CHARS);
         let revision = sha256_hex(question);
         out.push(EvidenceHit {
@@ -567,20 +559,13 @@ fn lookup_turns(
             },
             memory_kind: None,
             rationale: None,
-            outbound_allowed: scope_visibility != "local_only" && !turn_local_only,
             supporting_turn: None,
         });
     }
     Ok(out)
 }
 
-fn lookup_wiki(
-    db: &Connection,
-    scope_id: &str,
-    scope_visibility: &str,
-    q: &str,
-    limit: usize,
-) -> R<Vec<EvidenceHit>> {
+fn lookup_wiki(db: &Connection, scope_id: &str, q: &str, limit: usize) -> R<Vec<EvidenceHit>> {
     if scope_id != "personal" {
         return Ok(Vec::new());
     }
@@ -608,11 +593,6 @@ fn lookup_wiki(
         }
         let (excerpt, win_start, win_end) = excerpt_window(&body, body_span, EXCERPT_CHARS);
         let (start, end) = body_span.unwrap_or((win_start, win_end));
-        let local_only: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE scope_id='personal' AND kind='wiki' AND native_key=?1 AND revision=?2 AND visibility='local_only')",
-            params![page, version.to_string()],
-            |r| r.get(0),
-        )?;
         out.push(EvidenceHit {
             kind: EvidenceKind::Wiki,
             origin: EvidenceOrigin::Observed,
@@ -636,7 +616,6 @@ fn lookup_wiki(
             },
             memory_kind: None,
             rationale: None,
-            outbound_allowed: scope_visibility != "local_only" && !local_only,
             supporting_turn: None,
         });
     }
@@ -658,11 +637,6 @@ fn lookup_wiki(
         let Ok(entries) = serde_json::from_str::<Vec<V>>(&entries_raw) else {
             continue;
         };
-        let material_local_only: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory_sources WHERE kind='material' AND native_key=?1 AND visibility='local_only')",
-            [&source_id],
-            |r| r.get(0),
-        )?;
         for entry in entries {
             if out.len() >= limit {
                 break;
@@ -714,7 +688,6 @@ fn lookup_wiki(
                 },
                 memory_kind: None,
                 rationale: None,
-                outbound_allowed: scope_visibility != "local_only" && !material_local_only,
                 supporting_turn: None,
             });
         }
@@ -725,7 +698,6 @@ fn lookup_wiki(
 fn lookup_materials(
     db: &Connection,
     scope_id: &str,
-    scope_visibility: &str,
     q: &str,
     limit: usize,
 ) -> R<(Vec<EvidenceHit>, bool)> {
@@ -739,7 +711,7 @@ fn lookup_materials(
          ORDER BY (lower(c.text)=?3) DESC, (lower(d.name)=?3) DESC, s.rowid DESC, c.ordinal"
     };
     let mut stmt = db.prepare(&format!(
-        "SELECT c.text, c.locator, s.native_key, s.revision, d.name, s.visibility
+        "SELECT c.text, c.locator, s.native_key, s.revision, d.name
          FROM source_chunks c
          JOIN memory_sources s ON s.id = c.source_id
          JOIN materials d ON s.kind = 'material' AND d.id = s.native_key
@@ -775,7 +747,6 @@ fn lookup_materials(
         let native_key: String = row.get(2)?;
         let revision: String = row.get(3)?;
         let name: String = row.get(4)?;
-        let source_visibility: String = row.get(5)?;
         let locator = EvidenceLocator {
             role: None,
             page: loc_json["page"].as_i64(),
@@ -800,7 +771,6 @@ fn lookup_materials(
             },
             memory_kind: None,
             rationale: None,
-            outbound_allowed: scope_visibility != "local_only" && source_visibility != "local_only",
             supporting_turn: None,
         });
         if out.len() >= limit {
@@ -822,7 +792,7 @@ pub fn lookup(db: &Connection, req: &EvidenceQuery) -> R<EvidenceResponse> {
     if limit == 0 || limit > MAX_LIMIT || !(256..=MAX_BYTES_CAP).contains(&max_bytes) {
         return Err(invalid());
     }
-    let (scope_visibility, salt, source_seq) = scope_info(db, &req.scope_id)?;
+    let (salt, source_seq) = scope_info(db, &req.scope_id)?;
     let snapshot_seq = sequence(db, &req.scope_id)?;
 
     let wanted = match &req.sources {
@@ -847,27 +817,13 @@ pub fn lookup(db: &Connection, req: &EvidenceQuery) -> R<EvidenceResponse> {
                 )?);
             }
             EvidenceKind::Turn => {
-                candidates.extend(lookup_turns(
-                    db,
-                    &req.scope_id,
-                    &scope_visibility,
-                    &salt,
-                    q,
-                    fetch_limit,
-                )?);
+                candidates.extend(lookup_turns(db, &req.scope_id, &salt, q, fetch_limit)?);
             }
             EvidenceKind::Wiki => {
-                candidates.extend(lookup_wiki(
-                    db,
-                    &req.scope_id,
-                    &scope_visibility,
-                    q,
-                    fetch_limit,
-                )?);
+                candidates.extend(lookup_wiki(db, &req.scope_id, q, fetch_limit)?);
             }
             EvidenceKind::Material => {
-                let (mat_hits, mat_trunc) =
-                    lookup_materials(db, &req.scope_id, &scope_visibility, q, fetch_limit)?;
+                let (mat_hits, mat_trunc) = lookup_materials(db, &req.scope_id, q, fetch_limit)?;
                 truncated |= mat_trunc;
                 candidates.extend(mat_hits);
             }
@@ -907,12 +863,11 @@ pub fn lookup(db: &Connection, req: &EvidenceQuery) -> R<EvidenceResponse> {
 /// Re-verifies a frozen `EvidenceSourceRef` against the current scope and revocation state.
 /// Returns `Ok(true)` only if the exact source version is still active and accessible in `scope_id`.
 pub fn verify_source_ref(db: &Connection, scope_id: &str, src: &EvidenceSourceRef) -> R<bool> {
-    if src.scope_id != scope_id
-        && !(src.kind == EvidenceKind::Memory && src.scope_id == "personal")
+    if src.scope_id != scope_id && !(src.kind == EvidenceKind::Memory && src.scope_id == "personal")
     {
         return Ok(false);
     }
-    let (_, salt, _) = scope_info(db, &src.scope_id)?;
+    let (salt, _) = scope_info(db, &src.scope_id)?;
     match src.kind {
         EvidenceKind::Memory => {
             let Ok(rec) = query::record(db, &src.scope_id, &src.native_key) else {
@@ -999,7 +954,7 @@ pub fn read_evidence_span(
     if !verify_source_ref(db, scope_id, src)? {
         return Ok(None);
     }
-    let (_, salt, _) = scope_info(db, &src.scope_id)?;
+    let (salt, _) = scope_info(db, &src.scope_id)?;
     match src.kind {
         EvidenceKind::Memory => {
             let rec = query::record(db, &src.scope_id, &src.native_key)?;
@@ -1142,7 +1097,7 @@ pub fn expand_turn_window(
     radius: usize,
 ) -> R<Vec<EvidenceSpan>> {
     let clamped = radius.min(3) as i64;
-    let (_, salt, _) = scope_info(db, scope_id)?;
+    let (salt, _) = scope_info(db, scope_id)?;
     let low = (center_step - clamped).max(0);
     let high = center_step.saturating_add(clamped);
     let mut stmt = db.prepare(
@@ -1236,7 +1191,7 @@ pub fn follow_relations(
     }
     let mut steps = Vec::new();
     if src.kind == EvidenceKind::Memory {
-        let (_, salt, _) = scope_info(db, &src.scope_id)?;
+        let (salt, _) = scope_info(db, &src.scope_id)?;
         // 1. Explicit evidenced_by turn/material/wiki sources.
         let mut stmt = db.prepare(
             "SELECT s.kind, s.native_key, s.revision, s.chat, s.step
@@ -1562,7 +1517,8 @@ mod tests {
         assert_eq!(turn_ctx.source_ref.native_key, "1:1");
         assert_eq!(turn_ctx.locator.role.as_deref(), Some("user"));
         let q_chars: Vec<char> = question.chars().collect();
-        let matched: String = q_chars[turn_ctx.locator.start.unwrap()..turn_ctx.locator.end.unwrap()]
+        let matched: String = q_chars
+            [turn_ctx.locator.start.unwrap()..turn_ctx.locator.end.unwrap()]
             .iter()
             .collect();
         assert_eq!(matched, "SQLite");
@@ -1781,7 +1737,6 @@ mod tests {
         assert_eq!(proj_res.hits.len(), 1);
         assert_eq!(proj_res.hits[0].kind, EvidenceKind::Turn);
         assert_eq!(proj_res.hits[0].span.source_ref.scope_id, proj_id);
-        assert!(!proj_res.hits[0].outbound_allowed);
 
         // Opt-in personal preferences are included when requested.
         let with_prefs = lookup(
