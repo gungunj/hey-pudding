@@ -27,6 +27,7 @@ export type MemoryNoticeItem = {
   title: string;
   body: string;
   version: number;
+  pending?: boolean;
   scopeId: string;
   chat: number;
   step: number;

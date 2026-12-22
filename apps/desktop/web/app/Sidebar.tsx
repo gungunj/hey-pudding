@@ -17,13 +17,14 @@ type SidebarProps = {
   paused: boolean;
   current: "new" | "library" | "memory" | number;
   recent: Chat[];
-  pendingCount: number;
+  pendingCount?: number;
   showLibrary: () => void;
   showSearch: () => void;
   inspect: () => void;
-  openPending: () => void;
+  openPending?: () => void;
   newChat: () => void;
   resume: (id: number) => void;
+  retrievalGraph?: ReactNode;
   settings: ReactNode;
 };
 
@@ -31,13 +32,12 @@ export function Sidebar({
   paused,
   current,
   recent,
-  pendingCount,
   showLibrary,
   showSearch,
   inspect,
-  openPending,
   newChat,
   resume,
+  retrievalGraph,
   settings,
 }: SidebarProps) {
   const { t, i18n } = useTranslation();
@@ -75,26 +75,14 @@ export function Sidebar({
         <NotebookPen />
         {t("library")}
       </button>
-      <div className="sidebar-memory-row">
-        <button
-          onClick={inspect}
-          className={current === "memory" ? "active" : ""}
-          aria-current={current === "memory" ? "page" : undefined}
-        >
-          <Network />
-          <span>{t("memory")}</span>
-        </button>
-        {pendingCount > 0 && (
-          <button
-            className="pending-badge"
-            aria-label={t("pendingBadgeLabel", { count: pendingCount })}
-            title={t("pendingBadgeLabel", { count: pendingCount })}
-            onClick={openPending}
-          >
-            {pendingCount > 99 ? "99+" : pendingCount}
-          </button>
-        )}
-      </div>
+      <button
+        onClick={inspect}
+        className={current === "memory" ? "active" : ""}
+        aria-current={current === "memory" ? "page" : undefined}
+      >
+        <Network />
+        <span>{t("memory")}</span>
+      </button>
       <div className="group">
         <button
           aria-expanded={expanded}
@@ -138,6 +126,7 @@ export function Sidebar({
         ))}
         {!recent.length && <small>{t("empty")}</small>}
       </nav>
+      {retrievalGraph}
       <div className="mt-auto">{settings}</div>
     </aside>
   );

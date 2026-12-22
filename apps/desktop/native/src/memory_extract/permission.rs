@@ -366,8 +366,11 @@ mod tests {
             {"kind":"event","title":"Theme","body":"Use navy","due":"2099-01-02"}]"#,
         );
         let third = record(&db, &policy, &a, 2, "on two dates").unwrap();
-        // A second schedule is kept for review without a second chat notice.
-        assert_eq!(third.store(&mut db, &events).len(), 1);
+        // A second schedule is surfaced as a pending inline choice rather than auto-confirmed.
+        let stored_events = third.store(&mut db, &events);
+        assert_eq!(stored_events.len(), 2);
+        assert!(!stored_events[0].pending);
+        assert!(stored_events[1].pending);
         assert_eq!(db.query_row("SELECT count(*) FROM memory_evidence v JOIN memories m ON m.id=v.memory_id WHERE m.kind='decision'", [], |r|r.get::<_,i64>(0)).unwrap(),2);
         assert_eq!(
             db.query_row("SELECT count(*) FROM memories", [], |r| r.get::<_, i64>(0))
@@ -430,7 +433,9 @@ mod tests {
         let c2 = parse_candidates(
             r#"[{"kind":"preference","title":"深蓝主题","body":"界面统一采用深蓝色主题，视觉更舒服"}]"#,
         );
-        assert!(second.store(&mut db, &c2).is_empty());
+        let second_items = second.store(&mut db, &c2);
+        assert_eq!(second_items.len(), 1);
+        assert!(second_items[0].pending);
 
         assert_eq!(db.query_row("SELECT count(*) FROM memories WHERE confirmation='pending'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
 
@@ -453,7 +458,9 @@ mod tests {
             step += 1;
             let jb = record(&db, &policy, &p, step, b).unwrap();
             let cb = parse_candidates(&serde_json::json!([{"kind":"decision","title":"B","body":b}]).to_string());
-            assert!(jb.store(&mut db, &cb).is_empty(), "unexpected notice for {b}");
+            let b_items = jb.store(&mut db, &cb);
+            assert_eq!(b_items.len(), 1, "expected inline pending notice for {b}");
+            assert!(b_items[0].pending, "expected pending flag for {b}");
             let id:String=db.query_row("SELECT id FROM memories WHERE body=? AND confirmation='pending'",[b],|r|r.get(0)).unwrap();
             let detail=execute(&mut db,&json!({"action":"inspect","scope_id":"personal","memory_id":id})).unwrap();
             assert_eq!(detail["related"]["memory"]["body"],a);

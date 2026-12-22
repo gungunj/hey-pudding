@@ -44,9 +44,6 @@ type KindFilter =
 
 const FILTER_TABS: readonly KindFilter[] = [
   "",
-  "ongoing",
-  "pending",
-  "recent",
   "decision",
   "event",
   "preference",
@@ -250,6 +247,44 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
     }
   };
 
+  const acceptAllPending = async () => {
+    if (disabled || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const pendingPage = await request<Page>("fetch", {
+        scope_id,
+        query: "",
+        purpose: "review",
+        filter: "pending",
+        pending_only: true,
+        limit: 50,
+        max_bytes: 32768,
+        target: "memory",
+      });
+      for (const hit of pendingPage.hits) {
+        try {
+          await mutate("confirm", {
+            scope_id,
+            memory_id: hit.memory_id,
+            expected_version: hit.version,
+          });
+        } catch {
+          // Skip conflicted items so the user can inspect them individually.
+        }
+      }
+      setKind("");
+      setFocus("");
+      await syncMemory(true);
+      setNotice("claimSaved");
+    } catch {
+      setNotice("claimProblem");
+    } finally {
+      setBusy(false);
+      setReload((v) => v + 1);
+    }
+  };
+
   const more = async () => {
     if (!page?.next_cursor) return;
     try {
@@ -354,25 +389,53 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
                   setFocus("");
                 }}
               >
-                {k === "pending" ? (
-                  <>
-                    {t("reviewQueue")}{" "}
-                    <span className="memory-count">
-                      {page?.pending_count ?? "…"}
-                    </span>
-                  </>
-                ) : k === "ongoing" ? (
-                  t("ongoingMemories")
-                ) : k === "recent" ? (
-                  t("recentMemories")
-                ) : k ? (
-                  t(k)
-                ) : (
-                  t("allMemories")
-                )}
+                {k ? t(k) : t("allMemories")}
               </button>
             ))}
           </div>
+          {((page?.pending_count ?? 0) > 0 || kind === "pending") && (
+            <div className="memory-incoming-banner" role="status">
+              <span className="truncate">
+                {t("incomingSuggestionsBanner", {
+                  count: page?.pending_count ?? 0,
+                })}
+              </span>
+              <div className="memory-incoming-actions">
+                {kind === "pending" ? (
+                  <button
+                    className="btn-link"
+                    onClick={() => {
+                      setPage(undefined);
+                      setKind("");
+                      setFocus("");
+                    }}
+                  >
+                    {t("backToAllMemories")}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="btn-link"
+                      disabled={disabled || busy}
+                      onClick={() => void acceptAllPending()}
+                    >
+                      {t("acceptAllSuggestions")}
+                    </button>
+                    <button
+                      className="btn-link"
+                      onClick={() => {
+                        setPage(undefined);
+                        setKind("pending");
+                        setFocus("");
+                      }}
+                    >
+                      {t("viewSuggestions")}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           <div
             className="memory-list"
             onKeyDown={(e) => {
@@ -397,10 +460,17 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             {page?.hits.map((h) => {
               const isTrip = h.semantic_key === "trip";
               const dates = formatEventDates(h.event);
+              const kindClass = isTrip ? "trip" : h.kind;
+              const titleText = h.title?.trim();
+              const bodyText = h.excerpt?.trim();
+              const showDistinctBody =
+                titleText &&
+                bodyText &&
+                titleText.toLowerCase() !== bodyText.toLowerCase();
               return (
                 <button
                   key={h.memory_id}
-                  className="memory-item"
+                  className={`memory-item memory-kind-${kindClass}`}
                   aria-pressed={id === h.memory_id}
                   onClick={() => {
                     setSelectedPassage(undefined);
@@ -411,22 +481,31 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
                   }}
                 >
                   <div className="memory-item-meta">
-                    <span>{t(isTrip ? "tripEvent" : h.kind)}</span>
-                    {h.confirmation === "pending" ? (
-                      <span className="memory-badge pending">
-                        {t("claimPending")}
-                      </span>
-                    ) : dates ? (
+                    <span className={`memory-kind-pill ${kindClass}`}>
+                      <i className="memory-kind-dot" aria-hidden="true" />
+                      {t(isTrip ? "tripEvent" : h.kind)}
+                    </span>
+                    {dates ? (
                       <small>{dates}</small>
                     ) : (
                       h.citations.length > 0 && (
                         <small>
-                          {t("claimEvidence")} {h.evidence_count ?? h.citations.length}
+                          {t("claimEvidence")}{" "}
+                          {h.evidence_count ?? h.citations.length}
                         </small>
                       )
                     )}
                   </div>
-                  <p>{h.excerpt || h.title}</p>
+                  {showDistinctBody ? (
+                    <>
+                      <strong className="memory-item-title">{titleText}</strong>
+                      <p className="memory-item-excerpt">{bodyText}</p>
+                    </>
+                  ) : (
+                    <p className="memory-item-excerpt">
+                      {bodyText || titleText}
+                    </p>
+                  )}
                 </button>
               );
             })}

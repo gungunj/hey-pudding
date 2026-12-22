@@ -1,0 +1,214 @@
+.retrieval-graph-panel {
+  margin-top: 8px;
+  border-radius: 12px;
+  background: #faf6ef;
+  border: 1px solid #eadfce;
+  overflow: hidden;
+  flex: none;
+}
+
+.retrieval-graph-panel.is-searching {
+  border-color: #d9a468;
+  box-shadow: 0 0 0 1px rgba(200, 116, 30, 0.14);
+}
+
+.retrieval-graph-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  background: transparent;
+  border: none;
+  color: #3a3026;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.retrieval-graph-header:hover {
+  background: #f3ece0;
+}
+
+.retrieval-graph-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.retrieval-graph-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: #efe7da;
+  color: #6b5e50;
+  flex: none;
+}
+
+.retrieval-graph-status.mode-searching {
+  background: #fcebd4;
+  color: #9e530e;
+}
+
+.retrieval-graph-status.mode-active {
+  background: #e4f0e8;
+  color: #255a41;
+}
+
+.retrieval-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c8741e;
+  animation: rg-pulse 1.2s ease-in-out infinite;
+}
+
+.retrieval-graph-body {
+  padding: 0 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.retrieval-graph-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  background: #fffdf9;
+  border: 1px solid #ede4d6;
+}
+
+.rg-edge {
+  stroke: #d2c4b1;
+  stroke-width: 1.4;
+  transition: opacity 0.2s ease;
+}
+
+.rg-edge.kind-memory,
+.rg-edge.kind-trip {
+  stroke: #c8741e;
+}
+
+.rg-edge.kind-wiki {
+  stroke: #3c735a;
+}
+
+.rg-edge.kind-new {
+  stroke: #297450;
+}
+
+.rg-edge.dashed {
+  stroke-dasharray: 4 3;
+}
+
+.rg-edge.animated {
+  stroke-dasharray: 5 3;
+  animation: rg-dash 1.2s linear infinite;
+}
+
+.rg-node {
+  transition: opacity 0.2s ease;
+}
+
+.rg-node.clickable {
+  cursor: pointer;
+}
+
+.rg-pill {
+  fill: #fffdfa;
+  stroke: #d7cab7;
+  stroke-width: 1.2;
+}
+
+.rg-node.kind-memory .rg-pill {
+  fill: #fff7ec;
+  stroke: #d99b52;
+}
+
+.rg-node.kind-wiki .rg-pill {
+  fill: #eff7f2;
+  stroke: #6ca188;
+}
+
+.rg-node.kind-trip .rg-pill {
+  fill: #fbf2eb;
+  stroke: #c47a52;
+}
+
+.rg-node.kind-new .rg-pill {
+  fill: #ebf7ef;
+  stroke: #3e8c66;
+  stroke-dasharray: 3 2;
+}
+
+.rg-center-pill {
+  fill: #1f1b16;
+  stroke: #1f1b16;
+}
+
+.rg-node.kind-space .rg-center-pill {
+  fill: #4f4337;
+  stroke: #4f4337;
+}
+
+.rg-center-halo {
+  fill: rgba(200, 116, 30, 0.16);
+  animation: rg-pulse 1.4s ease-in-out infinite;
+}
+
+.rg-label {
+  font-size: 8.8px;
+  font-weight: 550;
+  fill: #2f261d;
+  pointer-events: none;
+  user-select: none;
+}
+
+.rg-center-label {
+  fill: #fffdf8;
+  font-weight: 600;
+}
+
+.retrieval-graph-hint {
+  font-size: 10.5px;
+  color: #8c7f72;
+  text-align: center;
+}
+
+.retrieval-graph-empty {
+  margin: 4px 2px 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #7c6f63;
+}
+
+@keyframes rg-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes rg-dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retrieval-pulse-dot,
+  .rg-edge.animated,
+  .rg-center-halo {
+    animation: none;
+  }
+}

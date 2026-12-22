@@ -17,6 +17,7 @@ import { native, win, openSurface } from "../shared/desktop";
 import { Composer } from "../chat/Composer";
 import type { Reference } from "@agent-runtime/context/references";
 import { TurnPanel } from "../chat/TurnPanel";
+import { RetrievalGraph } from "../chat/RetrievalGraph";
 import { Review } from "../memory/Review";
 import { RecallStrip } from "../memory/RecallStrip";
 import { spaceLabel, tripId } from "@agent-runtime/memory/memory";
@@ -126,6 +127,29 @@ export function MainWindow({
   const { profile, run } = useModel();
   const memoryNotice = useMemoryNotice((s) => s.items);
   const clearMemoryNotice = useMemoryNotice((s) => s.clear);
+  async function resolveInlineNotice(
+    items: (typeof memoryNotice)[number][],
+    action: "confirm" | "reject",
+  ) {
+    if (!items.length || !native) return;
+    try {
+      for (const item of items) {
+        await mutate(action, {
+          scope_id: item.scopeId,
+          memory_id: item.id,
+          expected_version: item.version,
+        });
+      }
+      const remaining = useMemoryNotice
+        .getState()
+        .items.filter((x) => !items.some((i) => i.id === x.id));
+      useMemoryNotice.getState().set(remaining);
+    } catch {
+      setCaptureNotice({ error: "claimProblem" });
+    } finally {
+      await syncMemory(true).catch(() => {});
+    }
+  }
   async function undoMemoryNotice(
     items: Pick<
       (typeof memoryNotice)[number],
@@ -384,6 +408,37 @@ export function MainWindow({
         inspect={inspect}
         openPending={() => openMemory("pending")}
         resume={resume}
+        retrievalGraph={
+          !library && !memory ? (
+            <RetrievalGraph
+              searching={!!pending}
+              pendingQuestion={pending?.question}
+              pendingRefs={pending?.references}
+              activeTurn={
+                point && point.chat === selected
+                  ? active.turns[point.step]
+                  : active.turns.at(-1)
+              }
+              recentMemories={memories}
+              newItems={memoryNotice}
+              spaceName={space ? spaceLabel(space, t) : t("personalSpace")}
+              onSelectMemory={(id) => openMemory(id)}
+              onInspectTurn={
+                active.turns.length > 0
+                  ? () => {
+                      const step = active.turns.length - 1;
+                      const turn = active.turns[step];
+                      setPoint({
+                        chat: selected,
+                        step,
+                        created: turn.created ?? 0,
+                      });
+                    }
+                  : undefined
+              }
+            />
+          ) : undefined
+        }
         settings={settings()}
         showLibrary={() => {
           setSidebar(false);
@@ -729,6 +784,12 @@ export function MainWindow({
                       openMemory(id);
                     }}
                     onUndo={(items) => void undoMemoryNotice(items)}
+                    onConfirm={(items) =>
+                      void resolveInlineNotice(items, "confirm")
+                    }
+                    onReject={(items) =>
+                      void resolveInlineNotice(items, "reject")
+                    }
                     onDismiss={clearMemoryNotice}
                   />
                   {composer}

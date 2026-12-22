@@ -40,6 +40,8 @@ pub struct ExtractedMemory {
     pub title: String,
     pub body: String,
     pub version: i64,
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -361,13 +363,20 @@ fn persist_candidates(
                     context_origins: context.to_vec(),
                 },
             ) {
-                Ok(stored) if stored.outcome == "created" && !stored.replayed && !stored.memory_id.is_empty() => {
+                Ok(stored)
+                    if matches!(
+                        stored.outcome.as_str(),
+                        "created" | "pending_review" | "pending_conflict"
+                    ) && !stored.replayed
+                        && !stored.memory_id.is_empty() =>
+                {
                     created.push(ExtractedMemory {
                         id: stored.memory_id,
                         kind: stored.memory_kind,
                         title: cand.title.clone(),
                         body: cand.body.clone(),
                         version: 1,
+                        pending: stored.outcome != "created",
                     });
                 }
                 Ok(_) => {}
@@ -393,7 +402,12 @@ fn persist_candidates(
             }
         }
         match execute(db, &req) {
-            Ok(res) if res["outcome"] == "created" && res["replayed"] != true => {
+            Ok(res)
+                if matches!(
+                    res["outcome"].as_str(),
+                    Some("created" | "pending_review" | "pending_conflict")
+                ) && res["replayed"] != true =>
+            {
                 if let Some(id) = res["memory_id"].as_str() {
                     created.push(ExtractedMemory {
                         id: id.to_owned(),
@@ -401,6 +415,7 @@ fn persist_candidates(
                         title: cand.title.clone(),
                         body: cand.body.clone(),
                         version: 1,
+                        pending: res["outcome"] != "created",
                     });
                 }
             }
