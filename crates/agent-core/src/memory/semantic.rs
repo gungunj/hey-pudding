@@ -306,6 +306,62 @@ fn load_entity(db: &Connection, id: &str) -> R<EntityRecord> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewMention {
+    pub scope_id: String,
+    pub source_kind: String,
+    pub source_id: String,
+    pub surface: String,
+    pub entity_id: Option<String>,
+    pub binding_origin: String,
+}
+
+/// Records a surface mention linking a source (`memory`, `wiki`, `material`, or `turn`)
+/// to an optional resolved entity within `scope_id`.
+pub fn record_mention(db: &Connection, input: &NewMention) -> R<String> {
+    let surface = input.surface.trim();
+    if surface.is_empty()
+        || surface.len() > 256
+        || input.source_id.trim().is_empty()
+        || !matches!(
+            input.source_kind.as_str(),
+            "memory" | "wiki" | "material" | "turn"
+        )
+        || !matches!(
+            input.binding_origin.as_str(),
+            "explicit" | "user" | "inferred"
+        )
+    {
+        return Err(invalid());
+    }
+    if let Some(ref eid) = input.entity_id {
+        let valid: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM entities WHERE id=?1 AND scope_id=?2 AND status='active')",
+            params![eid, input.scope_id],
+            |r| r.get(0),
+        )?;
+        if !valid {
+            return Err(err("unavailable"));
+        }
+    }
+    let id = format!("mnt_{}", uid(db)?);
+    db.execute(
+        "INSERT INTO semantic_mentions(id,scope_id,source_kind,source_id,surface,entity_id,binding_origin,created_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![
+            id,
+            input.scope_id,
+            input.source_kind,
+            input.source_id,
+            surface,
+            input.entity_id,
+            input.binding_origin,
+            now(),
+        ],
+    )?;
+    Ok(id)
+}
+
 /// Resolves entities matching `surface` by canonical name or alias within `scope_id`,
 /// keeping distinct `EntityKind` candidates separate (no forced merging).
 pub fn resolve_entities(
@@ -484,40 +540,56 @@ pub fn record_derivation(db: &Connection, input: &NewDerivation) -> R<String> {
 }
 
 /// Resolves deduplicated root evidence sources for an artifact by traversing
-/// active `derivations` to leaf sources via `WITH RECURSIVE`.
+/// active `derivations` to leaf sources via `WITH RECURSIVE`, matching `artifact_version`
+/// at every hop so multi-version artifacts never bleed evidence across versions.
 /// Ensures `Material -> Auto Wiki -> Chat Answer` counts as strictly 1 root source.
 pub fn root_evidence_sources(
     db: &Connection,
     scope_id: &str,
     artifact_kind: &str,
     artifact_id: &str,
+    artifact_version: Option<&str>,
 ) -> R<Vec<RootSource>> {
     let mut stmt = db.prepare(
         "WITH RECURSIVE lineage(kind, id, version, depth) AS (
              SELECT source_kind, source_id, source_version, 1
              FROM derivations
-             WHERE scope_id = ?1 AND artifact_kind = ?2 AND artifact_id = ?3 AND status = 'active'
+             WHERE scope_id = ?1
+               AND artifact_kind = ?2
+               AND artifact_id = ?3
+               AND (?4 IS NULL OR artifact_version = ?4)
+               AND status = 'active'
              UNION ALL
              SELECT d.source_kind, d.source_id, d.source_version, l.depth + 1
              FROM derivations d
-             JOIN lineage l ON d.artifact_kind = l.kind AND d.artifact_id = l.id
+             JOIN lineage l
+               ON d.artifact_kind = l.kind
+              AND d.artifact_id = l.id
+              AND d.artifact_version = l.version
              WHERE d.scope_id = ?1 AND d.status = 'active' AND l.depth < 32
          )
          SELECT DISTINCT l.kind, l.id, l.version
          FROM lineage l
          WHERE NOT EXISTS(
              SELECT 1 FROM derivations d
-             WHERE d.scope_id = ?1 AND d.artifact_kind = l.kind AND d.artifact_id = l.id AND d.status = 'active'
+             WHERE d.scope_id = ?1
+               AND d.artifact_kind = l.kind
+               AND d.artifact_id = l.id
+               AND d.artifact_version = l.version
+               AND d.status = 'active'
          )
          ORDER BY l.kind ASC, l.id ASC, l.version ASC",
     )?;
-    let rows = stmt.query_map(params![scope_id, artifact_kind, artifact_id], |r| {
-        Ok(RootSource {
-            kind: r.get(0)?,
-            id: r.get(1)?,
-            version: r.get(2)?,
-        })
-    })?;
+    let rows = stmt.query_map(
+        params![scope_id, artifact_kind, artifact_id, artifact_version],
+        |r| {
+            Ok(RootSource {
+                kind: r.get(0)?,
+                id: r.get(1)?,
+                version: r.get(2)?,
+            })
+        },
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -686,10 +758,51 @@ mod tests {
         .unwrap();
 
         // Both paths collapse to strictly 1 root source.
-        let roots = root_evidence_sources(&db, "personal", "turn", "1:2").unwrap();
+        let roots = root_evidence_sources(&db, "personal", "turn", "1:2", Some("1")).unwrap();
         assert_eq!(roots.len(), 1);
         assert_eq!(roots[0].kind, "material");
         assert_eq!(roots[0].id, "mat-manual");
+
+        // Multi-version isolation: Wiki v2 derived from mat-v2 must not leak into an answer
+        // derived solely from Wiki v1.
+        record_derivation(
+            &db,
+            &NewDerivation {
+                scope_id: "personal".into(),
+                artifact_kind: "wiki".into(),
+                artifact_id: "wiki:a1".into(),
+                artifact_version: "2".into(),
+                source_kind: "material".into(),
+                source_id: "mat-v2".into(),
+                source_version: "rev1".into(),
+                method: "auto_wiki".into(),
+                role: "primary".into(),
+            },
+        )
+        .unwrap();
+        record_derivation(
+            &db,
+            &NewDerivation {
+                scope_id: "personal".into(),
+                artifact_kind: "turn".into(),
+                artifact_id: "1:3".into(),
+                artifact_version: "1".into(),
+                source_kind: "wiki".into(),
+                source_id: "wiki:a1".into(),
+                source_version: "1".into(),
+                method: "chat_answer".into(),
+                role: "primary".into(),
+            },
+        )
+        .unwrap();
+        let v1_roots = root_evidence_sources(&db, "personal", "turn", "1:3", Some("1")).unwrap();
+        assert_eq!(v1_roots.len(), 1);
+        assert_eq!(v1_roots[0].id, "mat-manual");
+
+        let v2_wiki_roots =
+            root_evidence_sources(&db, "personal", "wiki", "wiki:a1", Some("2")).unwrap();
+        assert_eq!(v2_wiki_roots.len(), 1);
+        assert_eq!(v2_wiki_roots[0].id, "mat-v2");
 
         // Attempting a cycle (mat-manual <- turn 1:2) is rejected.
         let cycle = record_derivation(

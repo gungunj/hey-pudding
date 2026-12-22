@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 const DEFAULT_LIMIT: usize = 10;
 const MAX_LIMIT: usize = 50;
@@ -17,7 +18,7 @@ const EXCERPT_CHARS: usize = 320;
 const MAX_TURN_SCAN: i64 = 1000;
 const MAX_SHORT_CHUNK_SCAN: usize = 2000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
     Memory,
@@ -1132,8 +1133,8 @@ pub struct EntityCandidate {
     pub source_ref: EvidenceSourceRef,
 }
 
-/// Queries surface-matching candidates across Memory and personal Wiki, preserving
-/// ambiguity as parallel candidates rather than forcibly merging them.
+/// Queries surface-matching candidates across semantic entities (via aliases & mentions),
+/// Memory, and personal Wiki, preserving ambiguity as parallel candidates rather than forcibly merging them.
 pub fn resolve_entity_candidates(
     db: &Connection,
     scope_id: &str,
@@ -1144,34 +1145,226 @@ pub fn resolve_entity_candidates(
     if q.is_empty() || limit == 0 {
         return Err(invalid());
     }
-    let res = lookup(
-        db,
-        &EvidenceQuery {
-            scope_id: scope_id.to_owned(),
-            query: q.to_owned(),
-            sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
-            limit: Some(limit.min(MAX_LIMIT)),
-            max_bytes: Some(DEFAULT_MAX_BYTES),
-            include_personal_preferences: false,
-        },
-    )?;
-    Ok(res
-        .hits
-        .into_iter()
-        .map(|h| EntityCandidate {
-            surface: q.to_owned(),
-            label: h.title,
-            kind: h.kind,
-            source_ref: h.span.source_ref,
-        })
-        .collect())
+    let cap = limit.min(MAX_LIMIT);
+    let mut out = Vec::new();
+    let mut seen: BTreeSet<(EvidenceKind, String)> = BTreeSet::new();
+
+    // 1. Semantic entity + alias resolution via Phase 3 tables, preserving distinct EntityKind values.
+    if let Ok(entities) = crate::memory::semantic::resolve_entities(db, scope_id, q, cap) {
+        for ent in entities {
+            if out.len() >= cap {
+                break;
+            }
+            let mut stmt = db.prepare(
+                "SELECT source_kind, source_id
+                 FROM semantic_mentions
+                 WHERE scope_id = ?1 AND entity_id = ?2 AND source_kind IN ('memory', 'wiki')
+                 ORDER BY created_at DESC, id ASC",
+            )?;
+            let mentions: Vec<(String, String)> = stmt
+                .query_map(params![scope_id, ent.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (src_kind, src_id) in mentions {
+                if out.len() >= cap {
+                    break;
+                }
+                let span = resolve_semantic_target_span(db, scope_id, &src_kind, &src_id)?;
+                if let Some(span) = span {
+                    let key = (span.source_ref.kind, span.source_ref.native_key.clone());
+                    if seen.insert(key) {
+                        out.push(EntityCandidate {
+                            surface: q.to_owned(),
+                            label: format!("{} [{}]", ent.canonical_name, ent.kind.as_str()),
+                            kind: span.source_ref.kind,
+                            source_ref: span.source_ref,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fall back / supplement with direct Memory + Wiki evidence lookup.
+    if out.len() < cap {
+        let res = lookup(
+            db,
+            &EvidenceQuery {
+                scope_id: scope_id.to_owned(),
+                query: q.to_owned(),
+                sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
+                limit: Some(cap),
+                max_bytes: Some(DEFAULT_MAX_BYTES),
+                include_personal_preferences: false,
+            },
+        )?;
+        for h in res.hits {
+            if out.len() >= cap {
+                break;
+            }
+            let key = (h.kind, h.span.source_ref.native_key.clone());
+            if seen.insert(key) {
+                out.push(EntityCandidate {
+                    surface: q.to_owned(),
+                    label: h.title,
+                    kind: h.kind,
+                    source_ref: h.span.source_ref,
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+fn resolve_wiki_title_for_target(db: &Connection, dst_id: &str) -> R<String> {
+    let mapped: Option<String> = db
+        .query_row(
+            "SELECT title FROM wiki_pages WHERE page_id = ?1",
+            [dst_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(mapped.unwrap_or_else(|| dst_id.to_owned()))
+}
+
+fn resolve_semantic_target_span(
+    db: &Connection,
+    scope_id: &str,
+    dst_kind: &str,
+    dst_id: &str,
+) -> R<Option<EvidenceSpan>> {
+    match dst_kind {
+        "memory" => {
+            let Ok(rec) = query::record(db, scope_id, dst_id) else {
+                return Ok(None);
+            };
+            if rec["status"] != "active" {
+                return Ok(None);
+            }
+            let body = rec["body"].as_str().unwrap_or("");
+            let src_ref = EvidenceSourceRef {
+                kind: EvidenceKind::Memory,
+                scope_id: scope_id.to_owned(),
+                native_key: dst_id.to_owned(),
+                revision: rec["version"].as_i64().unwrap_or(1).to_string(),
+                content_digest: sha256_hex(body),
+            };
+            if !verify_source_ref(db, scope_id, &src_ref)? {
+                return Ok(None);
+            }
+            Ok(Some(EvidenceSpan {
+                source_ref: src_ref,
+                locator: EvidenceLocator {
+                    role: None,
+                    page: None,
+                    start: Some(0),
+                    end: Some(body.chars().count()),
+                },
+                role: EvidenceRole::Context,
+                excerpt: body.to_owned(),
+            }))
+        }
+        "material" => {
+            let chunk: Option<(String, String, String)> = db
+                .query_row(
+                    "SELECT s.revision, c.text, c.locator FROM source_chunks c
+                     JOIN memory_sources s ON s.id = c.source_id
+                     WHERE s.scope_id = ?1 AND s.kind = 'material'
+                       AND s.native_key = ?2 AND s.state = 'active'
+                     ORDER BY c.ordinal ASC LIMIT 1",
+                    params![scope_id, dst_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((revision, text, loc_raw)) = chunk else {
+                return Ok(None);
+            };
+            let mat_ref = EvidenceSourceRef {
+                kind: EvidenceKind::Material,
+                scope_id: scope_id.to_owned(),
+                native_key: dst_id.to_owned(),
+                revision,
+                content_digest: sha256_hex(&text),
+            };
+            if !verify_source_ref(db, scope_id, &mat_ref)? {
+                return Ok(None);
+            }
+            let loc = decode(loc_raw)?;
+            Ok(Some(EvidenceSpan {
+                source_ref: mat_ref,
+                locator: EvidenceLocator {
+                    role: None,
+                    page: loc["page"].as_i64(),
+                    start: loc["start"].as_u64().map(|v| v as usize),
+                    end: loc["end"].as_u64().map(|v| v as usize),
+                },
+                role: EvidenceRole::Context,
+                excerpt: text,
+            }))
+        }
+        "wiki" => {
+            if scope_id != "personal" {
+                return Ok(None);
+            }
+            let title = resolve_wiki_title_for_target(db, dst_id)?;
+            let rev: Option<(i64, String)> = db
+                .query_row(
+                    "SELECT version, body FROM wiki_revisions
+                     WHERE page = ?1 ORDER BY version DESC LIMIT 1",
+                    [&title],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((version, body)) = rev else {
+                return Ok(None);
+            };
+            let wiki_ref = EvidenceSourceRef {
+                kind: EvidenceKind::Wiki,
+                scope_id: "personal".to_owned(),
+                native_key: title,
+                revision: version.to_string(),
+                content_digest: sha256_hex(&body),
+            };
+            if !verify_source_ref(db, scope_id, &wiki_ref)? {
+                return Ok(None);
+            }
+            Ok(Some(EvidenceSpan {
+                source_ref: wiki_ref,
+                locator: EvidenceLocator {
+                    role: None,
+                    page: None,
+                    start: Some(0),
+                    end: Some(body.chars().count()),
+                },
+                role: EvidenceRole::Context,
+                excerpt: body,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelationKind {
     EvidencedBy,
     Supersedes,
+    LinksTo,
+    RelatesTo,
+    DependsOn,
+    ConflictsWith,
+}
+
+impl From<crate::memory::semantic::EdgeRelation> for RelationKind {
+    fn from(rel: crate::memory::semantic::EdgeRelation) -> Self {
+        match rel {
+            crate::memory::semantic::EdgeRelation::EvidencedBy => Self::EvidencedBy,
+            crate::memory::semantic::EdgeRelation::LinksTo => Self::LinksTo,
+            crate::memory::semantic::EdgeRelation::RelatesTo => Self::RelatesTo,
+            crate::memory::semantic::EdgeRelation::DependsOn => Self::DependsOn,
+            crate::memory::semantic::EdgeRelation::Supersedes => Self::Supersedes,
+            crate::memory::semantic::EdgeRelation::ConflictsWith => Self::ConflictsWith,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1299,6 +1492,74 @@ pub fn follow_relations(
                                 role: EvidenceRole::Context,
                                 excerpt: body.to_owned(),
                             },
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // 3. Confirmed / deterministic 1-hop knowledge_edges (never auto-include suggested edges).
+    if steps.len() < limit {
+        let mut seen: BTreeSet<(RelationKind, EvidenceKind, String)> = steps
+            .iter()
+            .map(|s| {
+                (
+                    s.relation,
+                    s.target.source_ref.kind,
+                    s.target.source_ref.native_key.clone(),
+                )
+            })
+            .collect();
+        let src_keys: Vec<(&str, String)> = match src.kind {
+            EvidenceKind::Memory => vec![("memory", src.native_key.clone())],
+            EvidenceKind::Material => vec![("material", src.native_key.clone())],
+            EvidenceKind::Wiki => {
+                let mut keys = vec![("wiki", src.native_key.clone())];
+                if let Ok(Some(page_id)) = db
+                    .query_row(
+                        "SELECT page_id FROM wiki_pages WHERE scope_id = ?1 AND lower(title) = lower(?2)",
+                        params![src.scope_id, src.native_key],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                {
+                    if page_id != src.native_key {
+                        keys.push(("wiki", page_id));
+                    }
+                }
+                keys
+            }
+            EvidenceKind::Turn => Vec::new(),
+        };
+        for (src_kind, src_id) in src_keys {
+            if steps.len() >= limit {
+                break;
+            }
+            let edges = crate::memory::semantic::expand_edges_1hop(
+                db,
+                &src.scope_id,
+                src_kind,
+                &src_id,
+                false,
+                limit,
+            )?;
+            for edge in edges {
+                if steps.len() >= limit {
+                    break;
+                }
+                let relation = RelationKind::from(edge.relation);
+                if let Some(span) =
+                    resolve_semantic_target_span(db, scope_id, &edge.dst_kind, &edge.dst_id)?
+                {
+                    let key = (
+                        relation,
+                        span.source_ref.kind,
+                        span.source_ref.native_key.clone(),
+                    );
+                    if seen.insert(key) {
+                        steps.push(RelationStep {
+                            relation,
+                            target: span,
                         });
                     }
                 }
@@ -1874,5 +2135,252 @@ mod tests {
         .unwrap();
         assert_eq!(res.hits.len(), 2);
         assert!(res.truncated);
+    }
+
+    #[test]
+    fn resolve_entity_candidates_uses_semantic_aliases_without_merging_kinds() {
+        use crate::memory::semantic::{record_mention, upsert_entity, EntityKind, NewMention};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(dir.path()).unwrap();
+
+        let model_mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "sem-ent-model",
+                "kind": "decision",
+                "title": "Printer Spec",
+                "body": "Bambu Lab desktop printer supports 0.4mm hardened nozzle"
+            }),
+        )
+        .unwrap();
+        let model_mem_id = model_mem["memory_id"].as_str().unwrap().to_owned();
+
+        let inst_mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "sem-ent-inst",
+                "kind": "event",
+                "title": "Study Room Unit",
+                "body": "Study room unit needs bed leveling before weekend print"
+            }),
+        )
+        .unwrap();
+        let inst_mem_id = inst_mem["memory_id"].as_str().unwrap().to_owned();
+
+        let model_ent = upsert_entity(
+            &db,
+            "personal",
+            EntityKind::ProductModel,
+            "Bambu A1",
+            "Product line",
+            &["A1"],
+        )
+        .unwrap();
+        let inst_ent = upsert_entity(
+            &db,
+            "personal",
+            EntityKind::PersonalInstance,
+            "Study Room A1",
+            "Personal device",
+            &["A1"],
+        )
+        .unwrap();
+
+        record_mention(
+            &db,
+            &NewMention {
+                scope_id: "personal".into(),
+                source_kind: "memory".into(),
+                source_id: model_mem_id.clone(),
+                surface: "A1".into(),
+                entity_id: Some(model_ent.id),
+                binding_origin: "explicit".into(),
+            },
+        )
+        .unwrap();
+        record_mention(
+            &db,
+            &NewMention {
+                scope_id: "personal".into(),
+                source_kind: "memory".into(),
+                source_id: inst_mem_id.clone(),
+                surface: "A1".into(),
+                entity_id: Some(inst_ent.id),
+                binding_origin: "user".into(),
+            },
+        )
+        .unwrap();
+
+        // Neither memory body contains "A1", yet alias resolution finds both separately.
+        let candidates = resolve_entity_candidates(&db, "personal", "A1", 10).unwrap();
+        assert_eq!(candidates.len(), 2);
+        let labels: Vec<&str> = candidates.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"Bambu A1 [product_model]"));
+        assert!(labels.contains(&"Study Room A1 [personal_instance]"));
+
+        // Forgetting the personal instance memory removes it immediately from entity resolution.
+        execute(
+            &mut db,
+            &json!({
+                "action": "forget",
+                "scope_id": "personal",
+                "op_id": "sem-ent-forget",
+                "memory_id": inst_mem_id,
+                "expected_version": 1
+            }),
+        )
+        .unwrap();
+        let after = resolve_entity_candidates(&db, "personal", "A1", 10).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].source_ref.native_key, model_mem_id);
+    }
+
+    #[test]
+    fn follow_relations_expands_confirmed_knowledge_edges_and_skips_suggested() {
+        use crate::memory::semantic::{
+            ensure_wiki_page_id, rename_wiki_page, upsert_edge, EdgeOrigin, EdgeRelation, NewEdge,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(dir.path()).unwrap();
+
+        let src_mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "edge-src",
+                "kind": "decision",
+                "title": "Atlas Local DB",
+                "body": "Use SQLite for Atlas local storage"
+            }),
+        )
+        .unwrap();
+        let src_id = src_mem["memory_id"].as_str().unwrap().to_owned();
+
+        let dep_mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "edge-dep",
+                "kind": "decision",
+                "title": "WAL Mode",
+                "body": "Enable WAL mode for concurrent reads"
+            }),
+        )
+        .unwrap();
+        let dep_id = dep_mem["memory_id"].as_str().unwrap().to_owned();
+
+        let suggested_mem = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "edge-sug",
+                "kind": "decision",
+                "title": "Unconfirmed Link",
+                "body": "Maybe add Redis later"
+            }),
+        )
+        .unwrap();
+        let sug_id = suggested_mem["memory_id"].as_str().unwrap().to_owned();
+
+        // Seed a Wiki page, bind edge via stable page_id, then rename the page.
+        let page_id = ensure_wiki_page_id(&db, "Atlas Storage").unwrap();
+        rename_wiki_page(&db, &page_id, "Atlas Architecture").unwrap();
+        db.execute(
+            "INSERT INTO wiki_revisions(page,version,body)
+             VALUES('Atlas Architecture',1,'SQLite + FTS5 local architecture')",
+            [],
+        )
+        .unwrap();
+
+        upsert_edge(
+            &db,
+            &NewEdge {
+                scope_id: "personal".into(),
+                src_kind: "memory".into(),
+                src_id: src_id.clone(),
+                dst_kind: "memory".into(),
+                dst_id: dep_id.clone(),
+                relation: EdgeRelation::DependsOn,
+                origin: EdgeOrigin::Deterministic,
+                evidence_id: None,
+            },
+        )
+        .unwrap();
+        upsert_edge(
+            &db,
+            &NewEdge {
+                scope_id: "personal".into(),
+                src_kind: "memory".into(),
+                src_id: src_id.clone(),
+                dst_kind: "wiki".into(),
+                dst_id: page_id,
+                relation: EdgeRelation::LinksTo,
+                origin: EdgeOrigin::User,
+                evidence_id: None,
+            },
+        )
+        .unwrap();
+        upsert_edge(
+            &db,
+            &NewEdge {
+                scope_id: "personal".into(),
+                src_kind: "memory".into(),
+                src_id: src_id.clone(),
+                dst_kind: "memory".into(),
+                dst_id: sug_id.clone(),
+                relation: EdgeRelation::RelatesTo,
+                origin: EdgeOrigin::Suggested,
+                evidence_id: None,
+            },
+        )
+        .unwrap();
+
+        let src_ref = EvidenceSourceRef {
+            kind: EvidenceKind::Memory,
+            scope_id: "personal".into(),
+            native_key: src_id.clone(),
+            revision: "1".into(),
+            content_digest: sha256_hex("Use SQLite for Atlas local storage"),
+        };
+
+        let steps = follow_relations(&db, "personal", &src_ref, 10).unwrap();
+        assert_eq!(steps.len(), 2);
+        assert!(steps
+            .iter()
+            .any(|s| s.relation == RelationKind::DependsOn && s.target.source_ref.native_key == dep_id));
+        assert!(steps.iter().any(|s| {
+            s.relation == RelationKind::LinksTo
+                && s.target.source_ref.kind == EvidenceKind::Wiki
+                && s.target.source_ref.native_key == "Atlas Architecture"
+        }));
+        // Suggested edge is excluded.
+        assert!(!steps
+            .iter()
+            .any(|s| s.target.source_ref.native_key == sug_id));
+
+        // Forgetting the dependency memory removes the edge in the same transaction.
+        execute(
+            &mut db,
+            &json!({
+                "action": "forget",
+                "scope_id": "personal",
+                "op_id": "edge-dep-forget",
+                "memory_id": dep_id,
+                "expected_version": 1
+            }),
+        )
+        .unwrap();
+        let after = follow_relations(&db, "personal", &src_ref, 10).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].target.source_ref.kind, EvidenceKind::Wiki);
     }
 }

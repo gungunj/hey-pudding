@@ -88,7 +88,7 @@ CREATE TABLE derivations(
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','invalidated')),
     created_at INTEGER NOT NULL DEFAULT(unixepoch())
 );
-CREATE INDEX idx_derivations_artifact ON derivations(scope_id,artifact_kind,artifact_id,status);
+CREATE INDEX idx_derivations_artifact ON derivations(scope_id,artifact_kind,artifact_id,artifact_version,status);
 CREATE INDEX idx_derivations_source ON derivations(scope_id,source_kind,source_id,status);
 
 -- Same-transaction cascade cleanup on memory forget and material deletion.
