@@ -5,8 +5,8 @@
 //! trial budgets, stop conditions, and deterministic Step-1 fallback.
 use crate::BoxFuture;
 use agent_core::memory::evidence::{
-    self, EntityCandidate, EvidenceHit, EvidenceKind, EvidenceQuery, EvidenceSourceRef,
-    EvidenceSpan, RelationStep, TimelineEntry,
+    self, EntityCandidate, EvidenceHit, EvidenceKind, EvidenceLocator, EvidenceQuery,
+    EvidenceSourceRef, EvidenceSpan, RelationKind, RelationStep, TimelineEntry,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -111,7 +111,11 @@ impl RetrievalOp {
                 format!("expand_turn:{}:{}", handle.trim(), (*radius).min(3))
             }
             Self::ResolveEntity { surface, limit } => {
-                format!("resolve_entity:{}:{:?}", surface.trim().to_lowercase(), limit)
+                format!(
+                    "resolve_entity:{}:{:?}",
+                    surface.trim().to_lowercase(),
+                    limit
+                )
             }
             Self::Follow { handle, limit } => format!("follow:{}:{:?}", handle.trim(), limit),
             Self::Timeline { handle, limit } => format!("timeline:{}:{:?}", handle.trim(), limit),
@@ -186,12 +190,46 @@ pub enum PlannerDecision {
     Stop,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlannerEvidence {
+    pub handle: String,
+    pub kind: EvidenceKind,
+    pub locator: EvidenceLocator,
+    pub excerpt: String,
+}
+
+/// Operation context references the evidence list instead of copying its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PlannerObservation {
+    Read {
+        handle: String,
+    },
+    TurnWindow {
+        center: String,
+        handles: Vec<String>,
+    },
+    Entities {
+        candidates: Vec<(String, String)>,
+    },
+    Relations {
+        from: String,
+        targets: Vec<(String, RelationKind)>,
+    },
+    Timeline {
+        handle: String,
+        entries: Vec<TimelineEntry>,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub struct PlannerSnapshot {
     pub query: String,
     pub scope_id: String,
-    pub handles: Vec<(String, EvidenceSourceRef)>,
-    pub excerpts: Vec<(String, String)>,
+    pub handles: Vec<(String, EvidenceKind)>,
+    pub evidence: Vec<PlannerEvidence>,
+    pub observations: Vec<PlannerObservation>,
+    pub remaining_bytes: usize,
     pub remaining_reads: usize,
     pub remaining_hops: usize,
 }
@@ -309,11 +347,16 @@ pub struct RetrievalSession {
     pub read_ops: usize,
     pub hops_used: usize,
     pub planner_bytes: usize,
+    observations: Vec<PlannerObservation>,
     no_progress_streak: usize,
 }
 
 impl RetrievalSession {
-    pub fn new(scope_id: impl Into<String>, budget: RetrievalBudget, cancel: CancellationToken) -> Self {
+    pub fn new(
+        scope_id: impl Into<String>,
+        budget: RetrievalBudget,
+        cancel: CancellationToken,
+    ) -> Self {
         Self {
             scope_id: scope_id.into(),
             budget,
@@ -330,6 +373,7 @@ impl RetrievalSession {
             read_ops: 0,
             hops_used: 0,
             planner_bytes: 0,
+            observations: Vec::new(),
             no_progress_streak: 0,
         }
     }
@@ -372,16 +416,31 @@ impl RetrievalSession {
         Ok(())
     }
 
-    fn account_excerpt_bytes(&mut self, text: &str) -> Result<(), StopReason> {
-        self.planner_bytes = self.planner_bytes.saturating_add(text.len());
-        if self.planner_bytes > self.budget.max_planner_bytes {
+    fn observe(&mut self, observation: PlannerObservation) -> bool {
+        if self.observations.contains(&observation) {
+            return false;
+        }
+        self.observations.push(observation);
+        true
+    }
+
+    fn record_span(&mut self, span: &EvidenceSpan) -> Result<bool, StopReason> {
+        if span.excerpt.len() > self.budget.max_planner_bytes {
             return Err(StopReason::BudgetExceeded);
         }
-        Ok(())
+        if self.spans.contains(span) {
+            return Ok(false);
+        }
+        self.spans.push(span.clone());
+        Ok(true)
     }
 
     /// Executes one host-validated read-only operation against `db`.
-    pub fn execute_op(&mut self, db: &Connection, op: &RetrievalOp) -> Result<OpOutcome, StopReason> {
+    pub fn execute_op(
+        &mut self,
+        db: &Connection,
+        op: &RetrievalOp,
+    ) -> Result<OpOutcome, StopReason> {
         self.check_guards()?;
         let key = op.canonical_key();
         if !self.seen_ops.insert(key) {
@@ -414,12 +473,15 @@ impl RetrievalSession {
                     let h = self.issue_handle(hit.span.source_ref.clone());
                     handles.push(h);
                     added_evidence |= self.ledger.record_found(&hit.span.source_ref);
-                    self.account_excerpt_bytes(&hit.span.excerpt)?;
+                    if hit.span.excerpt.len() > self.budget.max_planner_bytes {
+                        return Err(StopReason::BudgetExceeded);
+                    }
                     if let Some(turn_ctx) = &hit.supporting_turn {
                         self.issue_handle(turn_ctx.source_ref.clone());
                         added_evidence |= self.ledger.record_found(&turn_ctx.source_ref);
                     }
                     if !self.hits.contains(hit) {
+                        added_evidence = true;
                         self.hits.push(hit.clone());
                     }
                 }
@@ -438,10 +500,10 @@ impl RetrievalSession {
                     .map_err(|_| StopReason::Revoked)?
                     .ok_or(StopReason::Revoked)?;
                 added_evidence |= self.ledger.record_read(&span.source_ref);
-                self.account_excerpt_bytes(&span.excerpt)?;
-                if !self.spans.contains(&span) {
-                    self.spans.push(span.clone());
-                }
+                added_evidence |= self.record_span(&span)?;
+                self.observe(PlannerObservation::Read {
+                    handle: handle.clone(),
+                });
                 OpOutcome::Span {
                     handle: handle.clone(),
                     span,
@@ -472,11 +534,12 @@ impl RetrievalSession {
                     let h = self.issue_handle(span.source_ref.clone());
                     handles.push(h);
                     added_evidence |= self.ledger.record_read(&span.source_ref);
-                    self.account_excerpt_bytes(&span.excerpt)?;
-                    if !self.spans.contains(span) {
-                        self.spans.push(span.clone());
-                    }
+                    added_evidence |= self.record_span(span)?;
                 }
+                self.observe(PlannerObservation::TurnWindow {
+                    center: handle.clone(),
+                    handles: handles.clone(),
+                });
                 OpOutcome::TurnWindow { handles, spans }
             }
             RetrievalOp::ResolveEntity { surface, limit } => {
@@ -498,6 +561,12 @@ impl RetrievalSession {
                 if distinct_labels.len() > 1 {
                     return Err(StopReason::AmbiguousEntity);
                 }
+                self.observe(PlannerObservation::Entities {
+                    candidates: pairs
+                        .iter()
+                        .map(|(h, c)| (h.clone(), c.label.clone()))
+                        .collect(),
+                });
                 OpOutcome::Entities { candidates: pairs }
             }
             RetrievalOp::Follow { handle, limit } => {
@@ -522,11 +591,18 @@ impl RetrievalSession {
                 for step in steps {
                     let h = self.issue_handle(step.target.source_ref.clone());
                     added_evidence |= self.ledger.record_read(&step.target.source_ref);
-                    self.account_excerpt_bytes(&step.target.excerpt)?;
-                    if !self.spans.contains(&step.target) {
-                        self.spans.push(step.target.clone());
-                    }
+                    added_evidence |= self.record_span(&step.target)?;
                     pairs.push((h, step));
+                }
+                let targets = pairs
+                    .iter()
+                    .map(|(h, step)| (h.clone(), step.relation))
+                    .collect::<Vec<_>>();
+                if !targets.is_empty() {
+                    added_evidence |= self.observe(PlannerObservation::Relations {
+                        from: handle.clone(),
+                        targets,
+                    });
                 }
                 OpOutcome::Relations { steps: pairs }
             }
@@ -551,13 +627,19 @@ impl RetrievalSession {
                     limit.unwrap_or(20),
                 )
                 .map_err(|_| StopReason::Revoked)?;
-                if !entries.is_empty() {
-                    added_evidence = true;
-                    for entry in &entries {
-                        if !self.timelines.contains(entry) {
-                            self.timelines.push(entry.clone());
-                        }
+                let mut new_entries = Vec::new();
+                for entry in &entries {
+                    if !self.timelines.contains(entry) {
+                        self.timelines.push(entry.clone());
+                        new_entries.push(entry.clone());
                     }
+                }
+                if !new_entries.is_empty() {
+                    added_evidence = true;
+                    self.observe(PlannerObservation::Timeline {
+                        handle: handle.clone(),
+                        entries: new_entries,
+                    });
                 }
                 OpOutcome::Timeline { entries }
             }
@@ -574,38 +656,87 @@ impl RetrievalSession {
         Ok(outcome)
     }
 
-    fn planner_snapshot(&self, query: &str) -> PlannerSnapshot {
-        let mut handles: Vec<(String, EvidenceSourceRef)> = self
-            .handles
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+    fn planner_snapshot(
+        &mut self,
+        db: &Connection,
+        query: &str,
+    ) -> Result<PlannerSnapshot, StopReason> {
+        let mut handles = Vec::with_capacity(self.handles.len());
+        for (handle, src) in &self.handles {
+            // An overview may have been withdrawn while the planner was running.
+            if src.kind == EvidenceKind::Wiki
+                && !evidence::verify_source_ref(db, &self.scope_id, src)
+                    .map_err(|_| StopReason::Revoked)?
+            {
+                return Err(StopReason::Revoked);
+            }
+            handles.push((handle.clone(), src.kind));
+        }
         handles.sort_by(|a, b| a.0.cmp(&b.0));
-        let excerpts = self
-            .hits
+
+        let mut evidence: Vec<PlannerEvidence> = Vec::new();
+        for span in self
+            .spans
             .iter()
-            .filter_map(|h| {
-                self.rev_handles
-                    .get(&h.span.source_ref)
-                    .map(|id| (id.clone(), h.span.excerpt.clone()))
-            })
-            .collect();
-        PlannerSnapshot {
+            .chain(self.hits.iter().map(|hit| &hit.span))
+        {
+            let handle = self
+                .rev_handles
+                .get(&span.source_ref)
+                .ok_or(StopReason::Revoked)?;
+            // A full read supersedes its search excerpt. Keep distinct windows.
+            if evidence.iter().any(|item| {
+                item.handle == *handle
+                    && (item.locator == span.locator && item.excerpt == span.excerpt
+                        || item.locator.start == Some(0)
+                            && item.locator.end == Some(item.excerpt.chars().count())
+                            && item.excerpt.contains(&span.excerpt))
+            }) {
+                continue;
+            }
+            evidence.push(PlannerEvidence {
+                handle: handle.clone(),
+                kind: span.source_ref.kind,
+                locator: span.locator.clone(),
+                excerpt: span.excerpt.clone(),
+            });
+        }
+        // Charge the actual evidence payload on every call, including repeated
+        // excerpts, timeline events and the operation-to-handle mapping.
+        let bytes = serde_json::to_vec(&(&handles, &evidence, &self.observations))
+            .map_err(|_| StopReason::BudgetExceeded)?
+            .len();
+        let remaining_bytes = self
+            .budget
+            .max_planner_bytes
+            .checked_sub(self.planner_bytes)
+            .and_then(|left| left.checked_sub(bytes))
+            .ok_or(StopReason::BudgetExceeded)?;
+        self.planner_bytes += bytes;
+        Ok(PlannerSnapshot {
             query: query.to_owned(),
             scope_id: self.scope_id.clone(),
             handles,
-            excerpts,
+            evidence,
+            observations: self.observations.clone(),
+            remaining_bytes,
             remaining_reads: self.budget.max_reads.saturating_sub(self.read_ops),
             remaining_hops: self.budget.max_hops.saturating_sub(self.hops_used),
-        }
+        })
     }
 
     fn into_report(
-        self,
+        mut self,
         stop_reason: StopReason,
         planner_calls: usize,
         planner_fallback: bool,
     ) -> RetrievalReport {
+        // A revoked dependency must not survive in a cached fallback answer.
+        if stop_reason == StopReason::Revoked {
+            self.hits.clear();
+            self.spans.clear();
+            self.timelines.clear();
+        }
         RetrievalReport {
             scope_id: self.scope_id,
             stop_reason,
@@ -661,15 +792,20 @@ pub async fn run_bounded_retrieval(
     // Step 2: Bounded optional local planner loop.
     let mut planner_calls = 0usize;
     let mut planner_fallback = false;
-    let mut stop_reason = StopReason::SufficientEvidence;
+    let mut stop_reason = StopReason::BudgetExceeded;
 
     while planner_calls < budget.max_plans {
         if let Err(reason) = session.check_guards() {
             stop_reason = reason;
             break;
         }
-        planner_calls += 1;
-        let snapshot = session.planner_snapshot(query);
+        let snapshot = match session.planner_snapshot(db, query) {
+            Ok(snapshot) => snapshot,
+            Err(reason) => {
+                stop_reason = reason;
+                break;
+            }
+        };
         let remaining_ms = budget
             .max_active_ms
             .saturating_sub(session.timer.elapsed_ms());
@@ -677,6 +813,7 @@ pub async fn run_bounded_retrieval(
             stop_reason = StopReason::Timeout;
             break;
         }
+        planner_calls += 1;
         let plan_result = tokio::time::timeout(
             Duration::from_millis(remaining_ms),
             planner.plan(&snapshot, cancel.clone()),
@@ -721,10 +858,6 @@ pub async fn run_bounded_retrieval(
                 }
             }
         }
-    }
-
-    if planner_calls >= budget.max_plans && stop_reason == StopReason::SufficientEvidence {
-        stop_reason = StopReason::BudgetExceeded;
     }
 
     session.into_report(stop_reason, planner_calls, planner_fallback)

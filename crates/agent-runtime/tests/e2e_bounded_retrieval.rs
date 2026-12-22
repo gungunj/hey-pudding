@@ -4,8 +4,8 @@ use agent_core::memory::evidence::{content_digest, rebuild_turn_index, EvidenceK
 use agent_core::memory::service::execute;
 use agent_core::storage::open;
 use agent_runtime::retrieval::{
-    run_bounded_retrieval, OpOutcome, PlannerDecision, PlannerSnapshot, RetrievalBudget,
-    RetrievalOp, RetrievalPlanner, RetrievalSession, StopReason,
+    run_bounded_retrieval, OpOutcome, PlannerDecision, PlannerObservation, PlannerSnapshot,
+    RetrievalBudget, RetrievalOp, RetrievalPlanner, RetrievalSession, StopReason,
 };
 use agent_runtime::BoxFuture;
 use rusqlite::{params, Connection};
@@ -41,6 +41,7 @@ fn seed_turn(db: &Connection, chat: i64, scope: &str, step: i64, question: &str,
 struct CountingPlanner {
     calls: Arc<AtomicUsize>,
     fail: bool,
+    snapshots: std::sync::Mutex<Vec<PlannerSnapshot>>,
 }
 
 impl RetrievalPlanner for CountingPlanner {
@@ -50,6 +51,7 @@ impl RetrievalPlanner for CountingPlanner {
         _cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<PlannerDecision, String>> {
         Box::pin(async move {
+            self.snapshots.lock().unwrap().push(snapshot.clone());
             let n = self.calls.fetch_add(1, Ordering::SeqCst);
             if self.fail {
                 return Err("malformed planner json".into());
@@ -59,7 +61,7 @@ impl RetrievalPlanner for CountingPlanner {
                 if let Some((mem_h, _)) = snapshot
                     .handles
                     .iter()
-                    .find(|(_, r)| r.kind == EvidenceKind::Memory)
+                    .find(|(_, kind)| *kind == EvidenceKind::Memory)
                 {
                     ops.push(RetrievalOp::Read {
                         handle: mem_h.clone(),
@@ -76,7 +78,7 @@ impl RetrievalPlanner for CountingPlanner {
                 if let Some((turn_h, _)) = snapshot
                     .handles
                     .iter()
-                    .find(|(_, r)| r.kind == EvidenceKind::Turn)
+                    .find(|(_, kind)| *kind == EvidenceKind::Turn)
                 {
                     ops.push(RetrievalOp::ExpandTurn {
                         handle: turn_h.clone(),
@@ -100,6 +102,7 @@ async fn simple_query_skips_planner_with_zero_extra_calls() {
     let planner = CountingPlanner {
         calls: calls.clone(),
         fail: false,
+        snapshots: Default::default(),
     };
     let report = run_bounded_retrieval(
         &db,
@@ -167,6 +170,7 @@ async fn complex_query_executes_read_expand_follow_timeline_and_skips_no_record(
     let planner = CountingPlanner {
         calls: calls.clone(),
         fail: false,
+        snapshots: Default::default(),
     };
 
     // Complex query triggers planner (Step 2) after Step 1 deterministic search.
@@ -293,6 +297,117 @@ async fn complex_query_executes_read_expand_follow_timeline_and_skips_no_record(
     assert!(!complex_report.planner_fallback);
 }
 
+#[tokio::test]
+async fn second_plan_uses_read_window_relations_and_timeline_with_a_cumulative_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(dir.path()).unwrap();
+    let body = format!("History of Atlas {} final rationale", "a".repeat(330));
+    seed_turn(&db, 1, "personal", 1, "context from adjacent turn", false);
+    seed_turn(&db, 1, "personal", 2, &body, false);
+    seed_turn(&db, 1, "personal", 3, "hidden neighbor", true);
+    execute(&mut db, &json!({
+        "action":"store", "scope_id":"personal","op_id":"snapshot-test",
+        "kind":"decision","title":"History of Atlas","body":body,
+        "origin":{"kind":"turn","native_key":"1:2","revision":sha256_hex(&body),"locator":{"role":"user"}}
+    })).unwrap();
+
+    let make_planner = || CountingPlanner {
+        calls: Arc::new(AtomicUsize::new(0)),
+        fail: false,
+        snapshots: Default::default(),
+    };
+    let planner = make_planner();
+    let report = run_bounded_retrieval(
+        &db,
+        "personal",
+        "History of Atlas",
+        RetrievalBudget::default(),
+        CancellationToken::new(),
+        Some(&planner),
+    )
+    .await;
+    assert_eq!(report.stop_reason, StopReason::SufficientEvidence);
+    assert_eq!(report.planner_calls, 2);
+    {
+        let snapshots = planner.snapshots.lock().unwrap();
+        let (first, second) = (&snapshots[0], &snapshots[1]);
+        assert!(first.observations.is_empty());
+        assert!(!first
+            .evidence
+            .iter()
+            .any(|e| e.excerpt.contains("final rationale")));
+        assert!(second.remaining_bytes < first.remaining_bytes);
+        let payload = |snap: &PlannerSnapshot| {
+            serde_json::to_vec(&(&snap.handles, &snap.evidence, &snap.observations))
+                .unwrap()
+                .len()
+        };
+        assert_eq!(report.planner_bytes, payload(first) + payload(second));
+        assert_eq!(second.remaining_bytes + report.planner_bytes, 8192);
+        let mem = second
+            .evidence
+            .iter()
+            .find(|e| e.kind == EvidenceKind::Memory)
+            .unwrap();
+        assert_eq!(mem.excerpt, body);
+        assert_eq!(
+            second
+                .evidence
+                .iter()
+                .filter(|e| e.handle == mem.handle)
+                .count(),
+            1
+        );
+        assert!(!second
+            .evidence
+            .iter()
+            .any(|e| e.excerpt.contains("hidden neighbor")));
+        let obs = &second.observations;
+        assert!(obs
+            .iter()
+            .any(|o| matches!(o, PlannerObservation::Read { handle } if handle == &mem.handle)));
+        assert!(obs.iter().any(|o| matches!(o,
+            PlannerObservation::Timeline { handle, entries }
+                if handle == &mem.handle && !entries.is_empty()
+        )));
+        let turn = second
+            .evidence
+            .iter()
+            .find(|e| e.kind == EvidenceKind::Turn && e.excerpt.starts_with("History"))
+            .unwrap();
+        assert!(obs.iter().any(|o| matches!(o,
+            PlannerObservation::Relations { from, targets }
+                if from == &mem.handle && targets.iter().any(|(h, _)| h == &turn.handle)
+        )));
+        let adjacent = second
+            .evidence
+            .iter()
+            .find(|e| e.excerpt == "context from adjacent turn")
+            .unwrap();
+        assert!(obs.iter().any(|o| matches!(o,
+            PlannerObservation::TurnWindow { center, handles }
+                if center == &turn.handle && handles.contains(&adjacent.handle)
+        )));
+    }
+    let budget = RetrievalBudget {
+        max_planner_bytes: report.planner_bytes - 1,
+        ..Default::default()
+    };
+    let limited = make_planner();
+    let capped = run_bounded_retrieval(
+        &db,
+        "personal",
+        "History of Atlas",
+        budget,
+        CancellationToken::new(),
+        Some(&limited),
+    )
+    .await;
+    assert_eq!(capped.stop_reason, StopReason::BudgetExceeded);
+    assert_eq!(limited.calls.load(Ordering::SeqCst), 1);
+    assert!(capped.planner_bytes <= budget.max_planner_bytes);
+}
+
 #[test]
 fn duplicate_op_no_progress_revocation_and_cancel_stop_cleanly() {
     let dir = tempfile::tempdir().unwrap();
@@ -370,6 +485,30 @@ fn duplicate_op_no_progress_revocation_and_cancel_stop_cleanly() {
             }
         )
         .unwrap_err(),
+        StopReason::NoProgress
+    );
+
+    // Changing only the limit cannot make the same timeline count as progress.
+    let mut timeline = RetrievalSession::new(
+        "personal",
+        RetrievalBudget::default(),
+        CancellationToken::new(),
+    );
+    let OpOutcome::Hits { handles, .. } = timeline.execute_op(&db, &op).unwrap() else {
+        panic!("expected search hits")
+    };
+    let handle = handles
+        .into_iter()
+        .find(|h| timeline.handle_ref(h).unwrap().kind == EvidenceKind::Memory)
+        .unwrap();
+    let history = |limit| RetrievalOp::Timeline {
+        handle: handle.clone(),
+        limit: Some(limit),
+    };
+    timeline.execute_op(&db, &history(10)).unwrap();
+    timeline.execute_op(&db, &history(11)).unwrap();
+    assert_eq!(
+        timeline.execute_op(&db, &history(12)).unwrap_err(),
         StopReason::NoProgress
     );
 
@@ -451,7 +590,11 @@ async fn planner_error_falls_back_to_step1_and_cloud_planning_requires_configure
     assert_eq!(indexed, 1);
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let failing = CountingPlanner { calls, fail: true };
+    let failing = CountingPlanner {
+        calls,
+        fail: true,
+        snapshots: Default::default(),
+    };
     let report = run_bounded_retrieval(
         &db,
         "personal",
