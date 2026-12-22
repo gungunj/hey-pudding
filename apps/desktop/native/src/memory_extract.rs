@@ -182,7 +182,6 @@ fn prior_saved_memories(
     scope: &str,
     chat: i64,
     prior_steps: &[i64],
-    local: bool,
 ) -> Vec<(String, String)> {
     if prior_steps.is_empty() {
         return Vec::new();
@@ -197,14 +196,13 @@ fn prior_saved_memories(
            AND m.status = 'active'
            AND m.confirmation != 'rejected'
            AND m.version = 1
-           AND (?2 OR m.visibility != 'local_only')
            AND EXISTS (
                SELECT 1 FROM memory_evidence v
                JOIN memory_sources src ON src.id = v.source_id
                WHERE v.memory_id = m.id
                  AND src.kind = 'turn'
-                 AND src.chat = ?3
-                 AND src.step IN (?4, ?5, ?6)
+                 AND src.chat = ?2
+                 AND src.step IN (?3, ?4, ?5)
            )
            AND NOT EXISTS (
                SELECT 1 FROM memory_evidence v
@@ -213,9 +211,8 @@ fn prior_saved_memories(
                  AND (
                      src.state != 'active'
                      OR src.kind != 'turn'
-                     OR src.chat != ?3
-                     OR src.step NOT IN (?4, ?5, ?6)
-                     OR (NOT ?2 AND src.visibility = 'local_only')
+                     OR src.chat != ?2
+                     OR src.step NOT IN (?3, ?4, ?5)
                  )
            )
          ORDER BY m.row_id ASC
@@ -223,7 +220,7 @@ fn prior_saved_memories(
     ) else {
         return Vec::new();
     };
-    let Ok(rows) = stmt.query_map(params![scope, local, chat, s0, s1, s2], |r| {
+    let Ok(rows) = stmt.query_map(params![scope, chat, s0, s1, s2], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     }) else {
         return Vec::new();
@@ -310,7 +307,7 @@ fn persist_candidates(
 // Re-read only exact turns attested by the native chat harness. A model name,
 // a caller-supplied profile or membership in the same chat cannot grant access.
 impl Source {
-    fn read(&self, db: &Connection, local: bool) -> Option<String> {
+    fn read(&self, db: &Connection) -> Option<String> {
         let r = &self.receipt;
         if r.cancel.is_cancelled() {
             return None;
@@ -319,11 +316,10 @@ impl Source {
             "SELECT t.body,s.salt FROM turns t JOIN chats c ON c.id=t.chat
              JOIN memory_scopes s ON s.id=c.scope_id
              WHERE t.chat=?1 AND t.step=?2 AND c.scope_id=?3
-             AND (?4 OR s.visibility!='local_only')
              AND t.chat=(SELECT json_extract(state,'$.selected') FROM workspace)
              AND NOT EXISTS(SELECT 1 FROM memory_sources m WHERE m.chat=t.chat AND m.step=t.step
-              AND (m.state!='active' OR m.suppression_key IS NOT NULL OR (NOT ?4 AND m.visibility='local_only')))",
-            params![r.chat,self.step,r.scope,local],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
+              AND (m.state!='active' OR m.suppression_key IS NOT NULL))",
+            params![r.chat,self.step,r.scope],|row|Ok((row.get(0)?,row.get(1)?))).ok()?;
         let turn: Value = serde_json::from_str(&body).ok()?;
         let question = turn["question"].as_str()?;
         if turn["noRecord"] == true
@@ -357,7 +353,7 @@ struct Extraction {
 impl Extraction {
     fn prepare(db: &Connection, current: Source, mut prior: Vec<Source>) -> Option<Self> {
         let local = current.receipt.profile.local();
-        let question = current.read(db, local)?;
+        let question = current.read(db)?;
         if should_skip(&question) {
             return None;
         }
@@ -366,7 +362,7 @@ impl Extraction {
         prior.sort_by_key(|s| s.step);
         let mut history = Vec::new();
         prior.retain(|source| {
-            if let Some(text) = source.read(db, local) {
+            if let Some(text) = source.read(db) {
                 history.push(text);
                 true
             } else {
@@ -374,7 +370,7 @@ impl Extraction {
             }
         });
         let steps: Vec<i64> = prior.iter().map(|s| s.step).collect();
-        let saved = prior_saved_memories(db, &r.scope, r.chat, &steps, local);
+        let saved = prior_saved_memories(db, &r.scope, r.chat, &steps);
         let prompt = build_user_prompt_with_saved(&history, &saved, &question);
         let destination = r.profile.destination();
         prior.push(current);
@@ -404,7 +400,7 @@ impl Extraction {
     fn allowed(&self, db: &Connection) -> bool {
         self.sources
             .iter()
-            .all(|s| s.read(db, self.request.is_local).is_some())
+            .all(|s| s.read(db).is_some())
             && self.approval.authorize_model_call(db, &self.request) == GateDecision::Allow
     }
     fn store(&self, db: &mut Connection, candidates: &[Candidate]) -> Vec<ExtractedMemory> {

@@ -50,7 +50,7 @@ export function Composer({
       )}
       {run && !pending && (
         <button onClick={() => resume(run.chatId)}>
-          {t(run.preview ? "returnToReview" : "busy")}
+          {t("busy")}
         </button>
       )}
       {!pending && refs && refs.length > 0 && (

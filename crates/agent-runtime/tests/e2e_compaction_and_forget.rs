@@ -156,7 +156,12 @@ async fn hundred_turn_compaction_then_forget_zero_residue() {
         true,
     ));
 
-    let runtime = AgentRuntime::new(gate.clone(), chat_provider.clone(), vec![compaction], vec![]);
+    let runtime = AgentRuntime::new(
+        gate.clone(),
+        chat_provider.clone(),
+        vec![compaction],
+        vec![],
+    );
     let mut ctx = RunContext {
         chat: 1,
         scope_id: "personal".into(),
@@ -275,7 +280,7 @@ async fn hundred_turn_compaction_then_forget_zero_residue() {
 }
 
 #[tokio::test]
-async fn cloud_compaction_blocked_until_user_approves() {
+async fn configured_cloud_compaction_and_chat_share_destination() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Mutex::new(open(dir.path()).unwrap()));
     db.lock()
@@ -336,27 +341,11 @@ async fn cloud_compaction_blocked_until_user_approves() {
         active_sources: active_sources.clone(),
     };
 
-    let err = runtime.run_turn(&mut ctx, req.clone()).await.unwrap_err();
-    assert!(matches!(err, RuntimeError::ApprovalRequired { .. }));
-    assert_eq!(summarizer.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(chat_provider.calls.load(Ordering::SeqCst), 0);
-
-    // Grant both compaction and the active sources, then re-run (including the newly created summary ref).
-    approval
-        .lock()
-        .unwrap()
-        .grant(ModelCallKind::CompactionSummary, active_sources);
-    let err_or_ok = runtime.run_turn(&mut ctx, req).await;
-    // After compaction creates a new Summary source, the follow-up chat call requires approving that new source.
+    approval.lock().unwrap().bind_model(req.destination.clone());
+    let resp = runtime.run_turn(&mut ctx, req).await.unwrap();
+    assert_eq!(resp.text, "Cloud answer");
     assert_eq!(summarizer.calls.load(Ordering::SeqCst), 1);
-    match err_or_ok {
-        Ok(resp) => assert_eq!(resp.text, "Cloud answer"),
-        Err(RuntimeError::ApprovalRequired { added_sources }) => {
-            assert_eq!(added_sources.len(), 1);
-            assert!(matches!(added_sources[0], SourceRef::Summary { .. }));
-        }
-        Err(other) => panic!("unexpected error: {other:?}"),
-    }
+    assert_eq!(chat_provider.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -487,7 +476,10 @@ async fn streaming_provider_delivers_deltas_through_runtime() {
         sink_buf.lock().unwrap().push(chunk);
         Ok(())
     });
-    let resp = runtime.run_turn_stream(&mut ctx, req, Some(sink)).await.unwrap();
+    let resp = runtime
+        .run_turn_stream(&mut ctx, req, Some(sink))
+        .await
+        .unwrap();
     assert_eq!(resp.text, "Hello Pudding");
     assert_eq!(*received.lock().unwrap(), vec!["Hel", "lo ", "Pudding"]);
 }

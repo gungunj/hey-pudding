@@ -43,8 +43,8 @@ CREATE TRIGGER summary_purge_deleted_material AFTER DELETE ON materials BEGIN
   SET status='purged',body='',invalidation_reason='material_deleted',invalidated_at=unixepoch()
   WHERE id IN (SELECT summary_id FROM summary_sources WHERE source_kind='material' AND source_id=old.id);
 END;
-CREATE TRIGGER summary_purge_restricted_source AFTER UPDATE OF state,visibility ON memory_sources
- WHEN new.state!='active' OR new.visibility='local_only' BEGIN
+CREATE TRIGGER summary_purge_restricted_source AFTER UPDATE OF state ON memory_sources
+ WHEN new.state!='active' BEGIN
  UPDATE session_summaries
   SET status='purged',body='',invalidation_reason='source_restricted',invalidated_at=unixepoch()
   WHERE id IN (

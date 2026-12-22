@@ -134,6 +134,8 @@ export function loadProfile(provider: Provider): Profile {
     return {
       provider,
       ...defaults,
+      autoRefs: provider !== "demo",
+      autoWiki: provider !== "demo",
       models: mergeModels(provider, defaults.model),
     };
   }
@@ -196,9 +198,7 @@ export type Run = {
   answer: string;
   model: string;
   noRecord?: boolean;
-  preview?: Preview;
   controller: AbortController;
-  approve?: () => Promise<void>;
   lookupFailed?: boolean;
   references: Reference[];
 };

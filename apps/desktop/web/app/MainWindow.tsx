@@ -33,9 +33,8 @@ import { sentCounts } from "../chat/turnContext";
 import { useMemoryNotice, syncMemory } from "@agent-runtime/memory/projection";
 import { request, mutate, type TurnContextResponse } from "@agent-runtime/memory/client";
 import { useModel } from "@agent-runtime/pi/models";
-import { stop, submitModel } from "@agent-runtime/pi/turn";
+import { submitModel } from "@agent-runtime/pi/turn";
 import { Sidebar } from "./Sidebar";
-import { Approval } from "../chat/Approval";
 import { SettingsDialog } from "@desktop/app/settings/SettingsDialog";
 import { Markdown } from "../shared/Markdown";
 
@@ -297,7 +296,7 @@ export function MainWindow({
   }, [t]);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [active.turns, library, pending?.answer, pending?.preview]);
+  }, [active.turns, library, pending?.answer]);
   useEffect(() => {
     if (!target || library || memory || target.chat !== selected) return;
     const source = document.getElementById("turn-" + target.step);
@@ -315,10 +314,7 @@ export function MainWindow({
           if (!libraryControls.current?.escape()) setLibrary(false);
         } else if (memory) setMemory(undefined);
         else if (point) closePanel();
-        else if (pending?.preview) {
-          stop();
-          focus();
-        } else if (win) void win.hide();
+        else if (win) void win.hide();
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -341,7 +337,7 @@ export function MainWindow({
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sidebar, start, point, library, memory, quick, pending?.preview]);
+  }, [sidebar, start, point, library, memory, quick]);
   const settings = (iconOnly = false) => (
     <button onClick={settingsOpen} title={t("settings")}>
       <Settings />
@@ -352,7 +348,7 @@ export function MainWindow({
     !pending && !active.turns.length
       ? pickOpenHint(chats, active.id, trip, memories, dismissedHints)
       : undefined;
-  const composer = pending?.preview ? null : (
+  const composer = (
     <Composer
       active={active}
       input={input}
@@ -696,40 +692,24 @@ export function MainWindow({
                     {pending && (
                       <article>
                         <p>{pending.question}</p>
-                        {pending.preview ? (
-                          <div>
-                            <Character />
-                            <Approval
-                              key={pending.id}
-                              run={pending}
-                              onCancel={() => {
-                                stop();
-                                focus();
-                              }}
-                            />
-                          </div>
-                        ) : (
-                          <>
-                            {!!pending.references.length && (
-                              <small className="ref-trace">
-                                {t("attachedRefs")} ·{" "}
-                                {pending.references
-                                  .map((r) =>
-                                    r.kind === "memory"
-                                      ? t(r.category)
-                                      : r.kind === "wiki"
-                                        ? r.title
-                                        : t("tripRef"),
-                                  )
-                                  .join(" · ")}
-                              </small>
-                            )}
-                            <div>
-                              <Character />
-                              {pending.answer || t("thinking")}
-                            </div>
-                          </>
+                        {!!pending.references.length && (
+                          <small className="ref-trace">
+                            {t("attachedRefs")} ·{" "}
+                            {pending.references
+                              .map((r) =>
+                                r.kind === "memory"
+                                  ? t(r.category)
+                                  : r.kind === "wiki"
+                                    ? r.title
+                                    : t("tripRef"),
+                              )
+                              .join(" · ")}
+                          </small>
                         )}
+                        <div>
+                          <Character />
+                          {pending.answer || t("thinking")}
+                        </div>
                       </article>
                     )}
                   </div>

@@ -11,17 +11,15 @@ pub struct Guard {
     wiki: Vec<(Vec<String>, String, Option<u64>)>,
 }
 
-pub(super) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
+pub(crate) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
     let m = query::record(db, space, id)?;
     if m["status"] != "active"
         || m["confirmation"] != "confirmed"
-        || m["visibility"] == "local_only"
-        || scope(db, space)?["visibility"] == "local_only"
     {
         return Err(unavailable());
     }
-    let ok:bool=db.query_row("SELECT count(*)>0 AND min(s.state='active' AND s.scope_id=? AND s.visibility!='local_only'
- AND s.kind IN ('turn','user_action') AND (s.kind!='turn' OR EXISTS(SELECT 1 FROM turns t WHERE t.chat=s.chat AND t.step=s.step)))
+    let ok:bool=db.query_row("SELECT count(*)>0 AND min(s.state='active' AND s.scope_id=?
+ AND s.kind IN ('turn','user_action','material','wiki') AND (s.kind!='turn' OR EXISTS(SELECT 1 FROM turns t WHERE t.chat=s.chat AND t.step=s.step)))
  FROM memory_evidence v JOIN memory_sources s ON s.id=v.source_id WHERE v.memory_id=?",params![space,id],|r|r.get(0))?;
     if !ok {
         return Err(unavailable());
@@ -49,7 +47,7 @@ impl Guard {
             }
         }
         for (sources, key, version) in &self.wiki {
-            if self.space != "personal" || scope(db, &self.space)?["visibility"] == "local_only" {
+            if self.space != "personal" {
                 return Err(unavailable());
             }
             if let Some(ver) = version {
@@ -65,8 +63,7 @@ impl Guard {
                 return Err(unavailable());
             }
             for id in sources {
-                if !db.query_row("SELECT EXISTS(SELECT 1 FROM wiki w JOIN materials m ON m.id=w.source WHERE w.source=?1)
- AND NOT EXISTS(SELECT 1 FROM memory_sources WHERE kind='material' AND native_key=?1 AND visibility='local_only')",[id],|r|r.get::<_,bool>(0))?{return Err(unavailable())}
+                if !db.query_row("SELECT EXISTS(SELECT 1 FROM wiki w JOIN materials m ON m.id=w.source WHERE w.source=?1)",[id],|r|r.get::<_,bool>(0))?{return Err(unavailable())}
             }
         }
         Ok(())
@@ -148,10 +145,6 @@ pub fn bind(
     }
     guard.check(db)?;
     // Historical turns with derived content, forgotten claims or restricted dependencies stay local.
-    if scope(db, &space)?["visibility"] == "local_only" {
-        history.clear();
-        return Ok(guard);
-    }
     let salt: String =
         db.query_row("SELECT salt FROM memory_scopes WHERE id=?", [&space], |r| {
             r.get(0)

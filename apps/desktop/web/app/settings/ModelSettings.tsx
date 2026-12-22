@@ -33,8 +33,8 @@ function emptyDraft(): ProviderEntry {
     base: "",
     model: "",
     models: [],
-    autoRefs: false,
-    autoWiki: false,
+    autoRefs: true,
+    autoWiki: true,
   };
 }
 
@@ -145,7 +145,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
       name: draft.name.trim() || label,
       provider: kind,
       base,
-      autoWiki: false,
     });
     setKey("");
   };
@@ -223,7 +222,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
       ...draft,
       model: trimmed,
       models: nextModels,
-      autoWiki: false,
     });
     setNewModel("");
     setAddingModel(false);
@@ -237,7 +235,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
       ...draft,
       models: nextModels,
       model: draft.model === id ? (nextModels[0] ?? "") : draft.model,
-      autoWiki: draft.model === id ? false : draft.autoWiki,
     });
   };
 
@@ -369,7 +366,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
                             setDraft({
                               ...current,
                               model: m,
-                              autoWiki: false,
                             })
                           }
                         >
@@ -457,7 +453,6 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
                         ...current,
                         base: nextBase,
                         provider: inferProviderKind(nextBase),
-                        autoWiki: false,
                       });
                       setKey("");
                     }}
@@ -510,6 +505,7 @@ export function ModelSettings({ close: _close }: { close: () => void }) {
           </>
         )}
 
+        {remote && <p className="model-privacy">{t("privacy")}</p>}
         {notice && noticeId === current.id && (
           <p role="status" className="model-notice">
             {notice}

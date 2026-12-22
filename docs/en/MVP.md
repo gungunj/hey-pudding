@@ -22,7 +22,7 @@ Prioritize making trustworthy local memory, non-destructive living Wiki maintena
 
 | Scenario | Acceptance |
 | --- | --- |
-| Live cloud inference & outbound audit | Verify live streaming for OpenAI, DeepSeek and custom endpoints. Send ordinary messages and manual references in one action. When optional automatic retrieval finds sources, review the destination and contents inline, cancel or send without references. Support Keychain and session-only credentials. |
+| Configured cloud models | For OpenAI, DeepSeek and custom endpoints, check the disclosure before saving. Verify one-send streaming with automatic references, the sent-source audit, manual mode and automatic Wiki indexing of a synthetic import. Changing the destination before sending must cancel the prepared request. Verify MCP remains unshared. |
 | Separate chats and lasting memory | Test automatic extraction, quiet notices and cross-chat recall with decisions, events and preferences. The default list supports search, evidence, correction, rescheduling and forgetting. |
 | Universal quick capture (URLs / files / chats) & two-layer library | Paste web URLs for safe local text capture, drop PDFs, Markdown and screenshots directly from quick chat or Documents, and distill multi-turn chats into notes/Wiki. Originals remain strictly read-only; Pudding maintains its local Wiki with quiet notices, one-click undo and conflict diff recovery. Obsidian read-only mount and isolated `Pudding/` writes remain optional interoperability. |
 | Hybrid retrieval and cross-chat questions | Verify multi-source answers from authorized memories, living Wiki pages, original conversations, and read-only sources. Link to originals and report unknown rationale or missing verification records honestly rather than inferring them from manuals. |
@@ -41,7 +41,7 @@ These are acceptance targets for [interaction design](DESIGN.md). See [progress]
 | M03 | Postpone the trip a week, restart and ask for dates | Answer with new dates only. History shows old and new dates, time and source. |
 | M04 | Confirm a general preference for driving, then say “Train this time” | Update this trip. Driving still applies to another trip. |
 | M05 | Extract a conflict with a manually confirmed preference, then explicitly accept the change | Keep the original active and exclude the candidate from ordinary recall until acceptance. The new value takes effect with traceable history and undo. |
-| M06 | Skip recording, retry, then send another message normally | Keep chat history and outbound approvals. Rules, model extraction and later history processing never record the skipped turn. Restore prior settings on the next message. |
+| M06 | Skip recording, retry, then send another message normally | Keep chat history and model settings. Rules, model extraction and later history processing never record the skipped turn. Restore prior settings on the next message. |
 | M07 | Forget the trip and restart | Ordinary recall, history, links, pose and prompts no longer reveal the memory. Preserve original chat, independent notes and read-only PDF. |
 | M08 | Switch to an unrelated project and simulate a late response from the previous chat | Exclude irrelevant preferences, restricted content from other spaces and pending suggestions. No stale panel results. |
 

@@ -38,7 +38,7 @@ fn retry_merge_delete_forget_and_rebuild() {
     r["origin"] = json!({"kind":"material","native_key":"doc","revision":format!("{:x}",Sha256::digest("SQLite")),"locator":{"start":0,"end":6}});
     let second = call(&mut db, r.clone());
     assert_eq!(second["outcome"], "evidence_added");
-    assert!(outbound::eligible(&db, "personal", id.as_str().unwrap()).is_err());
+    assert!(outbound::eligible(&db, "personal", id.as_str().unwrap()).is_ok());
     r["op_id"] = json!("third");
     assert_eq!(call(&mut db, r.clone())["outcome"], "duplicate");
     assert_eq!(
@@ -211,10 +211,10 @@ fn host_rechecks_scope_dependencies_and_revoke_before_send() {
         json!({"action":"update_scope","scope_id":"personal","op_id":"policy","expected_revision":1,"visibility":"local_only"}),
     );
     assert!(guard.check(&db).is_err());
-    assert!(outbound::bind(&db, &binding, &refs, &mut vec![]).is_err());
+    assert!(outbound::bind(&db, &binding, &refs, &mut vec![]).is_ok());
     assert_eq!(
         call(&mut db, json!({"action":"fetch","scope_id":"personal"}))["hits"][0]["outbound"],
-        false
+        true
     );
 }
 

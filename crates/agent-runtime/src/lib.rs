@@ -3,6 +3,7 @@ pub mod compaction;
 pub mod error;
 pub mod middleware;
 pub mod provider;
+pub mod retrieval;
 pub mod runner;
 pub mod security;
 

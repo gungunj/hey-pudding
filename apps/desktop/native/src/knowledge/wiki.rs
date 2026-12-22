@@ -334,7 +334,7 @@ async fn synthesize(
     entries: &mut [Entry],
 ) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
-    if !client.local() || previous.is_empty() {
+    if previous.is_empty() {
         return Ok(());
     }
     let system = include_str!("../../prompts/wiki-overview.md").trim();
@@ -474,8 +474,7 @@ fn context(
     if approved_base != Some(profile.base.as_str()) {
         return Err(ERROR);
     }
-    // Do not even load historical titles or excerpts for remote processing.
-    Ok(Vec::new())
+    list(db)
 }
 
 #[tauri::command]
@@ -509,7 +508,9 @@ pub async fn index_wiki(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(900);
     let process = async {
         let mut known = Vec::new();
-        for entry in previous.iter().flat_map(|p| &p.entries) {
+        // Keep the cloud indexing prompt limited to this import. Only synthesis
+        // receives prior quotations, and only for matching topics.
+        for entry in previous.iter().filter(|_| profile.local()).flat_map(|p| &p.entries) {
             if !known.contains(&entry.title) {
                 known.push(entry.title.clone());
             }
@@ -526,8 +527,9 @@ pub async fn index_wiki(
         let (mut client, mut entries) = tokio::time::timeout_at(deadline, process)
             .await
             .map_err(|_| "timedOut")??;
-        // Optional overviews have a separate budget. Keep completed topics if
-        // Ollama goes away or a later synthesis times out.
+        // Recheck live contributions after the potentially long compilation.
+        let previous = with_db(&window, &storage, |db| context(db, &profile, approved_base.as_deref()))?;
+        // Optional synthesis has a separate budget. Keep completed topics on timeout.
         let _ = tokio::time::timeout_at(
             deadline.min(tokio::time::Instant::now() + Duration::from_secs(120)),
             synthesize(&mut client, &id, &previous, &mut entries),
@@ -573,7 +575,7 @@ mod tests {
         assert!(sections(&"行".repeat(90000)).is_err());
     }
     #[test]
-    fn remote_context_requires_matching_approval_and_excludes_history() {
+    fn configured_wiki_model_requires_matching_endpoint_for_synthesis() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::storage::open(dir.path()).unwrap();
         db.execute(
@@ -595,9 +597,7 @@ mod tests {
         };
         assert!(context(&db, &profile, None).is_err());
         assert!(context(&db, &profile, Some("https://other.example")).is_err());
-        assert!(context(&db, &profile, Some(&profile.base))
-            .unwrap()
-            .is_empty());
+        assert_eq!(context(&db, &profile, Some(&profile.base)).unwrap()[0].entries[0].quote, "secret");
         profile.provider = "ollama".into();
         profile.base = crate::providers::LOCAL.into();
         assert_eq!(

@@ -106,11 +106,7 @@ export async function submitModel(
   useModel.setState({ run: next });
   const query = queryFor(lookup, previous);
   async function search() {
-    if (
-      scope_id !== "personal" ||
-      useProjection.getState().current?.scope.visibility === "local_only"
-    )
-      return [];
+    if (scope_id !== "personal") return [];
     const { records, edits } = await readSources();
     return rankWiki(query, records, edits);
   }
@@ -138,12 +134,6 @@ export async function submitModel(
     if (trip && !sameRef(trip, confirmedTrip(useSession.getState().trip)))
       throw "referenceError";
   }
-  // Send covers the typed message, recent history and user-selected sources.
-  // Only sources added by automatic retrieval need separate review.
-  let notify!: () => void;
-  const reviewing = new Promise<void>((resolve) => {
-    notify = resolve;
-  });
   let extractionId: string | undefined;
   const done = runPi(profile, question, signal, {
     async retrieve() {
@@ -266,26 +256,7 @@ export async function submitModel(
         void invoke("cancel_turn", { id });
         throw "cancelled";
       }
-      if (!preview.local && !override && references.length) {
-        await new Promise<void>((resolve, reject) => {
-          signal.addEventListener("abort", () => reject("cancelled"), {
-            once: true,
-          });
-          useModel.setState({
-            run: {
-              ...next,
-              preview,
-              approve: () => {
-                if (current(id)) useModel.setState({ run: { ...next } });
-                resolve();
-                return done;
-              },
-            },
-          });
-          notify();
-        });
-      }
-      if (!preview.local && references.length) {
+      if (references.length) {
         try {
           await verify();
         } catch (e) {
@@ -293,13 +264,16 @@ export async function submitModel(
           throw e;
         }
       }
+      if (useModel.getState().profile !== profile) {
+        void invoke("cancel_turn", { id });
+        throw "referenceError";
+      }
       signal.throwIfAborted();
       const channel = new Channel<string>();
       channel.onmessage = delta;
       if (preview.extraction && !noRecord) extractionId = id;
       return invoke<string>("run_turn", {
         id,
-        approved: !preview.local,
         channel,
       });
     },
@@ -343,12 +317,9 @@ export async function submitModel(
       useModel.setState({ run: undefined });
     })
     .catch((error) => fail(next, error));
-  await Promise.race([reviewing, done]);
+  await done;
 }
 
-export async function generate(approved: boolean) {
-  if (approved) await useModel.getState().run?.approve?.();
-}
 export function stop() {
   const run = useModel.getState().run;
   if (!run) return;

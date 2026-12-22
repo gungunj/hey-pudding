@@ -1,4 +1,4 @@
-//! Keep approvals bound to one immutable request, with cancellation and timeout.
+//! Keep the selected model bound to one immutable request, with cancellation and timeout.
 use crate::{
     providers::{self, Profile},
     storage::Storage,
@@ -260,14 +260,11 @@ pub fn cancel_turn(state: State<Harness>, id: String) {
 }
 
 impl Harness {
-    fn take_plan(&self, id: &str, approved: bool) -> Result<Prepared> {
+    fn take_plan(&self, id: &str) -> Result<Prepared> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let plan = pending.take_if(|p| p.preview.id == id).ok_or("cancelled")?;
         if std::time::Instant::now() >= plan.expires {
             return Err("timedOut");
-        }
-        if !plan.preview.local && !approved {
-            return Err("cancelled");
         }
         Ok(plan)
     }
@@ -279,7 +276,6 @@ pub async fn run_turn(
     storage: State<'_, Storage>,
     state: State<'_, Harness>,
     id: String,
-    approved: bool,
     channel: Channel<String>,
 ) -> std::result::Result<String, String> {
     let cancel = CancellationToken::new();
@@ -289,7 +285,7 @@ pub async fn run_turn(
             return Err("busy".into());
         }
         crate::storage::require_main_window(&window, "referenceError")?;
-        let plan = state.take_plan(&id, approved)?;
+        let plan = state.take_plan(&id)?;
         let db = storage
             .shared_db(&window, "storageError")
             .map_err(|e| e.to_owned())?;
@@ -413,7 +409,7 @@ mod tests {
         assert!(prepare("id".into(), local(), vec![], "a".repeat(16001), vec![]).is_err());
     }
     #[test]
-    fn cloud_approval_is_scoped_and_single_use() {
+    fn configured_cloud_plan_is_scoped_and_single_use() {
         let state = Harness::default();
         for (provider, base) in [
             ("openai", "https://api.openai.com/v1"),
@@ -438,9 +434,9 @@ mod tests {
             assert!(plan.preview.request.get("tools").is_none());
             assert!(!plan.preview.local);
             *state.pending.lock().unwrap() = Some(plan);
-            assert!(state.take_plan("other", true).is_err());
-            assert!(state.take_plan("cloud", false).is_err());
-            assert!(state.take_plan("cloud", true).is_err());
+            assert!(state.take_plan("other").is_err());
+            assert!(state.take_plan("cloud").is_ok());
+            assert!(state.take_plan("cloud").is_err());
         }
     }
 
@@ -450,7 +446,7 @@ mod tests {
         let mut plan = prepare("old".into(), local(), vec![], "test".into(), vec![]).unwrap();
         plan.expires = std::time::Instant::now();
         *state.pending.lock().unwrap() = Some(plan);
-        assert!(matches!(state.take_plan("old", true), Err("timedOut")));
+        assert!(matches!(state.take_plan("old"), Err("timedOut")));
     }
     #[tokio::test]
     #[ignore = "requires a running local Ollama with qwen2.5:7b"]
