@@ -40,7 +40,7 @@ pub fn invalid() -> Error {
 pub fn unavailable() -> Error {
     err("unavailable")
 }
-fn conflict(v: i64) -> Error {
+pub(crate) fn conflict(v: i64) -> Error {
     Error {
         current_version: Some(v),
         ..err("versionConflict")

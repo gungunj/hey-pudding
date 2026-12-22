@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[MigrationStep] = &[
         name: "008_semantic_layer",
         sql: include_str!("migrations/008_semantic_layer.sql"),
     },
+    MigrationStep {
+        version: 9,
+        name: "009_claims_and_wiki_maintenance",
+        sql: include_str!("migrations/009_claims_and_wiki_maintenance.sql"),
+    },
 ];
 
 /// Runs all pending append-only migrations atomically inside a single transaction.

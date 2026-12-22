@@ -7,6 +7,9 @@ use crate::{
 use agent_core::context::gate::{
     GateDecision, ModelCallKind, OutboundModelRequest, RunApproval, SourceRef,
 };
+use agent_core::memory::claims::{
+    store_claim, ClaimInput, ClaimLifecycle, EpistemicModality, SpeakerAttribution,
+};
 use agent_core::memory::service::execute;
 use chrono::NaiveDate;
 pub use permission::Permissions;
@@ -40,11 +43,23 @@ pub struct ExtractedMemory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClaimFields {
+    pub subject: String,
+    pub predicate: String,
+    pub value: String,
+    pub condition: String,
+    pub speaker: SpeakerAttribution,
+    pub modality: EpistemicModality,
+    pub lifecycle: ClaimLifecycle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Candidate {
     pub kind: String,
     pub title: String,
     pub body: String,
     pub due: Option<String>,
+    pub claim: Option<ClaimFields>,
 }
 
 pub(crate) fn should_skip(question: &str) -> bool {
@@ -104,7 +119,7 @@ pub(crate) fn parse_candidates(raw: &str) -> Vec<Candidate> {
         let Some(kind) = item.get("kind").and_then(Value::as_str) else {
             continue;
         };
-        if !matches!(kind, "event" | "decision" | "preference") {
+        if !matches!(kind, "event" | "decision" | "preference" | "claim") {
             continue;
         }
         let title = item
@@ -124,16 +139,71 @@ pub(crate) fn parse_candidates(raw: &str) -> Vec<Candidate> {
         {
             continue;
         }
+        let speaker = item
+            .get("speaker")
+            .and_then(Value::as_str)
+            .and_then(SpeakerAttribution::parse)
+            .unwrap_or(SpeakerAttribution::User);
+        let modality = item
+            .get("modality")
+            .and_then(Value::as_str)
+            .and_then(EpistemicModality::parse)
+            .unwrap_or(EpistemicModality::Confirmed);
+        let default_lifecycle = match kind {
+            "event" => ClaimLifecycle::EventInstance,
+            "preference" => ClaimLifecycle::Preference,
+            _ => ClaimLifecycle::DurableConditional,
+        };
+        let lifecycle = item
+            .get("lifecycle")
+            .and_then(Value::as_str)
+            .and_then(ClaimLifecycle::parse)
+            .unwrap_or(default_lifecycle);
+        if speaker != SpeakerAttribution::User
+            && (kind == "preference" || lifecycle == ClaimLifecycle::Preference)
+        {
+            continue;
+        }
+        let claim = match (
+            item.get("subject").and_then(Value::as_str).map(str::trim),
+            item.get("predicate").and_then(Value::as_str).map(str::trim),
+            item.get("value").and_then(Value::as_str).map(str::trim),
+        ) {
+            (Some(s), Some(p), Some(v)) if !s.is_empty() && !p.is_empty() && !v.is_empty() => {
+                Some(ClaimFields {
+                    subject: s.to_owned(),
+                    predicate: p.to_owned(),
+                    value: v.to_owned(),
+                    condition: item
+                        .get("condition")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    speaker,
+                    modality,
+                    lifecycle,
+                })
+            }
+            _ if kind == "claim" => continue,
+            _ => None,
+        };
+        let resolved_kind = if kind == "claim" {
+            lifecycle.compat_memory_kind()
+        } else {
+            kind
+        };
         let due = item
             .get("due")
             .and_then(Value::as_str)
             .and_then(valid_due)
-            .filter(|_| kind == "event");
+            .filter(|_| resolved_kind == "event");
         out.push(Candidate {
-            kind: kind.to_owned(),
+            kind: resolved_kind.to_owned(),
             title: title.to_owned(),
             body: body.to_owned(),
             due,
+            claim,
         });
     }
     out
@@ -263,20 +333,59 @@ fn persist_candidates(
     let revision = format!("{:x}", Sha256::digest(question.as_bytes()));
     let mut created = Vec::new();
     for (idx, cand) in candidates.iter().enumerate() {
+        let origin = json!({
+            "kind": "turn",
+            "native_key": format!("{chat}:{step}"),
+            "revision": revision,
+            "locator": { "role": "user" }
+        });
+        let op_id = format!("llm-extract:{chat}:{step}:{idx}");
+        if let Some(ref cf) = cand.claim {
+            match store_claim(
+                db,
+                &ClaimInput {
+                    scope_id: scope_id.to_owned(),
+                    op_id,
+                    title: cand.title.clone(),
+                    body: cand.body.clone(),
+                    subject: cf.subject.clone(),
+                    predicate: cf.predicate.clone(),
+                    value: cf.value.clone(),
+                    condition_text: cf.condition.clone(),
+                    speaker: cf.speaker,
+                    modality: cf.modality,
+                    lifecycle: cf.lifecycle,
+                    entity_kind: None,
+                    due_date: cand.due.clone(),
+                    origin: Some(origin),
+                    context_origins: context.to_vec(),
+                },
+            ) {
+                Ok(stored) if stored.outcome == "created" && !stored.replayed && !stored.memory_id.is_empty() => {
+                    created.push(ExtractedMemory {
+                        id: stored.memory_id,
+                        kind: stored.memory_kind,
+                        title: cand.title.clone(),
+                        body: cand.body.clone(),
+                        version: 1,
+                    });
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("[memory_extract] claim store rejected: {}", e.code);
+                }
+            }
+            continue;
+        }
         let mut req = json!({
             "action": "store",
             "scope_id": scope_id,
-            "op_id": format!("llm-extract:{chat}:{step}:{idx}"),
+            "op_id": op_id,
             "context_origins": context,
             "kind": cand.kind,
             "title": cand.title,
             "body": cand.body,
-            "origin": {
-                "kind": "turn",
-                "native_key": format!("{chat}:{step}"),
-                "revision": revision,
-                "locator": { "role": "user" }
-            }
+            "origin": origin
         });
         if cand.kind == "event" {
             if let Some(due) = &cand.due {
@@ -528,6 +637,7 @@ mod tests {
             title: "香港 3 天旅行".into(),
             body: "和伴侣从杭州去香港旅游约 3 天".into(),
             due: None,
+            claim: None,
         }];
         let created = persist_candidates(&mut db, 0, 1, "personal", question, &cands, &[]);
         assert_eq!(created.len(), 1);
