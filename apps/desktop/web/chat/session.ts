@@ -1,14 +1,11 @@
 import { create } from "zustand";
 import {
-  conversation,
-  tripId,
   day,
   validDates,
   type Source,
   type Trip,
 } from "@agent-runtime/memory/memory";
 import {
-  extract,
   describe,
   matchMemories,
   lookupQuestion,
@@ -166,7 +163,7 @@ export const useSession = create<Session>((set, get) => ({
       };
     }),
   respondLocally: (skipLocalRecall = false, candidates, noRecord = false) => {
-    const { trip, selected, chats, complete } = get();
+    const { selected, chats, complete } = get();
     const chat = chats.find((c) => c.id === selected)!;
     const question = chat.draft.trim();
     const matches = skipLocalRecall
@@ -201,69 +198,7 @@ export const useSession = create<Session>((set, get) => ({
       });
       return true;
     }
-    const reply = conversation(
-      question,
-      { chat: selected, step: chat.turns.length },
-      trip,
-    );
-    if (
-      !reply ||
-      (skipLocalRecall &&
-        (reply.key === "recallRoute" || reply.key === "recallTrip")) ||
-      (noRecord && reply.key !== "recallRoute" && reply.key !== "recallTrip")
-    )
-      return false;
-    const chinese = /\p{Script=Han}/u.test(question);
-    const copy = chinese ? zh : en;
-    let answer: string = copy[reply.key];
-    if (reply.trip && answer.includes("{{dates}}")) {
-      const { start, end, zone } = reply.trip;
-      const dates = new Intl.DateTimeFormat(chinese ? "zh-CN" : "en", {
-        dateStyle: "medium",
-        timeZone: "UTC",
-      }).formatRange(new Date(start), new Date(end));
-      answer = answer.replace("{{dates}}", dates).replace("{{zone}}", zone);
-    }
-    if (reply.trip && answer.includes("{{note}}")) {
-      answer = answer.replace("{{note}}", reply.trip.note ?? "");
-    }
-    if (
-      (reply.key === "recallRoute" || reply.key === "recallTrip") &&
-      reply.trip?.note
-    ) {
-      answer =
-        answer + "\n" + copy.tripPlanLine.replace("{{note}}", reply.trip.note);
-    }
-    const scopeId = scopeOf({ chats, selected });
-    const tripBasis =
-      (reply.key === "recallRoute" || reply.key === "recallTrip") && trip
-        ? {
-            id: `trip:${trip.source.chat}:${trip.source.step}`,
-            scopeId,
-            ...(trip.version ? { version: trip.version } : {}),
-          }
-        : undefined;
-    complete(
-      selected,
-      {
-        question,
-        answer,
-        local: true,
-        ...(noRecord ? { noRecord: true } : {}),
-        source: reply.source,
-        context: {
-          ...(!noRecord && reply.trip && reply.trip !== trip
-            ? { tripChangeId: tripId(reply.trip.source) }
-            : {}),
-          localBasis: {
-            ...(tripBasis ? { trip: tripBasis } : {}),
-            ...(reply.source ? { source: reply.source } : {}),
-          },
-        },
-      },
-      noRecord ? undefined : { trip: reply.trip },
-    );
-    return true;
+    return false;
   },
   select: (selected) =>
     set((s) =>
@@ -314,22 +249,6 @@ export const useSession = create<Session>((set, get) => ({
             : s.trip?.confirmed
               ? s.trip
               : undefined;
-      const additions =
-        turn.local || turn.noRecord || otherScope
-          ? []
-          : extract(turn.question, { chat: id, step: chat.turns.length });
-      const memories = [...s.memories];
-      for (const entry of additions) {
-        if (
-          !memories.some(
-            (m) =>
-              m.category === entry.category &&
-              !m.version &&
-              describe(m) === describe(entry),
-          )
-        )
-          memories.unshift(entry);
-      }
       const updated = {
         ...chat,
         draft: chat.draft.trim() === turn.question ? "" : chat.draft,
@@ -337,7 +256,7 @@ export const useSession = create<Session>((set, get) => ({
       };
       return {
         trip,
-        memories,
+        memories: s.memories,
         chats: [updated, ...s.chats.filter((c) => c.id !== id)],
       };
     }),

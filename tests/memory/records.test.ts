@@ -1,53 +1,58 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { extract, matchMemories } from "@agent-runtime/memory/records";
+import { add, day } from "@agent-runtime/memory/memory";
+import { matchMemories, type Memory } from "@agent-runtime/memory/records";
 vi.stubGlobal("localStorage", { getItem: () => null });
 const { useSession } = await import("@desktop/chat/session");
 const { restore, patchFor } = await import("@desktop/chat/workspace");
 const state = useSession.getState;
 const source = { chat: 0, step: 0 };
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 beforeEach(() => useSession.setState(useSession.getInitialState(), true));
-it("extracts distinct user statements with calendar dates in the user's zone", () => {
-  const memories = extract(
-    "我们决定用 SQLite。明天要提交报告。我偏好短回复",
-    source,
-    new Date("2026-12-31T22:00:00Z"),
-    "Asia/Shanghai",
-  );
-  expect(memories.map((m) => m.category)).toEqual([
-    "decision",
-    "event",
-    "preference",
-  ]);
-  expect(memories[1]).toMatchObject({ due: "2027-01-02", text: "要提交报告" });
-  expect(
-    extract("I prefer tea. Task: file report tomorrow. We chose Rust.", source),
-  ).toHaveLength(3);
-  for (const q of [
-    "我喜欢什么？",
-    "我还没决定选哪个",
-    "不要记住我喜欢咖啡",
-    "示例：我喜欢糖",
-    "I prefer using api keys",
-    "Task: 2027-02-30 review",
-    "我喜欢猫吗",
-    "如果我们决定明天提交",
-    "我们决定用什么",
-    "I might prefer tea",
-  ])
-    expect(extract(q, source), q).toEqual([]);
-});
-it("recalls scoped evidence after restart, reschedules independently and forgets without re-extraction", () => {
+
+it("does not run frontend regex extraction on completed chat turns", () => {
   for (const q of [
     "我们决定 Atlas 采用 SQLite",
     "待办：整理资料",
     "我喜欢短回复",
     "We chose Rust for Nova",
-    "我喜欢短回复",
   ]) {
     state().edit(q);
     state().send();
   }
-  expect(state().memories).toHaveLength(4);
+  expect(state().memories).toEqual([]);
+});
+
+it("recalls scoped evidence after restart, reschedules independently and forgets without re-extraction", () => {
+  state().edit("我们决定 Atlas 采用 SQLite");
+  state().send();
+  const seeded: Memory[] = [
+    {
+      id: "0-0-0",
+      category: "decision",
+      text: "我们决定 Atlas 采用 SQLite",
+      source,
+    },
+    {
+      id: "0-0-1",
+      category: "event",
+      text: "待办：整理资料",
+      source,
+      zone,
+    },
+    {
+      id: "0-0-2",
+      category: "preference",
+      text: "我喜欢短回复",
+      source,
+    },
+    {
+      id: "0-0-3",
+      category: "decision",
+      text: "We chose Rust for Nova",
+      source,
+    },
+  ];
+  useSession.setState({ memories: seeded });
   const event = state().memories.find((m) => m.category === "event")!;
   expect(state().moveEvent(event.id, "2099-02-30")).toBe(false);
   expect(state().moveEvent(event.id, "2099-03-01")).toBe(true);
@@ -85,6 +90,7 @@ it("recalls scoped evidence after restart, reschedules independently and forgets
   state().remove(0);
   expect(state().memories).toEqual([]);
 });
+
 it("reads old snapshots without mining past conversations", () => {
   const chats = [
     {
@@ -93,24 +99,59 @@ it("reads old snapshots without mining past conversations", () => {
       turns: [{ question: "我喜欢黑色", answer: "我喜欢蓝色" }],
     },
   ];
-  const state = { order: [0], selected: 0, nextId: 1 };
-  expect(restore({ revision: 1, state, chats }).memories).toEqual([]);
+  const meta = { order: [0], selected: 0, nextId: 1 };
+  expect(restore({ revision: 1, state: meta, chats }).memories).toEqual([]);
   expect(() =>
     restore({
       revision: 1,
       state: {
-        ...state,
-        memories: extract("我喜欢蓝色", { chat: 0, step: 1 }),
+        ...meta,
+        memories: [
+          {
+            id: "0-1-0",
+            category: "preference",
+            text: "我喜欢蓝色",
+            source: { chat: 0, step: 1 },
+          },
+        ],
       },
       chats,
     }),
   ).toThrow();
 });
+
 it("filters by event day and keeps unrelated projects and suggestions out", () => {
-  const rows = extract(
-    "今天要寄件。明天要开会。我们决定布丁项目采用 Rust。我喜欢蓝色",
-    source,
-  );
+  const today = day(zone);
+  const rows: Memory[] = [
+    {
+      id: "0-0-0",
+      category: "event",
+      text: "要寄件",
+      due: today,
+      zone,
+      source,
+    },
+    {
+      id: "0-0-1",
+      category: "event",
+      text: "要开会",
+      due: add(today, 1),
+      zone,
+      source,
+    },
+    {
+      id: "0-0-2",
+      category: "decision",
+      text: "我们决定布丁项目采用 Rust",
+      source,
+    },
+    {
+      id: "0-0-3",
+      category: "preference",
+      text: "我喜欢蓝色",
+      source,
+    },
+  ];
   expect(
     matchMemories("我明天有什么安排？", rows, true).map((m) => m.text),
   ).toEqual(["要开会"]);
@@ -122,10 +163,32 @@ it("filters by event day and keeps unrelated projects and suggestions out", () =
 });
 
 it("recalls labelled open issues separately from decisions and routine tasks", () => {
-  const rows = extract(
-    "待确认：Atlas 迁移日期。待办：Atlas 打包。未决问题：Nova 部署。Open issue: Atlas backups",
-    source,
-  );
+  const rows: Memory[] = [
+    {
+      id: "0-0-0",
+      category: "event",
+      text: "待确认：Atlas 迁移日期",
+      source,
+    },
+    {
+      id: "0-0-1",
+      category: "event",
+      text: "待办：Atlas 打包",
+      source,
+    },
+    {
+      id: "0-0-2",
+      category: "event",
+      text: "未决问题：Nova 部署",
+      source,
+    },
+    {
+      id: "0-0-3",
+      category: "event",
+      text: "Open issue: Atlas backups",
+      source,
+    },
+  ];
   for (const query of [
     "Atlas 项目还有哪些未决问题？",
     "What open issues remain for Atlas?",
@@ -136,15 +199,15 @@ it("recalls labelled open issues separately from decisions and routine tasks", (
     ]);
   }
 });
+
 it("limits a generic follow-up to the last explicitly named project", () => {
-  for (const q of [
-    "未决问题：Atlas 颜色",
-    "待确认：Nova 图标",
-    "我们决定 Atlas 使用蓝色",
-  ]) {
-    state().edit(q);
-    state().send();
-  }
+  useSession.setState({
+    memories: [
+      { id: "0-0-0", category: "event", text: "未决问题：Atlas 颜色", source },
+      { id: "0-0-1", category: "event", text: "待确认：Nova 图标", source },
+      { id: "0-0-2", category: "decision", text: "我们决定 Atlas 使用蓝色", source },
+    ],
+  });
   state().start();
   state().edit("Atlas 项目决定了什么？");
   expect(state().respondLocally()).toBe(true);
@@ -158,8 +221,12 @@ it("limits a generic follow-up to the last explicitly named project", () => {
 
 it("sends only memory changes since the last successful save", () => {
   const initial = state();
-  initial.edit("我们决定采用 SQLite。待办：交付");
-  state().send();
+  useSession.setState({
+    memories: [
+      { id: "0-0-1", category: "event", text: "待办：交付", source, zone },
+      { id: "0-0-0", category: "decision", text: "我们决定采用 SQLite", source },
+    ],
+  });
   const captured = state();
   const first = patchFor(0, initial, captured);
   expect(first.state).not.toHaveProperty("memories");
@@ -189,8 +256,11 @@ it("sends only memory changes since the last successful save", () => {
 });
 
 it("switches to an isolated project without forgetting or copying another space", () => {
-  state().edit("我们决定使用 SQLite");
-  state().send();
+  useSession.setState({
+    memories: [
+      { id: "0-0-0", category: "decision", text: "我们决定使用 SQLite", source },
+    ],
+  });
   state().edit("未发送的内容");
   const previous = state();
   state().start("atlas");
@@ -205,21 +275,4 @@ it("switches to an isolated project without forgetting or copying another space"
   expect(state().chats.find((c) => c.id === previous.selected)?.draft).toBe(
     "未发送的内容",
   );
-});
-
-it("M04: extracts standing transport preferences and skips one-off exceptions", () => {
-  expect(extract("我通常自驾", source).map((m) => m.category)).toEqual([
-    "preference",
-  ]);
-  expect(extract("I usually drive", source).map((m) => m.category)).toEqual([
-    "preference",
-  ]);
-  for (const oneOff of [
-    "这次坐高铁",
-    "这趟我偏好坐高铁",
-    "I prefer taking the train this time",
-    "For this trip I usually take the train",
-  ]) {
-    expect(extract(oneOff, source), oneOff).toEqual([]);
-  }
 });

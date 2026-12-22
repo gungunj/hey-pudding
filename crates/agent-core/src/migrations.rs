@@ -48,6 +48,16 @@ pub const MIGRATIONS: &[MigrationStep] = &[
         name: "007_turn_index",
         sql: include_str!("migrations/007_turn_index.sql"),
     },
+    MigrationStep {
+        version: 8,
+        name: "008_semantic_layer",
+        sql: include_str!("migrations/008_semantic_layer.sql"),
+    },
+    MigrationStep {
+        version: 9,
+        name: "009_claims_and_wiki_maintenance",
+        sql: include_str!("migrations/009_claims_and_wiki_maintenance.sql"),
+    },
 ];
 
 /// Runs all pending append-only migrations atomically inside a single transaction.
@@ -75,6 +85,9 @@ pub fn run(db: &mut Connection) -> Result<()> {
             }
             if step.version == 7 {
                 crate::memory::evidence::rebuild_turn_index(&tx)?;
+            }
+            if step.version == 8 {
+                crate::memory::semantic::backfill_wiki_pages(&tx)?;
             }
         }
     }
@@ -127,6 +140,14 @@ mod tests {
             "session_summaries",
             "summary_sources",
             "turn_index",
+            "wiki_pages",
+            "entities",
+            "entity_aliases",
+            "semantic_mentions",
+            "topics",
+            "topic_members",
+            "knowledge_edges",
+            "derivations",
         ] {
             assert!(tables.contains(&required.to_string()), "missing {required}");
         }

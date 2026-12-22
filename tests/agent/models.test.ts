@@ -321,6 +321,16 @@ it.each(["openai", "deepseek", "custom"] as const)(
     await saveProfile({ ...profile, autoRefs: true }, "");
     state().edit("待办：整理 Atlas 资料");
     state().send();
+    useSession.setState({
+      memories: [
+        {
+          id: "0-0-0",
+          category: "event",
+          text: "待办：整理 Atlas 资料",
+          source: { chat: 0, step: 0 },
+        },
+      ],
+    });
     state().start();
     state().edit("帮我撰写 Atlas 简报");
     const memory = state().memories[0];
@@ -368,6 +378,16 @@ it("recalls locally, scopes manual memory to one model turn and keeps history cl
   await saveProfile(loadProfile("openai"), "");
   state().edit("我偏好简洁的回复");
   state().send();
+  useSession.setState({
+    memories: [
+      {
+        id: "0-0-0",
+        category: "preference",
+        text: "我偏好简洁的回复",
+        source: { chat: 0, step: 0 },
+      },
+    ],
+  });
   const memory = state().memories[0];
   state().start();
   state().edit("我有哪些偏好？");
@@ -401,6 +421,16 @@ it("combines cross-chat decisions and Wiki evidence without transmitting local s
   await saveProfile(loadProfile("ollama"), "");
   state().edit("我们决定 Atlas 使用 SQLite");
   state().send();
+  useSession.setState({
+    memories: [
+      {
+        id: "0-0-0",
+        category: "decision",
+        text: "我们决定 Atlas 使用 SQLite",
+        source: { chat: 0, step: 0 },
+      },
+    ],
+  });
   state().start();
   state().edit("Atlas 项目为什么决定用 SQLite？");
   invoke.mockImplementation(async (name) => {

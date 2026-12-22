@@ -1,8 +1,11 @@
 //! Desktop personal memory. All changes share the transaction of their source turns.
 pub mod chunks;
+pub mod claims;
 pub mod compaction;
 pub mod evidence;
+pub mod semantic;
 pub mod service;
+pub mod wiki_maintenance;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension, Result, Transaction};
