@@ -131,10 +131,10 @@ flowchart TD
 
 **Coming next (`v4` Phases 0–5 & `V0.5`)**
 - [ ] **Phase 0** — Fix deterministic defects (false regex writes, weekend date anchor, unified 240 Unicode scalar note limit) & freeze withdrawal rules
-- [ ] **Phase 1–2** — Unified read-only evidence lookup, rebuildable per-turn chat index, 6 read-only ops, evidence ledger, trial budgets, and optional local planner
-- [ ] **Phase 3–4** — Dynamic entities/topics with root-evidence deduplication, unified `claim` extraction (with trip compatibility view), and continuous Wiki maintenance with manual-edit protection
-- [ ] **Phase 5 & evaluation** — Target-driven **16 synthetic scenario groups (A–P)**, **6 long-term 90-day virtual user trajectories**, and controlled ablations (`FTS` → `+Wiki` → `+Entities` → `+Agentic Retrieval` → `+Optional Vectors`)
-- [ ] **V0.5 release** — Live OpenAI/DeepSeek/custom verification, URL web archiving, zero-config sample pack, and standalone macOS `.dmg`
+- [x] **Phase 1–2** — Unified read-only evidence lookup, rebuildable per-turn chat index, 6 read-only ops, evidence ledger, trial budgets, and trusted configured providers (`d559f66`)
+- [ ] **Phase 3–4** — Dynamic entities/topics with root-evidence deduplication, unified `claim` extraction (with trip compatibility view), and continuous Wiki maintenance with manual-edit protection (in PR #16)
+- [ ] **Phase 5 & evaluation** — High-signal synthetic regression suite, **16 scenario groups (A–P)**, **6 long-term 90-day virtual user trajectories**, and controlled ablations (`FTS` → `+Wiki` → `+Entities` → `+Agentic Retrieval` → `+Optional Vectors`)
+- [ ] **V0.5 release** — Wire v4 retrieval/claims into desktop runtime & `pudding-mcp`, live OpenAI/DeepSeek/custom & MCP client verification, `LICENSE`, and standalone macOS `.dmg`
 
 ## Details & operational guides
 
