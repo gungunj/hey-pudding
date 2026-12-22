@@ -565,6 +565,53 @@ fn lookup_turns(
     Ok(out)
 }
 
+// Search, verification and reading must agree on both identity and exact text.
+fn auto_wiki_entry<'a>(entry: &'a V, source: &'a str) -> (&'a str, String) {
+    let title = entry["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(source);
+    let text = [
+        &entry["summary"],
+        &entry["quote"],
+        &entry["overview"]["text"],
+    ]
+    .into_iter()
+    .filter_map(V::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+    (title, text)
+}
+
+fn resolve_auto_wiki_entry(
+    db: &Connection,
+    scope: &str,
+    src: &EvidenceSourceRef,
+    material: &str,
+) -> R<Option<String>> {
+    if scope != "personal" || src.scope_id != scope {
+        return Ok(None);
+    }
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT w.entries FROM wiki w JOIN materials m ON m.id=w.source WHERE w.source=?1",
+            [material],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(entries) = raw.and_then(|s| serde_json::from_str::<Vec<V>>(&s).ok()) else {
+        return Ok(None);
+    };
+    Ok(entries.iter().find_map(|entry| {
+        let (key, text) = auto_wiki_entry(entry, material);
+        (key == src.native_key && !text.is_empty() && sha256_hex(&text) == src.content_digest)
+            .then_some(text)
+    }))
+}
+
 fn lookup_wiki(db: &Connection, scope_id: &str, q: &str, limit: usize) -> R<Vec<EvidenceHit>> {
     if scope_id != "personal" {
         return Ok(Vec::new());
@@ -641,30 +688,18 @@ fn lookup_wiki(db: &Connection, scope_id: &str, q: &str, limit: usize) -> R<Vec<
             if out.len() >= limit {
                 break;
             }
-            let title = entry["title"].as_str().unwrap_or("").trim();
-            let summary = entry["summary"].as_str().unwrap_or("").trim();
-            let quote = entry["quote"].as_str().unwrap_or("").trim();
-            let overview = entry["overview"]["text"].as_str().unwrap_or("").trim();
-            let combined = [summary, quote, overview]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let (page_key, combined) = auto_wiki_entry(&entry, &source_id);
             if combined.is_empty() {
                 continue;
             }
-            let title_hit = find_scalar_span(title, q).is_some();
+            let title_hit = find_scalar_span(page_key, q).is_some();
             let body_span = find_scalar_span(&combined, q);
             if !title_hit && body_span.is_none() {
                 continue;
             }
             let (excerpt, win_start, win_end) = excerpt_window(&combined, body_span, EXCERPT_CHARS);
             let (start, end) = body_span.unwrap_or((win_start, win_end));
-            let page_key = if title.is_empty() {
-                source_id.clone()
-            } else {
-                title.to_owned()
-            };
+            let page_key = page_key.to_owned();
             out.push(EvidenceHit {
                 kind: EvidenceKind::Wiki,
                 origin: EvidenceOrigin::Observed,
@@ -906,12 +941,7 @@ pub fn verify_source_ref(db: &Connection, scope_id: &str, src: &EvidenceSourceRe
                 return Ok(false);
             }
             if let Some(material_id) = src.revision.strip_prefix("auto:") {
-                let live: bool = db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM wiki w JOIN materials m ON m.id = w.source WHERE w.source = ?1)",
-                    [material_id],
-                    |r| r.get(0),
-                )?;
-                return Ok(live);
+                return Ok(resolve_auto_wiki_entry(db, scope_id, src, material_id)?.is_some());
             }
             let Ok(ver) = src.revision.parse::<i64>() else {
                 return Ok(false);
@@ -951,6 +981,22 @@ pub fn read_evidence_span(
     scope_id: &str,
     src: &EvidenceSourceRef,
 ) -> R<Option<EvidenceSpan>> {
+    if src.kind == EvidenceKind::Wiki {
+        if let Some(material) = src.revision.strip_prefix("auto:") {
+            return Ok(
+                resolve_auto_wiki_entry(db, scope_id, src, material)?.map(|excerpt| EvidenceSpan {
+                    source_ref: src.clone(),
+                    locator: EvidenceLocator {
+                        start: Some(0),
+                        end: Some(excerpt.chars().count()),
+                        ..Default::default()
+                    },
+                    role: EvidenceRole::Primary,
+                    excerpt,
+                }),
+            );
+        }
+    }
     if !verify_source_ref(db, scope_id, src)? {
         return Ok(None);
     }
@@ -989,50 +1035,6 @@ pub fn read_evidence_span(
             )
         }
         EvidenceKind::Wiki => {
-            if let Some(material_id) = src.revision.strip_prefix("auto:") {
-                let raw: Option<String> = db
-                    .query_row(
-                        "SELECT w.entries FROM wiki w JOIN materials m ON m.id = w.source WHERE w.source = ?1",
-                        [material_id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let Some(raw) = raw else {
-                    return Ok(None);
-                };
-                let Ok(entries) = serde_json::from_str::<Vec<V>>(&raw) else {
-                    return Ok(None);
-                };
-                for entry in entries {
-                    let title = entry["title"].as_str().unwrap_or("").trim();
-                    let page_key = if title.is_empty() { material_id } else { title };
-                    if page_key != src.native_key {
-                        continue;
-                    }
-                    let summary = entry["summary"].as_str().unwrap_or("").trim();
-                    let quote = entry["quote"].as_str().unwrap_or("").trim();
-                    let overview = entry["overview"]["text"].as_str().unwrap_or("").trim();
-                    let combined = [summary, quote, overview]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if sha256_hex(&combined) == src.content_digest || !combined.is_empty() {
-                        return Ok(Some(EvidenceSpan {
-                            source_ref: src.clone(),
-                            locator: EvidenceLocator {
-                                role: None,
-                                page: None,
-                                start: Some(0),
-                                end: Some(combined.chars().count()),
-                            },
-                            role: EvidenceRole::Primary,
-                            excerpt: combined,
-                        }));
-                    }
-                }
-                return Ok(None);
-            }
             let Ok(ver) = src.revision.parse::<i64>() else {
                 return Ok(None);
             };
@@ -1536,6 +1538,69 @@ mod tests {
         for hit in &res.hits {
             assert!(verify_source_ref(&db, "personal", &hit.span.source_ref).unwrap());
         }
+    }
+
+    #[test]
+    fn auto_wiki_reference_tracks_one_entry_even_when_its_material_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(dir.path()).unwrap();
+        seed_material(&db, "a", "a.md", "Atlas", false);
+        let mut entries = json!([
+            {"title":"Atlas", "summary":"  Atlas  ", "quote":"引用", "overview":{"sources":["a","b"],"text":"跨资料综述"}},
+            {"title":"Other", "summary":"Atlas unchanged"}
+        ]);
+        let write = |entries: &V| {
+            db.execute(
+                "INSERT OR REPLACE INTO wiki(source,model,entries) VALUES('a','local',?)",
+                [entries.to_string()],
+            )
+            .unwrap()
+        };
+        write(&entries);
+        let search = || {
+            lookup(
+                &db,
+                &EvidenceQuery {
+                    scope_id: "personal".into(),
+                    query: "Atlas".into(),
+                    sources: Some(vec![EvidenceKind::Wiki]),
+                    limit: None,
+                    max_bytes: None,
+                    include_personal_preferences: false,
+                },
+            )
+            .unwrap()
+            .hits
+        };
+        let hits = search();
+        let first = &hits[0].span.source_ref;
+        let other = &hits[1].span.source_ref;
+        assert_eq!(
+            read_evidence_span(&db, "personal", first)
+                .unwrap()
+                .unwrap()
+                .excerpt,
+            "Atlas\n引用\n跨资料综述"
+        );
+        assert!(read_evidence_span(&db, "project", first).unwrap().is_none());
+        // withdraw_many removes the overview without removing the parent row.
+        entries[0].as_object_mut().unwrap().remove("overview");
+        write(&entries);
+        assert!(!verify_source_ref(&db, "personal", first).unwrap());
+        assert!(read_evidence_span(&db, "personal", first)
+            .unwrap()
+            .is_none());
+        assert!(verify_source_ref(&db, "personal", other).unwrap());
+        let fresh = search()[0].span.source_ref.clone();
+        assert_ne!(first.content_digest, fresh.content_digest);
+        assert!(verify_source_ref(&db, "personal", &fresh).unwrap());
+        entries[0]["summary"] = json!("Replacement");
+        write(&entries);
+        assert!(read_evidence_span(&db, "personal", &fresh)
+            .unwrap()
+            .is_none());
+        write(&json!([entries[0]]));
+        assert!(!verify_source_ref(&db, "personal", other).unwrap());
     }
 
     #[test]
