@@ -272,18 +272,15 @@ export function RetrievalGraph({
 
     if (recentMemories.length > 0) {
       const top = recentMemories.slice(0, 5);
-      const coords = layoutSatellites(top.length);
-      const full = spaceName || t("memory");
-      const centerNode: GraphNode = {
-        id: "center",
-        label: trimLabel(full, 7),
-        fullText: full,
-        kind: "space",
-        x: 140,
-        y: 112,
-        r: 30,
-        seed: hashSeed(`s:${full}`),
-      };
+      const coords =
+        top.length === 1
+          ? [{ x: 140, y: 112 }]
+          : top.length === 2
+            ? [
+                { x: 92, y: 102 },
+                { x: 188, y: 122 },
+              ]
+            : layoutSatellites(top.length);
       const satNodes: GraphNode[] = top.map((m, idx) => ({
         id: `m:${m.id}`,
         label: trimLabel(m.text, 7),
@@ -292,11 +289,11 @@ export function RetrievalGraph({
         memoryId: m.id,
         x: coords[idx].x,
         y: coords[idx].y,
-        r: 24,
+        r: top.length <= 2 ? 30 : 25,
         seed: hashSeed(m.id),
       }));
       return {
-        center: centerNode,
+        center: undefined,
         satellites: satNodes,
         mode: "idle" as const,
       };
@@ -357,7 +354,7 @@ export function RetrievalGraph({
 
       {open && (
         <div className="retrieval-graph-body">
-          {center ? (
+          {center || satellites.length > 0 ? (
             <>
               <svg
                 viewBox="0 0 280 224"
@@ -408,30 +405,31 @@ export function RetrievalGraph({
 
                 <rect width="100%" height="100%" fill="url(#rg-dot-grid)" />
 
-                {satellites.map((node, idx) => {
-                  const active =
-                    hoveredId === null ||
-                    hoveredId === node.id ||
-                    hoveredId === "center";
-                  const path = arcPath(
-                    center.x,
-                    center.y,
-                    node.x,
-                    node.y,
-                    idx % 2 === 0 ? 11 : -11,
-                  );
-                  return (
-                    <g key={`edge:${node.id}`} style={{ opacity: active ? 1 : 0.2 }}>
-                      <path
-                        d={path}
-                        className={`rg-edge kind-${node.kind}${node.dashed ? " dashed" : ""}`}
-                      />
-                      {(searching || hoveredId === node.id) && (
-                        <path d={path} className="rg-edge-flow" />
-                      )}
-                    </g>
-                  );
-                })}
+                {center &&
+                  satellites.map((node, idx) => {
+                    const active =
+                      hoveredId === null ||
+                      hoveredId === node.id ||
+                      hoveredId === "center";
+                    const path = arcPath(
+                      center.x,
+                      center.y,
+                      node.x,
+                      node.y,
+                      idx % 2 === 0 ? 11 : -11,
+                    );
+                    return (
+                      <g key={`edge:${node.id}`} style={{ opacity: active ? 1 : 0.2 }}>
+                        <path
+                          d={path}
+                          className={`rg-edge kind-${node.kind}${node.dashed ? " dashed" : ""}`}
+                        />
+                        {(searching || hoveredId === node.id) && (
+                          <path d={path} className="rg-edge-flow" />
+                        )}
+                      </g>
+                    );
+                  })}
 
                 {satellites.map((node) => {
                   const active = hoveredId === null || hoveredId === node.id;
@@ -469,7 +467,7 @@ export function RetrievalGraph({
                   );
                 })}
 
-                {centerStrokes && (
+                {center && centerStrokes && (
                   <g
                     transform={`translate(${center.x}, ${center.y})`}
                     className={`rg-node kind-${center.kind}${onInspectTurn && mode === "active" ? " clickable" : ""}`}

@@ -43,30 +43,19 @@ function trimText(text: string, max: number): string {
 
 function buildGraph(
   hits: MemoryHit[],
-  spaceLabel: string,
   t: (key: string) => string,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
   const cx = 440;
   const cy = 280;
-  const nodes: CanvasNode[] = [
-    {
-      id: "__space__",
-      kind: "space",
-      label: trimText(spaceLabel || t("personalSpace"), 8),
-      sub: `${hits.length}`,
-      fullText: spaceLabel || t("personalSpace"),
-      x: cx,
-      y: cy,
-      r: 44,
-      seed: hashSeed(`space:${spaceLabel}`),
-    },
-  ];
+  const nodes: CanvasNode[] = [];
   const edges: CanvasEdge[] = [];
 
   if (!hits.length) {
     return { nodes, edges };
   }
 
+  // Group by category and place organically across the warm paper canvas
+  // without an artificial "Personal" hub node in the center.
   const ordered = [...hits].sort((a, b) => {
     const rank = (h: MemoryHit) =>
       h.semantic_key === "trip"
@@ -76,23 +65,18 @@ function buildGraph(
           : h.kind === "event"
             ? 2
             : 3;
-    return rank(a) - rank(b);
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    return (
+      (b.evidence_count ?? b.citations.length) -
+      (a.evidence_count ?? a.citations.length)
+    );
   });
 
-  const innerCap = Math.min(ordered.length, 6);
-  const outerCount = Math.max(0, ordered.length - innerCap);
+  const n = ordered.length;
+  const goldenAngle = 2.399963229728653;
 
   ordered.forEach((h, idx) => {
-    const isInner = idx < innerCap;
-    const ringIdx = isInner ? idx : idx - innerCap;
-    const ringTotal = isInner ? innerCap : outerCount;
-    const angleOffset = isInner
-      ? -Math.PI * 0.72
-      : -Math.PI * 0.5 + Math.PI / Math.max(ringTotal, 1);
-    const angle = angleOffset + (2 * Math.PI * ringIdx) / Math.max(ringTotal, 1);
-    const rx = isInner ? (ordered.length <= 4 ? 186 : 208) : 338;
-    const ry = isInner ? (ordered.length <= 4 ? 138 : 152) : 228;
-
     const kind: CanvasNode["kind"] =
       h.semantic_key === "trip"
         ? "trip"
@@ -104,6 +88,30 @@ function buildGraph(
     const titleText = h.title?.trim() || h.excerpt?.trim() || t(kind);
     const fullText = h.excerpt?.trim() || titleText;
     const evidenceCount = h.evidence_count ?? h.citations.length;
+    const seed = hashSeed(h.memory_id);
+
+    let x = cx;
+    let y = cy;
+    if (n === 1) {
+      x = cx;
+      y = cy;
+    } else if (n === 2) {
+      x = cx + (idx === 0 ? -135 : 135);
+      y = cy + (idx === 0 ? -18 : 18);
+    } else if (n <= 6) {
+      const angle = -Math.PI * 0.65 + (2 * Math.PI * idx) / n;
+      const rx = n <= 3 ? 155 : 195;
+      const ry = n <= 3 ? 105 : 135;
+      const jitterX = (((seed % 29) - 14) / 14) * 14;
+      const jitterY = ((((seed >> 5) % 29) - 14) / 14) * 12;
+      x = Math.round(cx + rx * Math.cos(angle) + jitterX);
+      y = Math.round(cy + ry * Math.sin(angle) + jitterY);
+    } else {
+      const spread = Math.sqrt((idx + 0.6) / n);
+      const angle = idx * goldenAngle + 0.4;
+      x = Math.round(cx + spread * 310 * Math.cos(angle));
+      y = Math.round(cy + spread * 205 * Math.sin(angle));
+    }
 
     nodes.push({
       id: h.memory_id,
@@ -112,22 +120,15 @@ function buildGraph(
       label: trimText(titleText, 8),
       sub: dates ? trimText(dates, 10) : t(kind === "trip" ? "tripEvent" : kind),
       fullText,
-      x: Math.round(cx + rx * Math.cos(angle)),
-      y: Math.round(cy + ry * Math.sin(angle)),
-      r: Math.min(43, 35 + Math.min(evidenceCount, 3) * 2.5),
-      seed: hashSeed(h.memory_id),
+      x,
+      y,
+      r: Math.min(46, 36 + Math.min(evidenceCount, 3) * 3),
+      seed,
       pending: h.confirmation === "pending",
-    });
-
-    edges.push({
-      id: `hub:${h.memory_id}`,
-      from: "__space__",
-      to: h.memory_id,
-      kind: "hub",
-      label: t(kind === "trip" ? "tripEvent" : kind),
     });
   });
 
+  // Connect memories that share an underlying conversation or document source.
   const bySource = new Map<string, string[]>();
   for (const h of ordered) {
     for (const c of h.citations) {
@@ -154,6 +155,30 @@ function buildGraph(
     }
   }
 
+  // Soft chain between same-category memories when no source edge connects them yet.
+  const byKind = new Map<CanvasNode["kind"], CanvasNode[]>();
+  for (const node of nodes) {
+    const list = byKind.get(node.kind) ?? [];
+    list.push(node);
+    byKind.set(node.kind, list);
+  }
+  for (const [kind, group] of byKind) {
+    for (let i = 0; i + 1 < group.length; i++) {
+      const a = group[i];
+      const b = group[i + 1];
+      const pair = [a.id, b.id].sort().join("::");
+      if (seenPairs.has(pair)) continue;
+      seenPairs.add(pair);
+      edges.push({
+        id: `kind:${pair}`,
+        from: a.id,
+        to: b.id,
+        kind: "hub",
+        label: t(kind === "trip" ? "tripEvent" : kind),
+      });
+    }
+  }
+
   return { nodes, edges };
 }
 
@@ -176,12 +201,11 @@ function curveGeometry(a: CanvasNode, b: CanvasNode, bend = 16) {
 
 export function MemoryCanvas({
   hits,
-  spaceLabel,
   selectedId,
   onSelect,
 }: {
   hits: MemoryHit[];
-  spaceLabel: string;
+  spaceLabel?: string;
   selectedId?: string;
   onSelect: (memoryId: string) => void;
 }) {
@@ -196,10 +220,7 @@ export function MemoryCanvas({
     originY: number;
   } | null>(null);
 
-  const { nodes, edges } = useMemo(
-    () => buildGraph(hits, spaceLabel, t),
-    [hits, spaceLabel, t],
-  );
+  const { nodes, edges } = useMemo(() => buildGraph(hits, t), [hits, t]);
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
