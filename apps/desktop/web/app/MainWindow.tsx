@@ -408,37 +408,6 @@ export function MainWindow({
         inspect={inspect}
         openPending={() => openMemory("pending")}
         resume={resume}
-        retrievalGraph={
-          !library && !memory ? (
-            <RetrievalGraph
-              searching={!!pending}
-              pendingQuestion={pending?.question}
-              pendingRefs={pending?.references}
-              activeTurn={
-                point && point.chat === selected
-                  ? active.turns[point.step]
-                  : active.turns.at(-1)
-              }
-              recentMemories={memories}
-              newItems={memoryNotice}
-              spaceName={space ? spaceLabel(space, t) : t("personalSpace")}
-              onSelectMemory={(id) => openMemory(id)}
-              onInspectTurn={
-                active.turns.length > 0
-                  ? () => {
-                      const step = active.turns.length - 1;
-                      const turn = active.turns[step];
-                      setPoint({
-                        chat: selected,
-                        step,
-                        created: turn.created ?? 0,
-                      });
-                    }
-                  : undefined
-              }
-            />
-          ) : undefined
-        }
         settings={settings()}
         showLibrary={() => {
           setSidebar(false);
@@ -795,7 +764,7 @@ export function MainWindow({
                   {composer}
                   <CaptureTray visible={trayOver} wikiProfile={wikiProfile} />
                 </section>
-                {point && !quick && point.chat === selected && (
+                {point && !quick && point.chat === selected ? (
                   <TurnPanel
                     key={`${point.chat}-${point.step}-${space?.id ?? ""}`}
                     point={point}
@@ -806,6 +775,36 @@ export function MainWindow({
                     edit={(initialNote) => setNotes({ initialNote })}
                     editing={!!notes}
                   />
+                ) : (
+                  !quick && (
+                    <aside className="retrieval-right-rail">
+                      <RetrievalGraph
+                        searching={!!pending}
+                        pendingQuestion={pending?.question}
+                        pendingRefs={pending?.references}
+                        activeTurn={active.turns.at(-1)}
+                        recentMemories={memories}
+                        newItems={memoryNotice}
+                        spaceName={
+                          space ? spaceLabel(space, t) : t("personalSpace")
+                        }
+                        onSelectMemory={(id) => openMemory(id)}
+                        onInspectTurn={
+                          active.turns.length > 0
+                            ? () => {
+                                const step = active.turns.length - 1;
+                                const turn = active.turns[step];
+                                setPoint({
+                                  chat: selected,
+                                  step,
+                                  created: turn.created ?? 0,
+                                });
+                              }
+                            : undefined
+                        }
+                      />
+                    </aside>
+                  )
                 )}
               </div>
           </>

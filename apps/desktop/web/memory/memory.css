@@ -36,6 +36,61 @@
   gap: 4px;
 }
 
+.memory-header-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.memory-header-search {
+  width: clamp(140px, 18vw, 210px);
+  height: 30px;
+}
+
+.memory-header-tabs {
+  padding: 0;
+  border-bottom: none;
+}
+
+.memory-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: #f1ece2;
+  border: 1px solid #e6ddd0;
+}
+
+.memory-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: #6b5f52;
+  background: transparent;
+}
+
+.memory-view-switch button[aria-pressed="true"] {
+  background: #fffdf9;
+  color: #1f1b16;
+  box-shadow: 0 1px 3px rgba(45, 32, 18, 0.08);
+}
+
+.memory-incoming-top {
+  margin: 0;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-top: none;
+  padding: 7px clamp(16px, 2.4vw, 28px);
+}
+
 .memory-space-select {
   border: 1px solid transparent;
   background: transparent;
@@ -109,6 +164,18 @@
   grid-template-columns: clamp(260px, 31vw, 340px) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+}
+
+.memory-workspace.mode-graph {
+  grid-template-columns: minmax(0, 1fr) clamp(290px, 30vw, 370px);
+}
+
+.memory-graph-stage {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  border-right: 1px solid var(--line);
+  display: flex;
 }
 
 /* Left hairline list pane */

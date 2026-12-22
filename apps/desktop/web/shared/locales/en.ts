@@ -549,4 +549,11 @@ export const en = {
   retrievalGraphCurrent: "Current turn",
   retrievalGraphNew: "New",
   retrievalGraphHint: "Click a node to inspect",
+  memoryViewGraph: "Graph",
+  memoryViewList: "List",
+  memoryGraphLabel: "Memory relation graph",
+  graphSameSource: "Same source",
+  graphZoomIn: "Zoom in",
+  graphZoomOut: "Zoom out",
+  graphResetView: "Reset view",
 };

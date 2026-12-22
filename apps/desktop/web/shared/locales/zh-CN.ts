@@ -517,4 +517,11 @@ export const zh: Record<keyof typeof en, string> = {
   retrievalGraphCurrent: "当前问题",
   retrievalGraphNew: "新记住",
   retrievalGraphHint: "点击节点查看详情",
+  memoryViewGraph: "图谱",
+  memoryViewList: "列表",
+  memoryGraphLabel: "记忆关系图谱",
+  graphSameSource: "同源关联",
+  graphZoomIn: "放大",
+  graphZoomOut: "缩小",
+  graphResetView: "重置视角",
 };

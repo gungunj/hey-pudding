@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelLeft, Search, X } from "lucide-react";
+import { LayoutList, Network, PanelLeft, Search, X } from "lucide-react";
+import { MemoryCanvas } from "./MemoryCanvas";
 import { scopeOf, useSession } from "../chat/session";
 import { useDisk } from "../chat/workspace";
 import {
@@ -56,6 +57,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
   const disabled = !!useDisk((s) => s.error) || !!useModel((s) => s.run);
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<"graph" | "list">("graph");
   const [kind, setKind] = useState<KindFilter>(
     initial === "pending" ? "pending" : "",
   );
@@ -323,6 +325,60 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             {page.hits.length + page.passages.length}
           </span>
         )}
+        <div className="memory-header-controls">
+          <div className="memory-search-box memory-header-search">
+            <Search size={14} />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label={t(kind ? "searchMemories" : "searchMemoryText")}
+              placeholder={t(kind ? "searchMemories" : "searchMemoryText")}
+              value={query}
+              onChange={(e) => {
+                setPage(undefined);
+                setQuery(e.target.value);
+                setFocus("");
+                setNotice("");
+                setNoticeMemoryId(undefined);
+              }}
+            />
+          </div>
+          <div className="memory-tabs memory-header-tabs" role="tablist">
+            {FILTER_TABS.map((k) => (
+              <button
+                key={k || "all"}
+                role="tab"
+                aria-selected={kind === k}
+                onClick={() => {
+                  if (k !== kind) setPage(undefined);
+                  setEditInitial(false);
+                  setKind(k);
+                  setFocus("");
+                }}
+              >
+                {k ? t(k) : t("allMemories")}
+              </button>
+            ))}
+          </div>
+          <div className="memory-view-switch" role="group">
+            <button
+              type="button"
+              aria-pressed={viewMode === "graph"}
+              onClick={() => setViewMode("graph")}
+            >
+              <Network size={13} />
+              {t("memoryViewGraph")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+            >
+              <LayoutList size={13} />
+              {t("memoryViewList")}
+            </button>
+          </div>
+        </div>
       </header>
 
       {notice && (
@@ -357,85 +413,70 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
         </div>
       )}
 
-      <div className="memory-workspace">
-        <aside className="memory-list-pane">
-          <div className="memory-search-box">
-            <Search size={15} />
-            <input
-              ref={searchRef}
-              type="search"
-              aria-label={t(kind ? "searchMemories" : "searchMemoryText")}
-              placeholder={t(kind ? "searchMemories" : "searchMemoryText")}
-              value={query}
-              onChange={(e) => {
-                setPage(undefined);
-                setQuery(e.target.value);
-                setFocus("");
+      {((page?.pending_count ?? 0) > 0 || kind === "pending") && (
+        <div className="memory-incoming-banner memory-incoming-top" role="status">
+          <span className="truncate">
+            {t("incomingSuggestionsBanner", {
+              count: page?.pending_count ?? 0,
+            })}
+          </span>
+          <div className="memory-incoming-actions">
+            {kind === "pending" ? (
+              <button
+                className="btn-link"
+                onClick={() => {
+                  setPage(undefined);
+                  setKind("");
+                  setFocus("");
+                }}
+              >
+                {t("backToAllMemories")}
+              </button>
+            ) : (
+              <>
+                <button
+                  className="btn-link"
+                  disabled={disabled || busy}
+                  onClick={() => void acceptAllPending()}
+                >
+                  {t("acceptAllSuggestions")}
+                </button>
+                <button
+                  className="btn-link"
+                  onClick={() => {
+                    setPage(undefined);
+                    setKind("pending");
+                    setFocus("");
+                  }}
+                >
+                  {t("viewSuggestions")}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div
+        className={`memory-workspace${viewMode === "graph" ? " mode-graph" : ""}`}
+      >
+        {viewMode === "graph" ? (
+          <div className="memory-graph-stage">
+            <MemoryCanvas
+              hits={page?.hits ?? []}
+              spaceLabel={currentScopeLabel}
+              selectedId={id}
+              onSelect={(memoryId) => {
+                setSelectedPassage(undefined);
+                setFocus(memoryId);
+                setEditInitial(false);
                 setNotice("");
                 setNoticeMemoryId(undefined);
               }}
             />
           </div>
-          <div className="memory-tabs" role="tablist">
-            {FILTER_TABS.map((k) => (
-              <button
-                key={k || "all"}
-                role="tab"
-                aria-selected={kind === k}
-                onClick={() => {
-                  if (k !== kind) setPage(undefined);
-                  setEditInitial(false);
-                  setKind(k);
-                  setFocus("");
-                }}
-              >
-                {k ? t(k) : t("allMemories")}
-              </button>
-            ))}
-          </div>
-          {((page?.pending_count ?? 0) > 0 || kind === "pending") && (
-            <div className="memory-incoming-banner" role="status">
-              <span className="truncate">
-                {t("incomingSuggestionsBanner", {
-                  count: page?.pending_count ?? 0,
-                })}
-              </span>
-              <div className="memory-incoming-actions">
-                {kind === "pending" ? (
-                  <button
-                    className="btn-link"
-                    onClick={() => {
-                      setPage(undefined);
-                      setKind("");
-                      setFocus("");
-                    }}
-                  >
-                    {t("backToAllMemories")}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      className="btn-link"
-                      disabled={disabled || busy}
-                      onClick={() => void acceptAllPending()}
-                    >
-                      {t("acceptAllSuggestions")}
-                    </button>
-                    <button
-                      className="btn-link"
-                      onClick={() => {
-                        setPage(undefined);
-                        setKind("pending");
-                        setFocus("");
-                      }}
-                    >
-                      {t("viewSuggestions")}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
+        ) : (
+        <aside className="memory-list-pane">
           <div
             className="memory-list"
             onKeyDown={(e) => {
@@ -544,6 +585,7 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
             )}
           </div>
         </aside>
+        )}
 
         <div className="memory-detail-pane">
           {passage ? (

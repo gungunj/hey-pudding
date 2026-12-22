@@ -1,8 +1,26 @@
-.retrieval-graph-panel {
-  margin-top: 8px;
-  border-radius: 12px;
+.retrieval-right-rail {
+  width: clamp(256px, 27vw, 320px);
+  flex: none;
+  border-left: 1px solid var(--line);
   background: #faf6ef;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+
+@media (max-width: 820px) {
+  .retrieval-right-rail {
+    display: none;
+  }
+}
+
+.retrieval-graph-panel {
+  border-radius: 14px;
+  background: #fffdf9;
   border: 1px solid #eadfce;
+  box-shadow: 0 2px 8px rgba(45, 32, 18, 0.04);
   overflow: hidden;
   flex: none;
 }
