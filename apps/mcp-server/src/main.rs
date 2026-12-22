@@ -1,8 +1,11 @@
 //! Standalone JSON-RPC stdio server for external MCP clients.
 use agent_core::mcp::{access, list_json, DOCUMENT, ELIGIBLE};
-use agent_core::memory::service::{decode, invalid, query, string, unavailable, write, R};
-use rusqlite::{params, Connection, TransactionBehavior};
+use agent_core::memory::claims::{get_claim_detail, ClaimLifecycle, EpistemicModality, SpeakerAttribution};
+use agent_core::memory::semantic::{expand_edges_1hop, resolve_entities};
+use agent_core::memory::service::{decode, invalid, now, query, string, unavailable, write, R};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value as V};
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -15,6 +18,39 @@ enum HandshakeState {
     Uninitialized,
     Initializing,
     Ready,
+}
+
+fn is_shared_memory(db: &Connection, scope_id: &str, mem_id: &str) -> R<bool> {
+    Ok(db.query_row(
+        &format!(
+            "SELECT EXISTS(
+                SELECT 1 FROM memories m
+                JOIN mcp_shares a ON a.scope_id=m.scope_id AND a.kind='memory'
+                  AND a.item=m.id AND a.revision=CAST(m.version AS TEXT)
+                WHERE m.scope_id=?1 AND m.id=?2 AND {ELIGIBLE}
+            )"
+        ),
+        params![scope_id, mem_id],
+        |r| r.get(0),
+    )?)
+}
+
+fn shared_relations(db: &Connection, scope_id: &str, mem_id: &str) -> R<Vec<V>> {
+    let edges = expand_edges_1hop(db, scope_id, "memory", mem_id, false, 5)?;
+    let mut out = Vec::new();
+    for edge in edges {
+        if edge.dst_kind == "memory" && is_shared_memory(db, scope_id, &edge.dst_id)? {
+            out.push(json!({
+                "relation": edge.relation.as_str(),
+                "target_kind": edge.dst_kind,
+                "target_id": edge.dst_id,
+            }));
+        }
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
@@ -32,6 +68,9 @@ fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
     let mut hits = vec![];
     let mut bytes = 8192usize - 12;
     if tool == "fetch_memory" {
+        // 1. Collect explicitly shared memory IDs matching text directly.
+        let mut candidate_ids: Vec<String> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut st = db.prepare(&format!(
             "SELECT m.id FROM memories m JOIN mcp_shares a ON a.scope_id=m.scope_id AND a.kind='memory' AND a.item=m.id AND a.revision=CAST(m.version AS TEXT)
             WHERE m.scope_id=?1 AND {ELIGIBLE} AND (instr(lower(m.body),?2)>0 OR instr(lower(m.title),?2)>0)
@@ -40,6 +79,31 @@ fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
         let mut rows = st.query(params![s, q])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
+            if seen.insert(id.clone()) {
+                candidate_ids.push(id);
+            }
+        }
+        // 2. Supplement via Phase 3 semantic entity aliases & mentions, strictly gated by `mcp_shares`.
+        if candidate_ids.len() < limit as usize {
+            if let Ok(entities) = resolve_entities(db, s, &q, 10) {
+                for ent in entities {
+                    let mut mst = db.prepare(
+                        "SELECT source_id FROM semantic_mentions
+                         WHERE scope_id=?1 AND entity_id=?2 AND source_kind='memory'
+                         ORDER BY created_at DESC",
+                    )?;
+                    let ids: Vec<String> = mst
+                        .query_map(params![s, ent.id], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    for id in ids {
+                        if is_shared_memory(db, s, &id)? && seen.insert(id.clone()) {
+                            candidate_ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        for id in candidate_ids {
             let m = query::record(db, s, &id)?;
             if m["status"] != "active" {
                 continue;
@@ -49,7 +113,28 @@ fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
                 "SELECT json_object('kind',o.kind,'source_id',o.id,'revision',o.revision,'locator',json(e.locator)) FROM memory_evidence e JOIN memory_sources o ON o.id=e.source_id WHERE e.memory_id=? ORDER BY e.rowid LIMIT 5",
                 &id,
             )?;
-            let hit = json!({"memory_id":id,"kind":m["kind"],"body":m["body"],"version":m["version"],"citations":citations});
+            let mut hit = json!({
+                "memory_id": id,
+                "kind": m["kind"],
+                "body": m["body"],
+                "version": m["version"],
+                "citations": citations,
+            });
+            if let Some(detail) = get_claim_detail(db, s, &id)? {
+                hit["claim"] = json!({
+                    "subject": detail.subject,
+                    "predicate": detail.predicate,
+                    "value": detail.value,
+                    "condition": detail.condition_text,
+                    "speaker": detail.speaker.as_str(),
+                    "modality": detail.modality.as_str(),
+                    "lifecycle": detail.lifecycle.as_str(),
+                });
+            }
+            let rels = shared_relations(db, s, &id)?;
+            if !rels.is_empty() {
+                hit["relations"] = json!(rels);
+            }
             let size = hit.to_string().len() + 1;
             if size > bytes {
                 break;
@@ -73,9 +158,20 @@ fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
         ))?;
         let mut rows = st.query(params![s, q, limit as i64])?;
         while let Some(row) = rows.next()? {
-            let hit = json!({
+            let topic: Option<String> = row.get(5)?;
+            let page_id: Option<String> = match topic.as_deref() {
+                Some(t) => db
+                    .query_row(
+                        "SELECT page_id FROM wiki_pages WHERE scope_id='personal' AND lower(title)=lower(?1)",
+                        [t],
+                        |r| r.get(0),
+                    )
+                    .optional()?,
+                None => None,
+            };
+            let mut hit = json!({
                 "document": row.get::<_, String>(0)?,
-                "topic": row.get::<_, Option<String>>(5)?,
+                "topic": topic,
                 "excerpt": row.get::<_, String>(4)?,
                 "citation": {
                     "source_id": row.get::<_, String>(1)?,
@@ -83,6 +179,9 @@ fn lookup(db: &Connection, s: &str, tool: &str, args: &V) -> R<V> {
                     "locator": decode(row.get(3)?)?,
                 }
             });
+            if let Some(pid) = page_id {
+                hit["page_id"] = json!(pid);
+            }
             let size = hit.to_string().len() + 1;
             if size > bytes {
                 break;
@@ -114,19 +213,22 @@ fn call(db: &mut Connection, token: &str, tool: &str, args: &V) -> R<V> {
             lookup(&tx, &grant.scope_id, tool, args)?
         }
         "store_memory" if grant.can_suggest => {
-            if fields
-                .keys()
-                .any(|v| !matches!(v.as_str(), "op_id" | "body" | "kind"))
-            {
+            if fields.keys().any(|v| {
+                !matches!(
+                    v.as_str(),
+                    "op_id" | "body" | "kind" | "subject" | "predicate" | "value" | "condition"
+                )
+            }) {
                 return Err(invalid());
             }
+            let kind = string(args, "kind")?;
             let request = json!({
                 "op_id": string(args, "op_id")?,
                 "action": "store",
                 "scope_id": grant.scope_id,
                 "client": grant.client,
                 "body": string(args, "body")?,
-                "kind": string(args, "kind")?,
+                "kind": kind,
             });
             let result = write::run(
                 &tx,
@@ -135,6 +237,53 @@ fn call(db: &mut Connection, token: &str, tool: &str, args: &V) -> R<V> {
                 &format!("mcp:{}", grant.id),
                 None,
             )?;
+            if let (Some(mem_id), Some(sub), Some(pred), Some(val)) = (
+                result["memory_id"].as_str(),
+                args.get("subject").and_then(V::as_str).map(str::trim),
+                args.get("predicate").and_then(V::as_str).map(str::trim),
+                args.get("value").and_then(V::as_str).map(str::trim),
+            ) {
+                if !sub.is_empty()
+                    && !pred.is_empty()
+                    && !val.is_empty()
+                    && sub.chars().count() <= 120
+                    && pred.chars().count() <= 120
+                    && val.chars().count() <= 240
+                {
+                    let cond = args
+                        .get("condition")
+                        .and_then(V::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if cond.chars().count() <= 240 {
+                        let lifecycle = match kind {
+                            "event" => ClaimLifecycle::EventInstance,
+                            "preference" => ClaimLifecycle::Preference,
+                            _ => ClaimLifecycle::DurableConditional,
+                        };
+                        let ts = now();
+                        tx.execute(
+                            "INSERT INTO claim_details(
+                                memory_id,scope_id,subject,predicate,value,condition_text,
+                                speaker_attribution,epistemic_modality,lifecycle,created_at,updated_at
+                             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?10)
+                             ON CONFLICT(memory_id) DO NOTHING",
+                            params![
+                                mem_id,
+                                grant.scope_id,
+                                sub,
+                                pred,
+                                val,
+                                cond,
+                                SpeakerAttribution::Assistant.as_str(),
+                                EpistemicModality::Open.as_str(),
+                                lifecycle.as_str(),
+                                ts,
+                            ],
+                        )?;
+                    }
+                }
+            }
             json!({"submission":result["memory_id"],"replayed":result["replayed"],"requires_review":true})
         }
         _ => return Err(unavailable()),
@@ -160,7 +309,7 @@ fn tools(read: bool, suggest: bool) -> V {
         }
     }
     if suggest {
-        tools.push(json!({"name":"store_memory","description":"Submit a suggestion for user review. Use a unique op_id and reuse it only to retry the same submission.","inputSchema":{"type":"object","additionalProperties":false,"required":["op_id","kind","body"],"properties":{"op_id":{"type":"string","minLength":1,"maxLength":160},"kind":{"type":"string","enum":["decision","event","preference"]},"body":{"type":"string","minLength":1,"maxLength":1000}}}}));
+        tools.push(json!({"name":"store_memory","description":"Submit a suggestion for user review. Use a unique op_id and reuse it only to retry the same submission.","inputSchema":{"type":"object","additionalProperties":false,"required":["op_id","kind","body"],"properties":{"op_id":{"type":"string","minLength":1,"maxLength":160},"kind":{"type":"string","enum":["decision","event","preference"]},"body":{"type":"string","minLength":1,"maxLength":1000},"subject":{"type":"string","maxLength":120},"predicate":{"type":"string","maxLength":120},"value":{"type":"string","maxLength":240},"condition":{"type":"string","maxLength":240}}}}));
     }
     json!({"tools":tools})
 }
@@ -509,5 +658,172 @@ mod tests {
             .unwrap()
             .len();
         assert_eq!(hits, 1);
+    }
+
+    #[test]
+    fn mcp_uses_semantic_aliases_claims_and_filters_unshared_relations() {
+        use agent_core::memory::claims::{store_claim, ClaimInput};
+        use agent_core::memory::semantic::{
+            record_mention, upsert_edge, upsert_entity, EdgeOrigin, EdgeRelation, EntityKind,
+            NewEdge, NewMention,
+        };
+
+        let mut db = agent_core::storage::initialize(Connection::open_in_memory().unwrap()).unwrap();
+        let s = project(&mut db);
+        let token = grant(&mut db, &s, true, true)["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let primary = store_claim(
+            &mut db,
+            &ClaimInput {
+                scope_id: s.clone(),
+                op_id: "mcp-v4-1".into(),
+                title: "Local Storage".into(),
+                body: "Desktop prototype stores notes locally".into(),
+                subject: "Atlas".into(),
+                predicate: "storage".into(),
+                value: "SQLite".into(),
+                condition_text: "local demo".into(),
+                speaker: SpeakerAttribution::User,
+                modality: EpistemicModality::Confirmed,
+                lifecycle: ClaimLifecycle::DurableConditional,
+                entity_kind: None,
+                due_date: None,
+                origin: None,
+                context_origins: vec![],
+            },
+        )
+        .unwrap();
+        let shared_dep = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": s,
+                "op_id": "mcp-v4-dep-shared",
+                "kind": "decision",
+                "title": "WAL",
+                "body": "Enable WAL mode"
+            }),
+        )
+        .unwrap();
+        let shared_dep_id = shared_dep["memory_id"].as_str().unwrap().to_owned();
+        let private_dep = execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": s,
+                "op_id": "mcp-v4-dep-private",
+                "kind": "decision",
+                "title": "Private",
+                "body": "Secret internal token"
+            }),
+        )
+        .unwrap();
+        let private_dep_id = private_dep["memory_id"].as_str().unwrap().to_owned();
+
+        // Bind alias "A1-DB" to primary memory (body does not contain "A1-DB").
+        let ent = upsert_entity(
+            &db,
+            &s,
+            EntityKind::Project,
+            "Atlas",
+            "Project Atlas",
+            &["A1-DB"],
+        )
+        .unwrap();
+        record_mention(
+            &db,
+            &NewMention {
+                scope_id: s.clone(),
+                source_kind: "memory".into(),
+                source_id: primary.memory_id.clone(),
+                surface: "A1-DB".into(),
+                entity_id: Some(ent.id),
+                binding_origin: "explicit".into(),
+            },
+        )
+        .unwrap();
+
+        // Add two deterministic edges: one to shared_dep, one to private_dep.
+        upsert_edge(
+            &db,
+            &NewEdge {
+                scope_id: s.clone(),
+                src_kind: "memory".into(),
+                src_id: primary.memory_id.clone(),
+                dst_kind: "memory".into(),
+                dst_id: shared_dep_id.clone(),
+                relation: EdgeRelation::DependsOn,
+                origin: EdgeOrigin::Deterministic,
+                evidence_id: None,
+            },
+        )
+        .unwrap();
+        upsert_edge(
+            &db,
+            &NewEdge {
+                scope_id: s.clone(),
+                src_kind: "memory".into(),
+                src_id: primary.memory_id.clone(),
+                dst_kind: "memory".into(),
+                dst_id: private_dep_id.clone(),
+                relation: EdgeRelation::DependsOn,
+                origin: EdgeOrigin::Deterministic,
+                evidence_id: None,
+            },
+        )
+        .unwrap();
+
+        // Share only primary and shared_dep (leave private_dep unshared).
+        for id in [&primary.memory_id, &shared_dep_id] {
+            execute(
+                &mut db,
+                &json!({
+                    "action": "mcp_share",
+                    "scope_id": s,
+                    "kind": "memory",
+                    "id": id,
+                    "revision": "1",
+                    "shared": true
+                }),
+            )
+            .unwrap();
+        }
+
+        // Alias search finds primary, attaches claim metadata, and exposes ONLY shared_dep edge.
+        let res = call(&mut db, &token, "fetch_memory", &json!({"query": "A1-DB"})).unwrap();
+        let hits = res["hits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["memory_id"], primary.memory_id);
+        assert_eq!(hits[0]["claim"]["value"], "SQLite");
+        assert_eq!(hits[0]["claim"]["condition"], "local demo");
+        let rels = hits[0]["relations"].as_array().unwrap();
+        assert_eq!(rels.len(), 1);
+        assert_eq!(rels[0]["target_id"], shared_dep_id);
+        assert!(!res.to_string().contains(&private_dep_id));
+
+        // External store_memory with optional claim metadata lands in Pending with claim_details.
+        let sub = call(
+            &mut db,
+            &token,
+            "store_memory",
+            &json!({
+                "op_id": "mcp-claim-sub",
+                "kind": "decision",
+                "body": "Use FTS5 for local search",
+                "subject": "Atlas",
+                "predicate": "search",
+                "value": "FTS5",
+                "condition": "local"
+            }),
+        )
+        .unwrap();
+        assert_eq!(sub["requires_review"], true);
+        let sub_id = sub["submission"].as_str().unwrap();
+        let detail = get_claim_detail(&db, &s, sub_id).unwrap().unwrap();
+        assert_eq!(detail.value, "FTS5");
+        assert_eq!(detail.speaker, SpeakerAttribution::Assistant);
     }
 }
