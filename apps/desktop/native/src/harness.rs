@@ -201,6 +201,189 @@ struct BoundTurn {
     retrieval: Option<RetrievalSummary>,
 }
 
+const MAX_RETRIEVAL_TERMS: usize = 10;
+
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
+    )
+}
+
+fn is_cjk_splitter(ch: char) -> bool {
+    matches!(
+        ch,
+        '的' | '了' | '吗' | '呢' | '吧' | '啊' | '呀' | '哦' | '把' | '被' | '给' | '让' | '在'
+            | '是' | '有' | '和' | '与' | '对' | '为' | '我' | '你' | '他' | '她' | '它' | '们'
+            | '这' | '那' | '什' | '么' | '怎' | '哪' | '用' | '请' | '帮' | '问' | '说'
+            | '要' | '想' | '能' | '会' | '就' | '都' | '也' | '还' | '很' | '太' | '最' | '更'
+    )
+}
+
+fn is_stopword(term: &str) -> bool {
+    matches!(
+        term,
+        "the"
+            | "and"
+            | "this"
+            | "that"
+            | "tell"
+            | "what"
+            | "when"
+            | "where"
+            | "how"
+            | "why"
+            | "about"
+            | "with"
+            | "for"
+            | "have"
+            | "has"
+            | "had"
+            | "please"
+            | "does"
+            | "did"
+            | "are"
+            | "was"
+            | "were"
+            | "can"
+            | "could"
+            | "you"
+            | "your"
+            | "would"
+            | "from"
+            | "into"
+            | "want"
+            | "should"
+            | "need"
+            | "our"
+            | "their"
+            | "there"
+            | "which"
+            | "been"
+            | "being"
+            | "帮我"
+            | "请问"
+            | "怎么"
+            | "如何"
+            | "什么"
+            | "时候"
+            | "一个"
+            | "这个"
+            | "那个"
+            | "哪些"
+            | "可以"
+            | "需要"
+            | "介绍"
+            | "一下"
+            | "关于"
+            | "还有"
+            | "是否"
+            | "多少"
+            | "告诉"
+            | "详细"
+            | "资料"
+            | "文档"
+            | "知识"
+            | "根据"
+            | "为什么"
+            | "为何"
+            | "按照"
+    )
+}
+
+/// Extract searchable Latin tokens and CJK terms/bigrams from a natural-language question
+/// so `evidence::lookup`'s span matcher works on conversational desktop prompts.
+fn extract_retrieval_terms(query: &str) -> Vec<String> {
+    use std::collections::HashSet;
+
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut latin_terms: Vec<String> = Vec::new();
+    let mut cjk_terms: Vec<String> = Vec::new();
+
+    let mut latin_buf = String::new();
+    let mut cjk_buf: Vec<char> = Vec::new();
+
+    let flush_latin = |buf: &mut String, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if buf.is_empty() {
+            return;
+        }
+        let token = std::mem::take(buf);
+        let lower = token.to_lowercase();
+        let keep = (lower.len() >= 3
+            || (lower.len() >= 2 && token.chars().any(|c| c.is_ascii_digit())))
+            && !is_stopword(&lower);
+        if keep && seen.insert(lower) {
+            out.push(token);
+        }
+    };
+
+    let flush_cjk = |buf: &mut Vec<char>, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if buf.len() < 2 {
+            buf.clear();
+            return;
+        }
+        let chars = std::mem::take(buf);
+        if chars.len() <= 4 {
+            let whole: String = chars.iter().collect();
+            if !is_stopword(&whole) && seen.insert(whole.clone()) {
+                out.push(whole);
+            }
+        }
+        if chars.len() > 2 {
+            for pair in chars.windows(2) {
+                let bigram: String = pair.iter().collect();
+                if !is_stopword(&bigram) && seen.insert(bigram.clone()) {
+                    out.push(bigram);
+                }
+            }
+        }
+    };
+
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+            latin_buf.push(ch);
+        } else if is_cjk(ch) {
+            flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+            if is_cjk_splitter(ch) {
+                flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+            } else {
+                cjk_buf.push(ch);
+            }
+        } else {
+            flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+            flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+        }
+    }
+    flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+    flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+
+    // Prefer more specific (longer / capitalized) Latin terms first, then CJK terms.
+    latin_terms.sort_by(|a, b| {
+        let a_cap = a.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        let b_cap = b.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        b_cap.cmp(&a_cap).then_with(|| b.len().cmp(&a.len()))
+    });
+
+    let mut combined = Vec::with_capacity(MAX_RETRIEVAL_TERMS);
+    for t in latin_terms.into_iter().chain(cjk_terms.into_iter()) {
+        if combined.len() >= MAX_RETRIEVAL_TERMS {
+            break;
+        }
+        combined.push(t);
+    }
+
+    if combined.is_empty() && trimmed.chars().count() >= 2 {
+        combined.push(trimmed.to_owned());
+    }
+    combined
+}
+
 fn retrieve_v4_references(
     db: &Connection,
     scope_id: &str,
@@ -209,25 +392,72 @@ fn retrieve_v4_references(
     references: &mut Vec<Reference>,
     binding_refs: &mut Vec<Value>,
 ) -> RetrievalSummary {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
-    let mut session = RetrievalSession::new(
-        scope_id,
-        RetrievalBudget::default(),
-        CancellationToken::new(),
-    );
-    let op = RetrievalOp::Search {
-        query: query.to_owned(),
-        sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
-        limit: Some(8),
+    let terms = extract_retrieval_terms(query);
+    if terms.is_empty() {
+        return RetrievalSummary {
+            found: 0,
+            read: 0,
+            added_references: 0,
+            stop_reason: StopReason::SimpleQuerySkipped,
+        };
+    }
+
+    let budget = RetrievalBudget {
+        max_reads: terms.len().max(6) + 2,
+        ..RetrievalBudget::default()
     };
-    let stop_reason = match session.execute_op(db, &op) {
-        Ok(_) => StopReason::SufficientEvidence,
-        Err(reason) => reason,
-    };
+    let mut session = RetrievalSession::new(scope_id, budget, CancellationToken::new());
+    let mut stop_reason = StopReason::SufficientEvidence;
+    let mut hit_scores: HashMap<(EvidenceKind, String, String), usize> = HashMap::new();
+
+    for term in &terms {
+        let op = RetrievalOp::Search {
+            query: term.clone(),
+            sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
+            limit: Some(8),
+        };
+        match session.execute_op(db, &op) {
+            Ok(agent_runtime::retrieval::OpOutcome::Hits { hits, .. }) => {
+                for hit in hits {
+                    let key = (
+                        hit.kind,
+                        hit.span.source_ref.scope_id.clone(),
+                        hit.span.source_ref.native_key.clone(),
+                    );
+                    *hit_scores.entry(key).or_insert(0) += 1;
+                }
+            }
+            Ok(_) => {}
+            Err(StopReason::DuplicateOp | StopReason::NoProgress) => continue,
+            Err(reason) => {
+                stop_reason = reason;
+                break;
+            }
+        }
+    }
+
+    // Rank hits by how many distinct query terms matched, preserving discovery order on ties.
+    let mut ranked_hits: Vec<(usize, usize, &agent_core::memory::evidence::EvidenceHit)> = session
+        .hits
+        .iter()
+        .enumerate()
+        .map(|(idx, hit)| {
+            let key = (
+                hit.kind,
+                hit.span.source_ref.scope_id.clone(),
+                hit.span.source_ref.native_key.clone(),
+            );
+            let score = hit_scores.get(&key).copied().unwrap_or(1);
+            (score, idx, hit)
+        })
+        .collect();
+    ranked_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
     let mut seen_memories: HashSet<(String, String)> = HashSet::new();
     let mut seen_wiki_pages: HashSet<String> = HashSet::new();
+    let mut wiki_excerpt_bytes: usize = 0;
     for (key, reference) in binding_refs.iter().zip(references.iter()) {
         match reference {
             Reference::Memory { .. } | Reference::Trip { .. } => {
@@ -238,7 +468,8 @@ fn retrieve_v4_references(
                     seen_memories.insert((sc.to_owned(), id.to_owned()));
                 }
             }
-            Reference::Wiki { .. } => {
+            Reference::Wiki { excerpt, .. } => {
+                wiki_excerpt_bytes += excerpt.len();
                 if let Some(page) = key.get("page").and_then(Value::as_str) {
                     seen_wiki_pages.insert(page.trim().to_lowercase());
                 }
@@ -256,7 +487,7 @@ fn retrieve_v4_references(
         .count();
     let mut added = 0usize;
 
-    for hit in &session.hits {
+    for (_, _, hit) in ranked_hits {
         match hit.kind {
             EvidenceKind::Memory if mem_count < 2 => {
                 let src_scope = hit.span.source_ref.scope_id.as_str();
@@ -284,13 +515,16 @@ fn retrieve_v4_references(
                 let Ok(excerpt) = outbound::memory_excerpt(&record) else {
                     continue;
                 };
-                if excerpt.trim().is_empty() || excerpt.chars().count() > 1200 {
+                if excerpt.trim().is_empty() || excerpt.len() > 1200 {
                     continue;
                 }
                 let candidate = Reference::Memory {
                     category: category.to_owned(),
                     excerpt,
                 };
+                if references.contains(&candidate) {
+                    continue;
+                }
                 references.push(candidate);
                 binding_refs.push(serde_json::json!({
                     "id": mem_id,
@@ -306,7 +540,17 @@ fn retrieve_v4_references(
                     continue;
                 }
                 let excerpt = hit.span.excerpt.trim();
-                if excerpt.is_empty() || excerpt.chars().count() > 2000 {
+                if hit.title.trim().is_empty()
+                    || hit.title.len() > 512
+                    || excerpt.is_empty()
+                    || wiki_excerpt_bytes + excerpt.len() > 6000
+                {
+                    continue;
+                }
+                if references
+                    .iter()
+                    .any(|r| matches!(r, Reference::Wiki { title, .. } if title == &hit.title))
+                {
                     continue;
                 }
                 let page = hit.span.source_ref.native_key.clone();
@@ -325,6 +569,7 @@ fn retrieve_v4_references(
                 } else {
                     continue;
                 };
+                wiki_excerpt_bytes += excerpt.len();
                 references.push(Reference::Wiki {
                     title: hit.title.clone(),
                     excerpt: excerpt.to_owned(),
@@ -1061,5 +1306,109 @@ mod tests {
         assert!(bound.references.is_empty());
         assert!(bound.sent.is_empty());
         assert!(bound.guard.check(&db).is_ok());
+    }
+
+    #[test]
+    fn v4_retrieval_matches_natural_language_questions_in_english_and_chinese() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "h-v4-nl-mem",
+                "kind": "decision",
+                "title": "Atlas DB",
+                "body": "Atlas uses SQLite for local storage"
+            }),
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('海岸步道', 1, '海岸步道沿途有一座白色灯塔。')",
+            [],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+
+        for question in [
+            "Why did Atlas choose SQLite?",
+            "Atlas 项目为什么决定用 SQLite？",
+        ] {
+            let mut history = Vec::new();
+            let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, question)
+                .unwrap();
+            assert_eq!(bound.references.len(), 1, "question={question}");
+            assert!(matches!(&bound.references[0], Reference::Memory { .. }));
+            assert!(bound.guard.check(&db).is_ok());
+            assert!(prepare("nl".into(), local(), history, question.into(), bound.references).is_ok());
+        }
+
+        let mut history = Vec::new();
+        let wiki_q = "请帮我介绍一下海岸步道上有什么灯塔？";
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, wiki_q).unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(&bound.references[0], Reference::Wiki { version: Some(1), .. }));
+        assert!(bound.guard.check(&db).is_ok());
+        assert!(prepare("nl-wiki".into(), local(), history, wiki_q.into(), bound.references).is_ok());
+    }
+
+    #[test]
+    fn v4_retrieval_deduplicates_identical_memory_content_across_scopes() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        let proj = execute(
+            &mut db,
+            &json!({"action": "create_scope", "op_id": "h-v4-dedup-scope", "label": "Atlas"}),
+        )
+        .unwrap();
+        let proj_scope = proj["scope"]["id"].as_str().unwrap().to_owned();
+        setup_workspace_chat(&db, &proj_scope, 1);
+
+        for (scope_id, op_id) in [("personal", "h-v4-dup-1"), (proj_scope.as_str(), "h-v4-dup-2")] {
+            execute(
+                &mut db,
+                &json!({
+                    "action": "store",
+                    "scope_id": scope_id,
+                    "op_id": op_id,
+                    "kind": "preference",
+                    "title": "Reply style",
+                    "body": "Prefer concise bullet replies"
+                }),
+            )
+            .unwrap();
+        }
+
+        let bindings = json!({
+            "chat": 1,
+            "scope_id": proj_scope,
+            "preferences": true,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let question = "How should I format concise bullet replies?";
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, question)
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert_eq!(bound.sent.len(), 1);
+        assert!(bound.guard.check(&db).is_ok());
+        // Must pass context::budget::build without duplicate (category, excerpt) referenceError.
+        assert!(prepare("dedup".into(), local(), history, question.into(), bound.references).is_ok());
     }
 }
