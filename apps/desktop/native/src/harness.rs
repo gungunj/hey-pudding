@@ -240,7 +240,7 @@ fn retrieve_v4_references(
                 let candidate = Reference::Wiki {
                     title: hit.title.clone(),
                     excerpt: excerpt.to_owned(),
-                    version,
+                    version: version.and_then(|v| u64::try_from(v).ok()),
                 };
                 if !references.contains(&candidate) {
                     references.push(candidate);
@@ -290,7 +290,7 @@ fn collect_active_sources(references: &[Reference], bindings: &Value, scope_id: 
         if let Reference::Wiki { title, version, .. } = r {
             let src = SourceRef::Wiki {
                 page: title.clone(),
-                version: *version,
+                version: version.and_then(|v| i64::try_from(v).ok()),
                 material_ids: Vec::new(),
             };
             if !sources.contains(&src) {
