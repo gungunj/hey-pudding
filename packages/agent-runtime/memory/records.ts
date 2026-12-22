@@ -1,4 +1,4 @@
-import { add, day, validDates, type Source } from "@agent-runtime/memory/memory";
+import { add, day, type Source } from "@agent-runtime/memory/memory";
 
 export type Category = "decision" | "event" | "preference";
 export type Memory = {
@@ -13,19 +13,6 @@ export type Memory = {
   zone?: string;
 };
 
-const decision =
-  /^(?:项目决策|决策|决定)[：:]|^(?:我们|我|本项目|项目|团队|[\w\p{Script=Han} -]{1,32}项目).{0,24}?(?:决定(?:了)?|确定采用|最终选择|定下来用|选定).+|^(?:project decision|decision):|^(?:we|i|the team|our team) (?:have |finally )?(?:decided|chose|agreed to)\b/iu;
-const preference =
-  /^(?:个人偏好|偏好)[：:]|^我(?:个人|平时|通常|一般)?(?:更|比较|一直|通常|平时)?(?:偏好|喜欢|习惯|倾向于|自驾|开车|坐高铁|坐火车|坐飞机).*|^(?:preference:|i (?:usually |generally |normally |always )?(?:prefer|like|always use|drive|take the train|fly)\b)/i;
-const oneOffMarker =
-  /这次|这趟|本次|这周末|今次|临时|仅这次|只这一次|单次|\b(?:this time|this trip|this weekend|just this once|for this trip|this once)\b/i;
-const generalMarker =
-  /以后都|今后都|从现在开始|以后改|通常|平时|一般都|长期|\b(?:from now on|in general|usually|normally|always)\b/i;
-export function isOneOffException(text: string): boolean {
-  return oneOffMarker.test(text) && !generalMarker.test(text);
-}
-const event =
-  /^(?:待办(?:事项)?|任务|事件|日程|提醒我|帮我记得)[：: ]*.+|^(?:我(?:要|需要|得)?|我要在)?(?:今天|明天|后天|下周[一二三四五六日天]?|周[一二三四五六日天]|\d{4}-\d\d-\d\d)(?:我)?(?:要|得|需要|有|去|开会|考试|提交|交付|完成|参加|复习|开|做|发).*|^(?:我需要(?!你)|我得|我还有一个待办).+|^(?:to-?do|task|event|appointment):|^(?:remind me to|i (?:need to|have to|have (?:a|an) (?:meeting|exam|appointment|deadline)|must|will))\b/i;
 const openIssue =
   /^(?:待确认|未决问题|待定事项|open (?:issue|question)|pending decision)\s*[:：]\s*.+/i;
 const asksOpen =
@@ -84,84 +71,6 @@ export function lookupQuestion(question: string, previous?: string) {
     ? project + "项目" + question
     : "Project " + project + " " + question;
 }
-const instruction =
-  /^(?:(?:请|帮我)?记(?:住|下)|remember(?: that)?)\s*[，,：:]?\s*/i;
-
-function categoryOf(text: string): Category | undefined {
-  if (decision.test(text)) return "decision";
-  if (preference.test(text)) return "preference";
-  if (openIssue.test(text) || event.test(text)) return "event";
-}
-
-// Capture only short first-person statements and explicitly labelled entries.
-export function extract(
-  question: string,
-  source: Source,
-  now = new Date(),
-  zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-): Memory[] {
-  if (
-    question.length > 1200 ||
-    /不要记|不用记|别记|假如|举例|示例|比如|假设|如果|密码|密钥|令牌|验证码|\b(?:password|secret|token|api[ _-]?keys?|example|suppose|if|don't remember|do not remember)\b|sk-[\w-]{8,}/i.test(
-      question,
-    )
-  )
-    return [];
-  const found: Memory[] = [];
-  for (const clause of question.split(/[。；;\n]|\.\s+/)) {
-    const raw = clause
-      .trim()
-      .replace(instruction, "")
-      .replace(/\.$/, "")
-      .trim();
-    if (
-      !raw ||
-      raw.length > 240 ||
-      /[?？]|吗$|什么|哪些|怎么办|是否|可能|(?:还没|尚未|没|未|不)决定|不想记|别保存|不要保存|不用保存|还没定|还未定|不确定|建议|\b(?:maybe|might|should|could|haven't|not yet)\b/i.test(
-        raw,
-      )
-    )
-      continue;
-    const category = categoryOf(raw);
-    if (!category) continue;
-    if (category === "preference" && isOneOffException(raw)) continue;
-    const record: Memory = {
-      id: source.chat + "-" + source.step + "-" + found.length,
-      category,
-      text: raw,
-      source,
-    };
-    if (category === "event" && !openIssue.test(raw)) {
-      const today = day(zone, now);
-      const date = raw.match(
-        /\d{4}-\d\d-\d\d|今天|明天|后天|下?周[一二三四五六日天]|\b(?:today|tomorrow)\b/i,
-      )?.[0];
-      if (date) {
-        let due = date;
-        if (/今天|today/i.test(date)) due = today;
-        else if (/明天|tomorrow/i.test(date)) due = add(today, 1);
-        else if (date === "后天") due = add(today, 2);
-        else if (date.includes("周")) {
-          const weekday = (new Date(today).getUTCDay() + 6) % 7;
-          const offset =
-            "一二三四五六日".indexOf(date.at(-1)!.replace("天", "日")) -
-            weekday;
-          due = add(
-            today,
-            offset + (date.startsWith("下") || offset < 0 ? 7 : 0),
-          );
-        }
-        if (!validDates(due, due, zone, now)) continue;
-        const text = raw.replace(date, "").replace(/\s+/g, " ").trim();
-        if (!text) continue;
-        Object.assign(record, { due, zone, text });
-      }
-    }
-    found.push(record);
-  }
-  return found;
-}
-
 export function describe(m: Memory) {
   return m.due ? m.text + " · " + m.due + " (" + m.zone + ")" : m.text;
 }
