@@ -87,12 +87,6 @@ export async function submitModel(
   const { signal } = controller;
   let references: Reference[] = [];
   let sent: TurnSentRef[] = [];
-  let localRelated: {
-    id: string;
-    scopeId: string;
-    category: string;
-    version?: number;
-  }[] = [];
   let next: Run = {
     id,
     chatId: active.id,
@@ -134,6 +128,7 @@ export async function submitModel(
     if (trip && !sameRef(trip, confirmedTrip(useSession.getState().trip)))
       throw "referenceError";
   }
+  const autoRetrieve = override === undefined && !skip && automaticLookup(profile);
   let extractionId: string | undefined;
   const done = runPi(profile, question, signal, {
     async retrieve() {
@@ -141,32 +136,23 @@ export async function submitModel(
       if (override) {
         references = [...override];
         await verify();
-      } else if (!skip && automaticLookup(profile)) {
-        try {
-          references = await search();
-        } catch {
-          lookupFailed = true;
+      } else if (autoRetrieve) {
+        if (native) {
+          // Desktop mode runs automatic memory and Wiki retrieval inside Rust `prepare_turn`
+          // so retrieved sources are bound into `outbound::Guard` before any model call.
+          const trip = tripMatch(query, useSession.getState().trip);
+          if (trip) references = [trip];
+        } else {
+          try {
+            references = await search();
+          } catch {
+            lookupFailed = true;
+          }
+          const matched = matchMemories(lookup, useSession.getState().memories);
+          references.unshift(...matched.slice(0, 2).map(memoryRef));
+          const trip = tripMatch(query, useSession.getState().trip);
+          if (trip) references.unshift(trip);
         }
-        const matched = native
-          ? await recall(lookup, false)
-          : matchMemories(lookup, useSession.getState().memories);
-        const records = native
-          ? matched.filter((m) => m.outbound).slice(0, 2)
-          : matched.slice(0, 2);
-        localRelated = native
-          ? matched
-              .filter((m) => !m.outbound)
-              .slice(0, 5)
-              .map((m) => ({
-                id: m.id,
-                scopeId: m.personal ? "personal" : scope_id,
-                category: m.category,
-                ...(m.version ? { version: m.version } : {}),
-              }))
-          : [];
-        references.unshift(...records.map(memoryRef));
-        const trip = tripMatch(query, useSession.getState().trip);
-        if (trip) references.unshift(trip);
       }
       if (current(id)) {
         next = { ...next, references, lookupFailed };
@@ -213,6 +199,8 @@ export async function submitModel(
             chat: active.id,
             scope_id,
             preferences: !!prefs.includePrefs,
+            auto_retrieve: autoRetrieve,
+            ...(autoRetrieve ? { retrieval_query: lookup } : {}),
             references: sent.map((r) => {
               if (r.kind === "wiki")
                 return {
@@ -256,6 +244,7 @@ export async function submitModel(
         void invoke("cancel_turn", { id });
         throw "cancelled";
       }
+      if (preview.sent) sent = preview.sent;
       if (references.length) {
         try {
           await verify();
@@ -311,7 +300,6 @@ export async function submitModel(
           ),
         context: {
           sent,
-          ...(localRelated.length ? { localRelated } : {}),
         },
       });
       useModel.setState({ run: undefined });

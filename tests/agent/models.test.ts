@@ -593,7 +593,7 @@ it("keeps the prepared memory and trip versions when the chat switches mid-strea
       { kind: "trip", start: trip.start, end: trip.end, zone: trip.zone },
     ]);
   } finally {
-    vi.unstubAllGlobals();
+    vi.stubGlobal("window", undefined);
   }
   expect(
     invoke.mock.calls.find(([name]) => name === "prepare_turn")?.[1].bindings
@@ -614,4 +614,105 @@ it("keeps the prepared memory and trip versions when the chat switches mid-strea
     },
     { kind: "trip", id: "trip:0:2", scopeId: "personal", version: 4 },
   ]);
+});
+
+it("delegates desktop auto-retrieval to prepare_turn and adopts authoritative preview.sent", async () => {
+  await saveProfile({ ...loadProfile("openai"), autoRefs: true }, "");
+  state().edit("Atlas 项目为什么决定用 SQLite？");
+  invoke.mockImplementation(async (name) => {
+    if (name === "memory_service") {
+      return {
+        scopes: [{ id: "personal", label: "Personal" }],
+        memories: [],
+        preferences: [],
+        trips: [],
+      };
+    }
+    if (name === "prepare_turn") {
+      return {
+        local: false,
+        sent: [
+          {
+            kind: "memory",
+            id: "m-1",
+            scopeId: "personal",
+            category: "decision",
+            version: 2,
+          },
+          {
+            kind: "wiki",
+            title: "atlas architecture",
+            version: 1,
+          },
+        ],
+      };
+    }
+    if (name === "run_turn") return "SQLite supports offline storage.";
+    return [];
+  });
+  vi.stubGlobal("window", {});
+  try {
+    await submitModel();
+  } finally {
+    vi.stubGlobal("window", undefined);
+  }
+  const called = invoke.mock.calls.map(([name]) => name);
+  expect(called).not.toContain("list_wiki");
+  expect(called).not.toContain("wiki_revisions");
+  const prepareArgs = invoke.mock.calls.find(([name]) => name === "prepare_turn")![1];
+  expect(prepareArgs.bindings).toMatchObject({
+    scope_id: "personal",
+    auto_retrieve: true,
+    retrieval_query: "Atlas 项目为什么决定用 SQLite？",
+    references: [],
+  });
+  const turn = state().chats[0].turns[0];
+  expect(turn.memoryIds).toEqual(["m-1"]);
+  expect(turn.references).toEqual([
+    { kind: "wiki", title: "atlas architecture", version: 1, sources: undefined },
+  ]);
+  expect(turn.context?.sent).toEqual([
+    {
+      kind: "memory",
+      id: "m-1",
+      scopeId: "personal",
+      category: "decision",
+      version: 2,
+    },
+    {
+      kind: "wiki",
+      title: "atlas architecture",
+      version: 1,
+    },
+  ]);
+});
+
+it("passes auto_retrieve: false on desktop manual override turns", async () => {
+  await saveProfile({ ...loadProfile("openai"), autoRefs: true }, "");
+  state().edit("Atlas 项目为什么决定用 SQLite？");
+  invoke.mockImplementation(async (name) => {
+    if (name === "memory_service") {
+      return {
+        scopes: [{ id: "personal", label: "Personal" }],
+        memories: [],
+        preferences: [],
+        trips: [],
+      };
+    }
+    if (name === "prepare_turn") return { local: false, sent: [] };
+    if (name === "run_turn") return "No context.";
+    return [];
+  });
+  vi.stubGlobal("window", {});
+  try {
+    await submitModel([]);
+  } finally {
+    vi.stubGlobal("window", undefined);
+  }
+  const prepareArgs = invoke.mock.calls.find(([name]) => name === "prepare_turn")![1];
+  expect(prepareArgs.bindings).toMatchObject({
+    auto_retrieve: false,
+    references: [],
+  });
+  expect(prepareArgs.bindings).not.toHaveProperty("retrieval_query");
 });

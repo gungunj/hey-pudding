@@ -44,6 +44,30 @@ pub struct RetrievalSummary {
     pub stop_reason: StopReason,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SentRef {
+    Memory {
+        id: String,
+        #[serde(rename = "scopeId")]
+        scope_id: String,
+        category: String,
+        version: i64,
+    },
+    Trip {
+        id: String,
+        #[serde(rename = "scopeId")]
+        scope_id: String,
+        version: i64,
+    },
+    Wiki {
+        title: String,
+        version: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sources: Option<Vec<String>>,
+    },
+}
+
 #[derive(Serialize, Clone)]
 pub struct Preview {
     id: String,
@@ -51,6 +75,8 @@ pub struct Preview {
     request: Value,
     local: bool,
     extraction: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent: Option<Vec<SentRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retrieval: Option<RetrievalSummary>,
 }
@@ -167,27 +193,59 @@ impl ModelProvider for DesktopStreamingProvider {
     }
 }
 
+struct BoundTurn {
+    guard: outbound::Guard,
+    references: Vec<Reference>,
+    active_sources: Vec<SourceRef>,
+    sent: Vec<SentRef>,
+    retrieval: Option<RetrievalSummary>,
+}
+
 fn retrieve_v4_references(
     db: &Connection,
     scope_id: &str,
-    question: &str,
+    include_prefs: bool,
+    query: &str,
     references: &mut Vec<Reference>,
-    active_sources: &mut Vec<SourceRef>,
+    binding_refs: &mut Vec<Value>,
 ) -> RetrievalSummary {
+    use std::collections::HashSet;
+
     let mut session = RetrievalSession::new(
         scope_id,
         RetrievalBudget::default(),
         CancellationToken::new(),
     );
     let op = RetrievalOp::Search {
-        query: question.to_owned(),
+        query: query.to_owned(),
         sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
-        limit: Some(4),
+        limit: Some(8),
     };
     let stop_reason = match session.execute_op(db, &op) {
         Ok(_) => StopReason::SufficientEvidence,
         Err(reason) => reason,
     };
+
+    let mut seen_memories: HashSet<(String, String)> = HashSet::new();
+    let mut seen_wiki_pages: HashSet<String> = HashSet::new();
+    for (key, reference) in binding_refs.iter().zip(references.iter()) {
+        match reference {
+            Reference::Memory { .. } | Reference::Trip { .. } => {
+                if let (Some(sc), Some(id)) = (
+                    key.get("scope_id").and_then(Value::as_str),
+                    key.get("id").and_then(Value::as_str),
+                ) {
+                    seen_memories.insert((sc.to_owned(), id.to_owned()));
+                }
+            }
+            Reference::Wiki { .. } => {
+                if let Some(page) = key.get("page").and_then(Value::as_str) {
+                    seen_wiki_pages.insert(page.trim().to_lowercase());
+                }
+            }
+        }
+    }
+
     let mut mem_count = references
         .iter()
         .filter(|r| matches!(r, Reference::Memory { .. }))
@@ -201,60 +259,84 @@ fn retrieve_v4_references(
     for hit in &session.hits {
         match hit.kind {
             EvidenceKind::Memory if mem_count < 2 => {
-                let excerpt = hit.span.excerpt.trim();
-                if excerpt.is_empty() || excerpt.chars().count() > 1200 {
+                let src_scope = hit.span.source_ref.scope_id.as_str();
+                let mem_id = hit.span.source_ref.native_key.as_str();
+                if src_scope != scope_id && !(include_prefs && src_scope == "personal") {
                     continue;
                 }
-                let kind_str: String = db
-                    .query_row(
-                        "SELECT kind FROM memories WHERE id = ?1 AND scope_id = ?2",
-                        rusqlite::params![hit.span.source_ref.native_key, hit.span.source_ref.scope_id],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or_else(|_| "decision".to_owned());
-                let candidate = Reference::Memory {
-                    category: kind_str,
-                    excerpt: excerpt.to_owned(),
-                };
-                if !references.contains(&candidate) {
-                    references.push(candidate);
-                    mem_count += 1;
-                    added += 1;
-                    let version = hit.span.source_ref.revision.parse::<i64>().unwrap_or(1);
-                    let src = SourceRef::Memory {
-                        scope_id: hit.span.source_ref.scope_id.clone(),
-                        id: hit.span.source_ref.native_key.clone(),
-                        version,
-                    };
-                    if !active_sources.contains(&src) {
-                        active_sources.push(src);
-                    }
+                if seen_memories.contains(&(src_scope.to_owned(), mem_id.to_owned())) {
+                    continue;
                 }
+                let Ok(record) = outbound::eligible(db, src_scope, mem_id) else {
+                    continue;
+                };
+                if record["semantic_key"] == "trip"
+                    || (src_scope != scope_id && record["kind"] != "preference")
+                {
+                    continue;
+                }
+                let Some(category) = record["kind"].as_str() else {
+                    continue;
+                };
+                let Some(version) = record["version"].as_i64() else {
+                    continue;
+                };
+                let Ok(excerpt) = outbound::memory_excerpt(&record) else {
+                    continue;
+                };
+                if excerpt.trim().is_empty() || excerpt.chars().count() > 1200 {
+                    continue;
+                }
+                let candidate = Reference::Memory {
+                    category: category.to_owned(),
+                    excerpt,
+                };
+                references.push(candidate);
+                binding_refs.push(serde_json::json!({
+                    "id": mem_id,
+                    "scope_id": src_scope,
+                    "version": version,
+                }));
+                seen_memories.insert((src_scope.to_owned(), mem_id.to_owned()));
+                mem_count += 1;
+                added += 1;
             }
             EvidenceKind::Wiki if wiki_count < 2 => {
+                if scope_id != "personal" {
+                    continue;
+                }
                 let excerpt = hit.span.excerpt.trim();
                 if excerpt.is_empty() || excerpt.chars().count() > 2000 {
                     continue;
                 }
-                let version = hit.span.source_ref.revision.parse::<i64>().ok();
-                let candidate = Reference::Wiki {
+                let page = hit.span.source_ref.native_key.clone();
+                let page_dedup = page.trim().to_lowercase();
+                if seen_wiki_pages.contains(&page_dedup) {
+                    continue;
+                }
+                let (version, sources) = if let Ok(ver) = hit.span.source_ref.revision.parse::<u64>()
+                {
+                    (Some(ver), Vec::new())
+                } else if let Some(source_id) = hit.span.source_ref.revision.strip_prefix("auto:") {
+                    if source_id.is_empty() {
+                        continue;
+                    }
+                    (None, vec![source_id.to_owned()])
+                } else {
+                    continue;
+                };
+                references.push(Reference::Wiki {
                     title: hit.title.clone(),
                     excerpt: excerpt.to_owned(),
-                    version: version.and_then(|v| u64::try_from(v).ok()),
-                };
-                if !references.contains(&candidate) {
-                    references.push(candidate);
-                    wiki_count += 1;
-                    added += 1;
-                    let src = SourceRef::Wiki {
-                        page: hit.span.source_ref.native_key.clone(),
-                        version,
-                        material_ids: Vec::new(),
-                    };
-                    if !active_sources.contains(&src) {
-                        active_sources.push(src);
-                    }
-                }
+                    version,
+                });
+                binding_refs.push(serde_json::json!({
+                    "page": page,
+                    "sources": sources,
+                }));
+                seen_wiki_pages.insert(page_dedup);
+                wiki_count += 1;
+                added += 1;
             }
             _ => {}
         }
@@ -268,37 +350,133 @@ fn retrieve_v4_references(
     }
 }
 
-fn collect_active_sources(references: &[Reference], bindings: &Value, scope_id: &str) -> Vec<SourceRef> {
-    let mut sources = Vec::new();
-    if let Some(mems) = bindings.get("memories").and_then(Value::as_array) {
-        for m in mems {
-            if let Some(id) = m.get("id").and_then(Value::as_str) {
-                let version = m.get("version").and_then(Value::as_i64).unwrap_or(1);
-                let sc = m.get("scope_id").and_then(Value::as_str).unwrap_or(scope_id);
+fn derive_sources_and_sent(
+    binding_refs: &[Value],
+    references: &[Reference],
+    fallback_scope: &str,
+) -> (Vec<SourceRef>, Vec<SentRef>) {
+    let mut active_sources = Vec::new();
+    let mut sent = Vec::new();
+    for (key, reference) in binding_refs.iter().zip(references) {
+        match reference {
+            Reference::Memory { category, .. } => {
+                let id = key["id"].as_str().unwrap_or_default().to_owned();
+                let sc = key["scope_id"]
+                    .as_str()
+                    .unwrap_or(fallback_scope)
+                    .to_owned();
+                let version = key["version"].as_i64().unwrap_or(1);
                 let src = SourceRef::Memory {
-                    scope_id: sc.to_owned(),
-                    id: id.to_owned(),
+                    scope_id: sc.clone(),
+                    id: id.clone(),
                     version,
                 };
-                if !sources.contains(&src) {
-                    sources.push(src);
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
                 }
+                sent.push(SentRef::Memory {
+                    id,
+                    scope_id: sc,
+                    category: category.clone(),
+                    version,
+                });
+            }
+            Reference::Trip { .. } => {
+                let id = key["id"].as_str().unwrap_or_default().to_owned();
+                let sc = key["scope_id"]
+                    .as_str()
+                    .unwrap_or(fallback_scope)
+                    .to_owned();
+                let version = key["version"].as_i64().unwrap_or(1);
+                let src = SourceRef::Memory {
+                    scope_id: sc.clone(),
+                    id: id.clone(),
+                    version,
+                };
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
+                }
+                sent.push(SentRef::Trip {
+                    id,
+                    scope_id: sc,
+                    version,
+                });
+            }
+            Reference::Wiki { title, version, .. } => {
+                let page = key["page"].as_str().unwrap_or(title).to_owned();
+                let sources: Vec<String> = serde_json::from_value(key["sources"].clone())
+                    .unwrap_or_default();
+                let src = SourceRef::Wiki {
+                    page,
+                    version: version.and_then(|v| i64::try_from(v).ok()),
+                    material_ids: sources.clone(),
+                };
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
+                }
+                sent.push(SentRef::Wiki {
+                    title: title.clone(),
+                    version: *version,
+                    sources: (!sources.is_empty()).then_some(sources),
+                });
             }
         }
     }
-    for r in references {
-        if let Reference::Wiki { title, version, .. } = r {
-            let src = SourceRef::Wiki {
-                page: title.clone(),
-                version: version.and_then(|v| i64::try_from(v).ok()),
-                material_ids: Vec::new(),
-            };
-            if !sources.contains(&src) {
-                sources.push(src);
-            }
-        }
+    (active_sources, sent)
+}
+
+fn bind_turn_references(
+    db: &Connection,
+    bindings: &Value,
+    mut references: Vec<Reference>,
+    history: &mut Vec<Turn>,
+    question: &str,
+) -> Result<BoundTurn> {
+    let scope_id = bindings["scope_id"]
+        .as_str()
+        .unwrap_or("personal")
+        .to_owned();
+    let include_prefs = bindings["preferences"] == true && scope_id != "personal";
+    let auto_retrieve = bindings["auto_retrieve"].as_bool().unwrap_or(false);
+    let retrieval_query = bindings["retrieval_query"]
+        .as_str()
+        .unwrap_or(question);
+    let mut effective_bindings = bindings.clone();
+    let mut binding_refs = effective_bindings
+        .get("references")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or("referenceError")?;
+    if binding_refs.len() != references.len() {
+        return Err("referenceError");
     }
-    sources
+
+    let retrieval = if auto_retrieve && retrieval_query.trim().chars().count() >= 2 {
+        Some(retrieve_v4_references(
+            db,
+            &scope_id,
+            include_prefs,
+            retrieval_query,
+            &mut references,
+            &mut binding_refs,
+        ))
+    } else {
+        None
+    };
+
+    effective_bindings["references"] = Value::Array(binding_refs.clone());
+    // Bind and validate the complete reference set (including v4-retrieved sources and revisions).
+    let guard = outbound::bind(db, &effective_bindings, &references, history)
+        .map_err(|_| "referenceError")?;
+    let (active_sources, sent) = derive_sources_and_sent(&binding_refs, &references, &scope_id);
+
+    Ok(BoundTurn {
+        guard,
+        references,
+        active_sources,
+        sent,
+        retrieval,
+    })
 }
 
 fn prepare(
@@ -317,6 +495,7 @@ fn prepare(
         local: profile.local(),
         extraction: false,
         destination: profile.destination(),
+        sent: None,
         retrieval: None,
     };
     Ok(Prepared {
@@ -346,28 +525,14 @@ pub async fn prepare_turn(
     no_record: Option<bool>,
 ) -> Result<Preview> {
     crate::storage::require_main_window(&window, "referenceError")?;
-    let mut references = references.unwrap_or_default();
+    let references = references.unwrap_or_default();
     let mut history = history;
     let scope_id = bindings["scope_id"]
         .as_str()
         .unwrap_or("personal")
         .to_owned();
-    let use_v4 = bindings["use_v4_retrieval"].as_bool().unwrap_or(false);
-    let mut active_sources = collect_active_sources(&references, &bindings, &scope_id);
-    let mut retrieval_summary: Option<RetrievalSummary> = None;
-    let guard = storage.with_db(&window, "storageError", |db| {
-        let g = outbound::bind(db, &bindings, &references, &mut history)
-            .map_err(|_| "referenceError")?;
-        if use_v4 && question.trim().chars().count() >= 2 {
-            retrieval_summary = Some(retrieve_v4_references(
-                db,
-                &scope_id,
-                &question,
-                &mut references,
-                &mut active_sources,
-            ));
-        }
-        Ok(g)
+    let bound = storage.with_db(&window, "storageError", |db| {
+        bind_turn_references(db, &bindings, references, &mut history, &question)
     })?;
     let running = state.running.lock().unwrap_or_else(|e| e.into_inner());
     if running.is_some() {
@@ -386,14 +551,15 @@ pub async fn prepare_turn(
             &question,
         )
     };
-    let mut plan = prepare(id.clone(), profile, history, question, references)?;
-    plan.guard = Some(guard);
+    let mut plan = prepare(id.clone(), profile, history, question, bound.references)?;
+    plan.guard = Some(bound.guard);
     plan.preview.extraction = extraction.is_some();
-    plan.preview.retrieval = retrieval_summary;
+    plan.preview.sent = Some(bound.sent);
+    plan.preview.retrieval = bound.retrieval;
     plan.extraction = extraction;
     plan.chat = bindings["chat"].as_i64().unwrap_or(0);
     plan.scope_id = scope_id;
-    plan.active_sources = active_sources;
+    plan.active_sources = bound.active_sources;
     let preview = plan.preview.clone();
     *pending_slot = Some(plan);
     drop(pending_slot);
@@ -682,14 +848,28 @@ mod tests {
         );
     }
 
+    fn setup_workspace_chat(db: &Connection, scope_id: &str, chat_id: i64) {
+        db.execute(
+            "INSERT OR REPLACE INTO chats(id, scope_id, draft) VALUES(?1, ?2, '')",
+            rusqlite::params![chat_id, scope_id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE workspace SET state = ?1 WHERE singleton = 1",
+            [serde_json::json!({ "selected": chat_id, "nextId": chat_id + 1 }).to_string()],
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn v4_retrieval_collects_scoped_references_and_active_sources() {
+    fn v4_retrieval_collects_scoped_references_and_binds_memory_guard() {
         use agent_core::memory::service::execute;
         use serde_json::json;
 
         let dir = tempfile::tempdir().unwrap();
         let mut db = agent_core::storage::open(dir.path()).unwrap();
-        execute(
+        setup_workspace_chat(&db, "personal", 0);
+        let stored = execute(
             &mut db,
             &json!({
                 "action": "store",
@@ -701,6 +881,7 @@ mod tests {
             }),
         )
         .unwrap();
+        let mem_id = stored["memory_id"].as_str().unwrap().to_owned();
         let proj = execute(
             &mut db,
             &json!({"action": "create_scope", "op_id": "h-v4-scope", "label": "Other"}),
@@ -720,16 +901,165 @@ mod tests {
         )
         .unwrap();
 
-        let mut refs = Vec::new();
-        let mut active = Vec::new();
-        let summary = retrieve_v4_references(&db, "personal", "SQLite", &mut refs, &mut active);
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        let summary = bound.retrieval.as_ref().unwrap();
         assert!(summary.found >= 1);
         assert_eq!(summary.added_references, 1);
-        assert_eq!(refs.len(), 1);
-        assert_eq!(active.len(), 1);
+        assert_eq!(bound.references.len(), 1);
+        assert_eq!(bound.active_sources.len(), 1);
+        assert_eq!(bound.sent.len(), 1);
         assert!(matches!(
-            &active[0],
-            SourceRef::Memory { scope_id, .. } if scope_id == "personal"
+            &bound.active_sources[0],
+            SourceRef::Memory { scope_id, id, .. } if scope_id == "personal" && id == &mem_id
         ));
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Memory { scope_id, id, .. } if scope_id == "personal" && id == &mem_id
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        // Forgetting the retrieved memory between preview and execution must fail Guard::check.
+        execute(
+            &mut db,
+            &json!({
+                "action": "forget",
+                "scope_id": "personal",
+                "op_id": "h-v4-forget",
+                "memory_id": mem_id,
+                "expected_version": 1
+            }),
+        )
+        .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn v4_retrieved_wiki_revision_is_bound_into_outbound_guard() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('atlas architecture', 1, 'Atlas uses SQLite locally.')",
+            [],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(
+            &bound.references[0],
+            Reference::Wiki { version: Some(1), .. }
+        ));
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Wiki { version: Some(1), sources: None, .. }
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        // Inserting a newer Wiki revision does not bump memory sequence,
+        // yet Guard::check must still reject the stale excerpt.
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('atlas architecture', 2, 'Atlas migrated to Postgres.')",
+            [],
+        )
+        .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn v4_retrieved_auto_wiki_material_deletion_invalidates_outbound_guard() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        db.execute(
+            "INSERT INTO materials(id, name, kind, body) VALUES('mat-1', 'notes.md', 'md', X'00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wiki(source, model, entries) VALUES('mat-1', 'local', ?1)",
+            [json!([{ "title": "Coast Trail", "summary": "Bay trail has a lighthouse" }]).to_string()],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "lighthouse")
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Wiki { version: None, sources: Some(s), .. } if s == &vec!["mat-1".to_owned()]
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        db.execute("DELETE FROM materials WHERE id = 'mat-1'", [])
+            .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn bind_turn_skips_v4_retrieval_when_auto_retrieve_is_false() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "h-v4-disabled",
+                "kind": "decision",
+                "title": "Atlas DB",
+                "body": "Atlas uses SQLite for local storage"
+            }),
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": false,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        assert!(bound.retrieval.is_none());
+        assert!(bound.references.is_empty());
+        assert!(bound.sent.is_empty());
+        assert!(bound.guard.check(&db).is_ok());
     }
 }

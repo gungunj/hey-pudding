@@ -11,7 +11,7 @@ pub struct Guard {
     wiki: Vec<(Vec<String>, String, Option<u64>)>,
 }
 
-pub(crate) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
+pub fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
     let m = query::record(db, space, id)?;
     if m["status"] != "active"
         || m["confirmation"] != "confirmed"
@@ -25,6 +25,15 @@ pub(crate) fn eligible(db: &Connection, space: &str, id: &str) -> R<V> {
         return Err(unavailable());
     }
     Ok(m)
+}
+
+pub fn memory_excerpt(record: &V) -> R<String> {
+    let mut text = string(record, "body")?.to_owned();
+    let e = &record["event"];
+    if let Some(due) = e["due_date"].as_str() {
+        text.push_str(&format!(" · {due} ({})", string(e, "zone")?));
+    }
+    Ok(text)
 }
 
 impl Guard {
@@ -119,10 +128,7 @@ pub fn bind(
         let e = &m["event"];
         match reference {
             Reference::Memory { category, excerpt } => {
-                let mut text = string(&m, "body")?.to_owned();
-                if let Some(due) = e["due_date"].as_str() {
-                    text.push_str(&format!(" · {due} ({})", string(e, "zone")?))
-                }
+                let text = memory_excerpt(&m)?;
                 if *excerpt != text || m["kind"] != *category || m["semantic_key"] == "trip" {
                     return Err(unavailable());
                 }

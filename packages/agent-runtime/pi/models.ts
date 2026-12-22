@@ -182,11 +182,39 @@ export async function saveProfile(
   }
 }
 
+export type PreviewSentRef =
+  | {
+      kind: "memory";
+      id: string;
+      scopeId: string;
+      category: string;
+      version: number;
+    }
+  | {
+      kind: "trip";
+      id: string;
+      scopeId: string;
+      version: number;
+    }
+  | {
+      kind: "wiki";
+      title: string;
+      version: number | null;
+      sources?: string[];
+    };
+
 export type Preview = {
   extraction?: boolean;
   id: string;
   local: boolean;
   destination: string;
+  sent?: PreviewSentRef[];
+  retrieval?: {
+    found: number;
+    read: number;
+    added_references: number;
+    stop_reason: string;
+  };
   request: {
     messages: { role: "system" | "user" | "assistant"; content: string }[];
   };
