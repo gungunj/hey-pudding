@@ -1,10 +1,17 @@
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Minus, Plus, RotateCcw } from "lucide-react";
+import { Maximize2, Minus, Plus } from "lucide-react";
 import type { Page } from "@agent-runtime/memory/client";
-type MemoryHit = Page["hits"][number];
 import { formatEventDates } from "../chat/turnContext";
+import {
+  hashSeed,
+  SKETCH_HATCHES,
+  sketchCirclePath,
+  sketchDoubleCircle,
+} from "../shared/sketch";
 import "./memory-canvas.css";
+
+type MemoryHit = Page["hits"][number];
 
 type CanvasNode = {
   id: string;
@@ -16,6 +23,7 @@ type CanvasNode = {
   x: number;
   y: number;
   r: number;
+  seed: number;
   pending?: boolean;
 };
 
@@ -38,8 +46,8 @@ function buildGraph(
   spaceLabel: string,
   t: (key: string) => string,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
-  const cx = 420;
-  const cy = 270;
+  const cx = 440;
+  const cy = 280;
   const nodes: CanvasNode[] = [
     {
       id: "__space__",
@@ -49,7 +57,8 @@ function buildGraph(
       fullText: spaceLabel || t("personalSpace"),
       x: cx,
       y: cy,
-      r: 36,
+      r: 44,
+      seed: hashSeed(`space:${spaceLabel}`),
     },
   ];
   const edges: CanvasEdge[] = [];
@@ -58,7 +67,6 @@ function buildGraph(
     return { nodes, edges };
   }
 
-  // Group hits by kind so same-category memories cluster naturally around the hub.
   const ordered = [...hits].sort((a, b) => {
     const rank = (h: MemoryHit) =>
       h.semantic_key === "trip"
@@ -71,17 +79,19 @@ function buildGraph(
     return rank(a) - rank(b);
   });
 
-  const innerCap = Math.min(ordered.length, 8);
+  const innerCap = Math.min(ordered.length, 6);
   const outerCount = Math.max(0, ordered.length - innerCap);
 
   ordered.forEach((h, idx) => {
     const isInner = idx < innerCap;
     const ringIdx = isInner ? idx : idx - innerCap;
     const ringTotal = isInner ? innerCap : outerCount;
-    const angleOffset = isInner ? -Math.PI / 2 : -Math.PI / 2 + Math.PI / Math.max(ringTotal, 1);
+    const angleOffset = isInner
+      ? -Math.PI * 0.72
+      : -Math.PI * 0.5 + Math.PI / Math.max(ringTotal, 1);
     const angle = angleOffset + (2 * Math.PI * ringIdx) / Math.max(ringTotal, 1);
-    const rx = isInner ? (ordered.length <= 4 ? 170 : 185) : 310;
-    const ry = isInner ? (ordered.length <= 4 ? 125 : 138) : 215;
+    const rx = isInner ? (ordered.length <= 4 ? 186 : 208) : 338;
+    const ry = isInner ? (ordered.length <= 4 ? 138 : 152) : 228;
 
     const kind: CanvasNode["kind"] =
       h.semantic_key === "trip"
@@ -99,12 +109,13 @@ function buildGraph(
       id: h.memory_id,
       hit: h,
       kind,
-      label: trimText(titleText, 9),
+      label: trimText(titleText, 8),
       sub: dates ? trimText(dates, 10) : t(kind === "trip" ? "tripEvent" : kind),
       fullText,
       x: Math.round(cx + rx * Math.cos(angle)),
       y: Math.round(cy + ry * Math.sin(angle)),
-      r: Math.min(34, 26 + Math.min(evidenceCount, 4) * 2),
+      r: Math.min(43, 35 + Math.min(evidenceCount, 3) * 2.5),
+      seed: hashSeed(h.memory_id),
       pending: h.confirmation === "pending",
     });
 
@@ -113,10 +124,10 @@ function buildGraph(
       from: "__space__",
       to: h.memory_id,
       kind: "hub",
+      label: t(kind === "trip" ? "tripEvent" : kind),
     });
   });
 
-  // Connect memories that share an underlying conversation/document source.
   const bySource = new Map<string, string[]>();
   for (const h of ordered) {
     for (const c of h.citations) {
@@ -146,10 +157,7 @@ function buildGraph(
   return { nodes, edges };
 }
 
-function curvePath(a: CanvasNode, b: CanvasNode, bend = 0): string {
-  if (bend === 0) {
-    return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
-  }
+function curveGeometry(a: CanvasNode, b: CanvasNode, bend = 16) {
   const mx = (a.x + b.x) / 2;
   const my = (a.y + b.y) / 2;
   const dx = b.x - a.x;
@@ -157,7 +165,13 @@ function curvePath(a: CanvasNode, b: CanvasNode, bend = 0): string {
   const len = Math.hypot(dx, dy) || 1;
   const cx = mx - (dy / len) * bend;
   const cy = my + (dx / len) * bend;
-  return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`;
+  const lx = 0.25 * a.x + 0.5 * cx + 0.25 * b.x;
+  const ly = 0.25 * a.y + 0.5 * cy + 0.25 * b.y;
+  return {
+    path: `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`,
+    lx,
+    ly,
+  };
 }
 
 export function MemoryCanvas({
@@ -209,58 +223,27 @@ export function MemoryCanvas({
       onWheel={(e) => {
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
-          setScale((s) => Math.min(1.8, Math.max(0.65, s - e.deltaY * 0.002)));
+          setScale((s) => Math.min(1.75, Math.max(0.65, s - e.deltaY * 0.002)));
         }
       }}
     >
-      <div className="memory-canvas-toolbar">
-        <div className="memory-canvas-legend" aria-hidden="true">
-          <span className="legend-item decision">
-            <i />
-            {t("decision")}
-          </span>
-          <span className="legend-item event">
-            <i />
-            {t("event")}
-          </span>
-          <span className="legend-item preference">
-            <i />
-            {t("preference")}
-          </span>
-        </div>
-        <div className="memory-canvas-controls">
-          <button
-            type="button"
-            aria-label={t("graphZoomOut")}
-            title={t("graphZoomOut")}
-            onClick={() => setScale((s) => Math.max(0.65, +(s - 0.15).toFixed(2)))}
-          >
-            <Minus size={14} />
-          </button>
-          <button
-            type="button"
-            aria-label={t("graphResetView")}
-            title={t("graphResetView")}
-            onClick={() => {
-              setScale(1);
-              setPan({ x: 0, y: 0 });
-            }}
-          >
-            <RotateCcw size={13} />
-          </button>
-          <button
-            type="button"
-            aria-label={t("graphZoomIn")}
-            title={t("graphZoomIn")}
-            onClick={() => setScale((s) => Math.min(1.8, +(s + 0.15).toFixed(2)))}
-          >
-            <Plus size={14} />
-          </button>
-        </div>
+      <div className="memory-canvas-legend" aria-hidden="true">
+        <span className="legend-item decision">
+          <i />
+          {t("decision")}
+        </span>
+        <span className="legend-item event">
+          <i />
+          {t("event")}
+        </span>
+        <span className="legend-item preference">
+          <i />
+          {t("preference")}
+        </span>
       </div>
 
       <svg
-        viewBox="0 0 840 540"
+        viewBox="0 0 880 560"
         className="memory-canvas-svg"
         role="img"
         aria-label={t("memoryGraphLabel")}
@@ -289,39 +272,50 @@ export function MemoryCanvas({
         <defs>
           <pattern
             id="mc-dot-grid"
-            width="24"
-            height="24"
+            width="26"
+            height="26"
             patternUnits="userSpaceOnUse"
           >
-            <circle cx="1.5" cy="1.5" r="1" fill="rgba(120, 96, 68, 0.16)" />
+            <circle cx="1.5" cy="1.5" r="0.85" fill="rgba(168, 152, 134, 0.22)" />
           </pattern>
-          <radialGradient id="mc-hub-glow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="rgba(200, 116, 30, 0.16)" />
-            <stop offset="100%" stopColor="rgba(200, 116, 30, 0)" />
+
+          {/* Colored-pencil diagonal hatch patterns */}
+          {SKETCH_HATCHES.map((h) => (
+            <pattern
+              key={h.id}
+              id={`mc-hatch-${h.id}`}
+              width={h.spacing}
+              height={h.spacing}
+              patternUnits="userSpaceOnUse"
+              patternTransform={`rotate(${h.angle})`}
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2={h.spacing}
+                stroke={h.stroke}
+                strokeWidth="1.25"
+                strokeOpacity={h.opacity}
+              />
+            </pattern>
+          ))}
+
+          {/* Soft paper backdrop behind node labels so text stays crisp over pencil hatching */}
+          <radialGradient id="mc-label-wash" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(255, 254, 251, 0.92)" />
+            <stop offset="68%" stopColor="rgba(255, 254, 251, 0.72)" />
+            <stop offset="100%" stopColor="rgba(255, 254, 251, 0)" />
           </radialGradient>
-          <filter id="mc-shadow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow
-              dx="0"
-              dy="3"
-              stdDeviation="4"
-              floodColor="#3b2612"
-              floodOpacity="0.08"
-            />
-          </filter>
         </defs>
 
         <rect width="100%" height="100%" fill="url(#mc-dot-grid)" />
 
         <g
-          transform={`translate(${420 + pan.x}, ${270 + pan.y}) scale(${scale}) translate(-420, -270)`}
+          transform={`translate(${440 + pan.x}, ${280 + pan.y}) scale(${scale}) translate(-440, -280)`}
         >
-          {/* Subtle orbital rings around the space hub */}
-          <circle cx={420} cy={270} r={148} className="mc-orbit" />
-          <circle cx={420} cy={270} r={260} className="mc-orbit outer" />
-          <circle cx={420} cy={270} r={82} fill="url(#mc-hub-glow)" />
-
           {/* Edges */}
-          {edges.map((edge) => {
+          {edges.map((edge, idx) => {
             const a = nodeMap.get(edge.from);
             const b = nodeMap.get(edge.to);
             if (!a || !b) return null;
@@ -329,24 +323,55 @@ export function MemoryCanvas({
               activeId !== null &&
               (edge.from === activeId || edge.to === activeId);
             const dimmed = activeId !== null && !highlighted;
-            const path = curvePath(a, b, edge.kind === "source" ? 24 : 0);
+            const bend = edge.kind === "source" ? 30 : idx % 2 === 0 ? 15 : -15;
+            const { path, lx, ly } = curveGeometry(a, b, bend);
+            const showLabel =
+              edge.label && (edge.kind === "source" || highlighted || hits.length <= 6);
+            const pillW = Math.max(36, (edge.label?.length ?? 2) * 10 + 16);
             return (
-              <path
+              <g
                 key={edge.id}
-                d={path}
-                className={`mc-edge kind-${edge.kind}${highlighted ? " highlighted" : ""}`}
                 style={{ opacity: dimmed ? 0.16 : 1 }}
-              />
+                className="mc-edge-group"
+              >
+                <path
+                  d={path}
+                  className={`mc-edge kind-${edge.kind}${highlighted ? " highlighted" : ""}`}
+                />
+                {highlighted && <path d={path} className="mc-edge-flow" />}
+                {showLabel && (
+                  <g transform={`translate(${lx}, ${ly})`}>
+                    <rect
+                      x={-pillW / 2}
+                      y={-10}
+                      width={pillW}
+                      height={20}
+                      rx={10}
+                      className={`mc-edge-pill${highlighted ? " highlighted" : ""}`}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dy="3.5"
+                      className={`mc-edge-label${highlighted ? " highlighted" : ""}`}
+                    >
+                      {edge.label}
+                    </text>
+                  </g>
+                )}
+              </g>
             );
           })}
 
-          {/* Nodes */}
+          {/* Colored-pencil sketched nodes */}
           {nodes.map((node) => {
             const isSelected = selectedId === node.id;
             const isHovered = hoveredId === node.id;
             const isRelated = activeId !== null && focusSet.has(node.id);
             const isDimmed = activeId !== null && !isRelated;
             const clickable = node.kind !== "space";
+            const active = isSelected || isHovered;
+            const [strokeA, strokeB] = sketchDoubleCircle(node.r, node.seed, 1.55);
+            const haloPath = sketchCirclePath(node.r + 6, node.seed + 31, 1.9, 0.35);
 
             return (
               <g
@@ -360,32 +385,80 @@ export function MemoryCanvas({
                   if (clickable) onSelect(node.id);
                 }}
               >
-                {(isSelected || isHovered) && (
-                  <circle r={node.r + 7} className="mc-halo" />
-                )}
-                <circle
-                  r={node.r}
-                  className="mc-circle"
-                  filter="url(#mc-shadow)"
-                  strokeDasharray={node.pending ? "4 3" : undefined}
-                />
-                <text
-                  textAnchor="middle"
-                  dy={node.sub ? "-2" : "3.5"}
-                  className="mc-label"
-                >
-                  {node.label}
-                </text>
-                {node.sub && (
-                  <text textAnchor="middle" dy="12" className="mc-sub">
-                    {node.sub}
+                <g className="mc-node-inner">
+                  {/* Soft paper base circle + colored-pencil hatch fill */}
+                  <circle r={node.r - 1} className="mc-paper-base" />
+                  <circle
+                    r={node.r - 1.5}
+                    fill={`url(#mc-hatch-${node.kind})`}
+                    className="mc-hatch-fill"
+                  />
+                  {/* Soft wash under text for crisp readability */}
+                  <circle r={node.r * 0.78} fill="url(#mc-label-wash)" />
+
+                  {/* Animated hand-drawn selection ring */}
+                  {active && (
+                    <path d={haloPath} className="mc-sketch-halo" />
+                  )}
+
+                  {/* Double-pass colored-pencil strokes */}
+                  <path
+                    d={strokeA}
+                    className="mc-sketch-stroke primary"
+                    strokeDasharray={node.pending ? "5 4" : undefined}
+                  />
+                  <path d={strokeB} className="mc-sketch-stroke secondary" />
+
+                  <text
+                    textAnchor="middle"
+                    dy={node.sub ? "-2" : "4"}
+                    className="mc-label"
+                  >
+                    {node.label}
                   </text>
-                )}
+                  {node.sub && (
+                    <text textAnchor="middle" dy="13" className="mc-sub">
+                      {node.sub}
+                    </text>
+                  )}
+                </g>
               </g>
             );
           })}
         </g>
       </svg>
+
+      <div className="memory-canvas-zoom">
+        <button
+          type="button"
+          aria-label={t("graphZoomOut")}
+          title={t("graphZoomOut")}
+          onClick={() => setScale((s) => Math.max(0.65, +(s - 0.15).toFixed(2)))}
+        >
+          <Minus size={13} />
+        </button>
+        <span className="zoom-value">{Math.round(scale * 100)}%</span>
+        <button
+          type="button"
+          aria-label={t("graphZoomIn")}
+          title={t("graphZoomIn")}
+          onClick={() => setScale((s) => Math.min(1.75, +(s + 0.15).toFixed(2)))}
+        >
+          <Plus size={13} />
+        </button>
+        <i className="zoom-sep" aria-hidden="true" />
+        <button
+          type="button"
+          aria-label={t("graphResetView")}
+          title={t("graphResetView")}
+          onClick={() => {
+            setScale(1);
+            setPan({ x: 0, y: 0 });
+          }}
+        >
+          <Maximize2 size={12} />
+        </button>
+      </div>
 
       {hoveredNode && hoveredNode.kind !== "space" && (
         <div className="memory-canvas-tooltip" role="status">

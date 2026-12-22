@@ -5,6 +5,11 @@ import type { Reference } from "@agent-runtime/context/references";
 import type { Memory } from "@agent-runtime/memory/records";
 import type { MemoryNoticeItem } from "@agent-runtime/memory/projection";
 import type { Turn } from "./session";
+import {
+  hashSeed,
+  SKETCH_HATCHES,
+  sketchDoubleCircle,
+} from "../shared/sketch";
 import "./retrieval-graph.css";
 
 type NodeKind = "query" | "memory" | "wiki" | "trip" | "new" | "space";
@@ -12,14 +17,17 @@ type NodeKind = "query" | "memory" | "wiki" | "trip" | "new" | "space";
 type GraphNode = {
   id: string;
   label: string;
+  fullText: string;
   kind: NodeKind;
   x: number;
   y: number;
+  r: number;
+  seed: number;
   memoryId?: string;
   dashed?: boolean;
 };
 
-function trimLabel(text: string, max = 12): string {
+function trimLabel(text: string, max = 8): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) return "";
   const chars = Array.from(clean);
@@ -28,10 +36,10 @@ function trimLabel(text: string, max = 12): string {
 
 function layoutSatellites(count: number): Array<{ x: number; y: number }> {
   if (count <= 0) return [];
-  const cx = 120;
-  const cy = 78;
-  const rx = 80;
-  const ry = 52;
+  const cx = 140;
+  const cy = 112;
+  const rx = count <= 3 ? 82 : 90;
+  const ry = count <= 3 ? 68 : 74;
   const startAngle = -Math.PI / 2;
   return Array.from({ length: count }, (_, i) => {
     const angle = startAngle + (2 * Math.PI * i) / count;
@@ -40,6 +48,25 @@ function layoutSatellites(count: number): Array<{ x: number; y: number }> {
       y: Math.round(cy + ry * Math.sin(angle)),
     };
   });
+}
+
+function arcPath(ax: number, ay: number, bx: number, by: number, bend: number) {
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  const cx = mx - (dy / len) * bend;
+  const cy = my + (dx / len) * bend;
+  return `M ${ax} ${ay} Q ${cx} ${cy} ${bx} ${by}`;
+}
+
+function hatchIdFor(kind: NodeKind): string {
+  if (kind === "query" || kind === "space") return "space";
+  if (kind === "memory") return "decision";
+  if (kind === "wiki") return "wiki";
+  if (kind === "trip") return "trip";
+  return "new";
 }
 
 export function RetrievalGraph({
@@ -71,6 +98,7 @@ export function RetrievalGraph({
     const rawRefs: Array<{
       id: string;
       label: string;
+      fullText: string;
       kind: NodeKind;
       memoryId?: string;
       dashed?: boolean;
@@ -86,9 +114,11 @@ export function RetrievalGraph({
           const key = `m:${ref.id}`;
           if (seen.has(key)) continue;
           seen.add(key);
+          const full = ref.excerpt || t(ref.category);
           rawRefs.push({
             id: key,
-            label: trimLabel(ref.excerpt || t(ref.category), 11),
+            label: trimLabel(full, 7),
+            fullText: full,
             kind: "memory",
             memoryId: ref.id,
           });
@@ -98,7 +128,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(ref.title, 11),
+            label: trimLabel(ref.title, 7),
+            fullText: ref.title,
             kind: "wiki",
           });
         } else if (ref.kind === "trip") {
@@ -107,7 +138,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(t("tripRef"), 11),
+            label: trimLabel(t("tripRef"), 7),
+            fullText: t("tripRef"),
             kind: "trip",
             memoryId: "trip",
           });
@@ -120,10 +152,11 @@ export function RetrievalGraph({
           const key = `m:${ref.id}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          const mem = memoryById.get(ref.id);
+          const full = memoryById.get(ref.id)?.text || t(ref.category);
           rawRefs.push({
             id: key,
-            label: trimLabel(mem?.text || t(ref.category), 11),
+            label: trimLabel(full, 7),
+            fullText: full,
             kind: "memory",
             memoryId: ref.id,
           });
@@ -133,7 +166,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(ref.title, 11),
+            label: trimLabel(ref.title, 7),
+            fullText: ref.title,
             kind: "wiki",
           });
         } else if (ref.kind === "trip") {
@@ -142,7 +176,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(t("tripRef"), 11),
+            label: trimLabel(t("tripRef"), 7),
+            fullText: t("tripRef"),
             kind: "trip",
             memoryId: "trip",
           });
@@ -156,7 +191,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(ref.title, 11),
+            label: trimLabel(ref.title, 7),
+            fullText: ref.title,
             kind: "wiki",
           });
         } else if (ref.kind === "trip") {
@@ -165,7 +201,8 @@ export function RetrievalGraph({
           seen.add(key);
           rawRefs.push({
             id: key,
-            label: trimLabel(t("tripRef"), 11),
+            label: trimLabel(t("tripRef"), 7),
+            fullText: t("tripRef"),
             kind: "trip",
             memoryId: "trip",
           });
@@ -176,10 +213,11 @@ export function RetrievalGraph({
         const key = `m:${localRef.id}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const mem = memoryById.get(localRef.id);
+        const full = memoryById.get(localRef.id)?.text || t(localRef.category);
         rawRefs.push({
           id: key,
-          label: trimLabel(mem?.text || t(localRef.category), 11),
+          label: trimLabel(full, 7),
+          fullText: full,
           kind: "memory",
           memoryId: localRef.id,
           dashed: true,
@@ -192,9 +230,11 @@ export function RetrievalGraph({
       const key = `m:${item.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      const full = item.title || item.body;
       rawRefs.push({
         id: key,
-        label: trimLabel(item.title || item.body, 11),
+        label: trimLabel(full, 7),
+        fullText: full,
         kind: "new",
         memoryId: item.id,
         dashed: true,
@@ -205,17 +245,23 @@ export function RetrievalGraph({
 
     if (searching || rawRefs.length > 0) {
       const coords = layoutSatellites(rawRefs.length);
+      const full = questionText || t("retrievalGraphCurrent");
       const centerNode: GraphNode = {
         id: "center",
-        label: trimLabel(questionText || t("retrievalGraphCurrent"), 10),
+        label: trimLabel(full, 7),
+        fullText: full,
         kind: "query",
-        x: 120,
-        y: 78,
+        x: 140,
+        y: 112,
+        r: 31,
+        seed: hashSeed(`q:${full}`),
       };
       const satNodes: GraphNode[] = rawRefs.map((item, idx) => ({
         ...item,
         x: coords[idx].x,
         y: coords[idx].y,
+        r: 25,
+        seed: hashSeed(item.id),
       }));
       return {
         center: centerNode,
@@ -227,20 +273,27 @@ export function RetrievalGraph({
     if (recentMemories.length > 0) {
       const top = recentMemories.slice(0, 5);
       const coords = layoutSatellites(top.length);
+      const full = spaceName || t("memory");
       const centerNode: GraphNode = {
         id: "center",
-        label: trimLabel(spaceName || t("memory"), 10),
+        label: trimLabel(full, 7),
+        fullText: full,
         kind: "space",
-        x: 120,
-        y: 78,
+        x: 140,
+        y: 112,
+        r: 30,
+        seed: hashSeed(`s:${full}`),
       };
       const satNodes: GraphNode[] = top.map((m, idx) => ({
         id: `m:${m.id}`,
-        label: trimLabel(m.text, 11),
+        label: trimLabel(m.text, 7),
+        fullText: m.text,
         kind: "memory",
         memoryId: m.id,
         x: coords[idx].x,
         y: coords[idx].y,
+        r: 24,
+        seed: hashSeed(m.id),
       }));
       return {
         center: centerNode,
@@ -274,6 +327,10 @@ export function RetrievalGraph({
           ? t("retrievalGraphIdle")
           : "";
 
+  const centerStrokes = center
+    ? sketchDoubleCircle(center.r, center.seed, 1.3)
+    : null;
+
   return (
     <section
       className={`retrieval-graph-panel${searching ? " is-searching" : ""}`}
@@ -287,7 +344,7 @@ export function RetrievalGraph({
       >
         <span className="retrieval-graph-title">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <Sparkles size={13} />
+          <Sparkles size={13} className="rg-sparkle-icon" />
           <span>{t("retrievalGraphTitle")}</span>
         </span>
         {statusText && (
@@ -303,7 +360,7 @@ export function RetrievalGraph({
           {center ? (
             <>
               <svg
-                viewBox="0 0 240 156"
+                viewBox="0 0 280 224"
                 className="retrieval-graph-svg"
                 role="img"
                 aria-label={t("retrievalGraphTitle")}
@@ -311,92 +368,166 @@ export function RetrievalGraph({
                 <defs>
                   <pattern
                     id="rg-dot-grid"
-                    width="16"
-                    height="16"
+                    width="18"
+                    height="18"
                     patternUnits="userSpaceOnUse"
                   >
                     <circle
                       cx="1"
                       cy="1"
                       r="0.8"
-                      fill="rgba(120, 96, 68, 0.16)"
+                      fill="rgba(168, 152, 134, 0.22)"
                     />
                   </pattern>
+                  {SKETCH_HATCHES.map((h) => (
+                    <pattern
+                      key={h.id}
+                      id={`rg-hatch-${h.id}`}
+                      width={h.spacing}
+                      height={h.spacing}
+                      patternUnits="userSpaceOnUse"
+                      patternTransform={`rotate(${h.angle})`}
+                    >
+                      <line
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2={h.spacing}
+                        stroke={h.stroke}
+                        strokeWidth="1.2"
+                        strokeOpacity={h.opacity}
+                      />
+                    </pattern>
+                  ))}
+                  <radialGradient id="rg-label-wash" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stopColor="rgba(255, 254, 251, 0.92)" />
+                    <stop offset="70%" stopColor="rgba(255, 254, 251, 0.7)" />
+                    <stop offset="100%" stopColor="rgba(255, 254, 251, 0)" />
+                  </radialGradient>
                 </defs>
+
                 <rect width="100%" height="100%" fill="url(#rg-dot-grid)" />
 
-                {satellites.map((node) => {
+                {satellites.map((node, idx) => {
                   const active =
                     hoveredId === null ||
                     hoveredId === node.id ||
                     hoveredId === "center";
+                  const path = arcPath(
+                    center.x,
+                    center.y,
+                    node.x,
+                    node.y,
+                    idx % 2 === 0 ? 11 : -11,
+                  );
                   return (
-                    <line
-                      key={`edge:${node.id}`}
-                      x1={center.x}
-                      y1={center.y}
-                      x2={node.x}
-                      y2={node.y}
-                      className={`rg-edge kind-${node.kind}${node.dashed ? " dashed" : ""}${searching ? " animated" : ""}`}
-                      style={{ opacity: active ? 1 : 0.22 }}
-                    />
+                    <g key={`edge:${node.id}`} style={{ opacity: active ? 1 : 0.2 }}>
+                      <path
+                        d={path}
+                        className={`rg-edge kind-${node.kind}${node.dashed ? " dashed" : ""}`}
+                      />
+                      {(searching || hoveredId === node.id) && (
+                        <path d={path} className="rg-edge-flow" />
+                      )}
+                    </g>
                   );
                 })}
 
                 {satellites.map((node) => {
                   const active = hoveredId === null || hoveredId === node.id;
+                  const [sA, sB] = sketchDoubleCircle(node.r, node.seed, 1.2);
                   return (
                     <g
                       key={node.id}
                       transform={`translate(${node.x}, ${node.y})`}
-                      className={`rg-node kind-${node.kind}${node.memoryId ? " clickable" : ""}`}
-                      style={{ opacity: active ? 1 : 0.32 }}
+                      className={`rg-node kind-${node.kind}${node.memoryId ? " clickable" : ""}${hoveredId === node.id ? " hovered" : ""}`}
+                      style={{ opacity: active ? 1 : 0.28 }}
                       onMouseEnter={() => setHoveredId(node.id)}
                       onMouseLeave={() => setHoveredId(null)}
                       onClick={() => {
                         if (node.memoryId) onSelectMemory(node.memoryId);
                       }}
                     >
-                      <rect
-                        x={-34}
-                        y={-11}
-                        width={68}
-                        height={22}
-                        rx={11}
-                        className="rg-pill"
-                      />
-                      <text y={3.5} textAnchor="middle" className="rg-label">
-                        {node.label}
-                      </text>
+                      <g className="rg-node-inner">
+                        <circle r={node.r - 1} className="rg-paper-base" />
+                        <circle
+                          r={node.r - 1.5}
+                          fill={`url(#rg-hatch-${hatchIdFor(node.kind)})`}
+                        />
+                        <circle r={node.r * 0.78} fill="url(#rg-label-wash)" />
+                        <path
+                          d={sA}
+                          className="rg-sketch-stroke primary"
+                          strokeDasharray={node.dashed ? "4 3" : undefined}
+                        />
+                        <path d={sB} className="rg-sketch-stroke secondary" />
+                        <text y={3.5} textAnchor="middle" className="rg-label">
+                          {node.label}
+                        </text>
+                      </g>
                     </g>
                   );
                 })}
 
-                <g
-                  transform={`translate(${center.x}, ${center.y})`}
-                  className={`rg-node kind-${center.kind}${onInspectTurn && mode === "active" ? " clickable" : ""}`}
-                  onMouseEnter={() => setHoveredId("center")}
-                  onMouseLeave={() => setHoveredId(null)}
-                  onClick={() => {
-                    if (mode === "active" && onInspectTurn) onInspectTurn();
-                  }}
-                >
-                  {searching && (
-                    <circle r={24} className="rg-center-halo" />
-                  )}
-                  <rect
-                    x={-38}
-                    y={-13}
-                    width={76}
-                    height={26}
-                    rx={13}
-                    className="rg-pill rg-center-pill"
-                  />
-                  <text y={4} textAnchor="middle" className="rg-label rg-center-label">
-                    {center.label}
-                  </text>
-                </g>
+                {centerStrokes && (
+                  <g
+                    transform={`translate(${center.x}, ${center.y})`}
+                    className={`rg-node kind-${center.kind}${onInspectTurn && mode === "active" ? " clickable" : ""}`}
+                    onMouseEnter={() => setHoveredId("center")}
+                    onMouseLeave={() => setHoveredId(null)}
+                    onClick={() => {
+                      if (mode === "active" && onInspectTurn) onInspectTurn();
+                    }}
+                  >
+                    {searching && (
+                      <>
+                        <circle r={center.r} className="rg-ripple r1" />
+                        <circle r={center.r} className="rg-ripple r2" />
+                      </>
+                    )}
+                    <g className="rg-node-inner">
+                      <circle r={center.r - 1} className="rg-paper-base" />
+                      <circle
+                        r={center.r - 1.5}
+                        fill="url(#rg-hatch-space)"
+                      />
+                      <circle r={center.r * 0.78} fill="url(#rg-label-wash)" />
+                      <path
+                        d={centerStrokes[0]}
+                        className="rg-sketch-stroke primary"
+                      />
+                      <path
+                        d={centerStrokes[1]}
+                        className="rg-sketch-stroke secondary"
+                      />
+                      <text y={4} textAnchor="middle" className="rg-label rg-center-label">
+                        {center.label}
+                      </text>
+                    </g>
+                  </g>
+                )}
               </svg>
+
+              {satellites.length > 0 && (
+                <div className="rg-chip-list">
+                  {satellites.map((node) => (
+                    <button
+                      key={`chip:${node.id}`}
+                      type="button"
+                      className={`rg-chip kind-${node.kind}${hoveredId === node.id ? " hovered" : ""}`}
+                      onMouseEnter={() => setHoveredId(node.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => {
+                        if (node.memoryId) onSelectMemory(node.memoryId);
+                      }}
+                    >
+                      <i className="rg-chip-dot" aria-hidden="true" />
+                      <span className="truncate">{node.fullText}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <small className="retrieval-graph-hint">
                 {t("retrievalGraphHint")}
               </small>

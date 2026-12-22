@@ -63,7 +63,7 @@
 - `web/prototype`
 - `web/shared`
 
-## imports (33)
+## imports (34)
 
 - `packages/agent-runtime -> web/chat`
 - `packages/agent-runtime -> web/knowledge`
@@ -91,6 +91,7 @@
 - `web/memory -> web/chat`
 - `web/memory -> web/knowledge`
 - `web/memory -> web/notes`
+- `web/memory -> web/shared`
 - `web/notes -> packages/agent-runtime`
 - `web/notes -> web/chat`
 - `web/notes -> web/knowledge`
