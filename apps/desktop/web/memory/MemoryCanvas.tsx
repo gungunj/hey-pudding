@@ -16,7 +16,7 @@ type MemoryHit = Page["hits"][number];
 type CanvasNode = {
   id: string;
   hit?: MemoryHit;
-  kind: "space" | "decision" | "event" | "preference" | "trip";
+  kind: "entity" | "decision" | "event" | "preference" | "trip";
   label: string;
   sub?: string;
   fullText: string;
@@ -24,6 +24,7 @@ type CanvasNode = {
   y: number;
   r: number;
   seed: number;
+  degree: number;
   pending?: boolean;
 };
 
@@ -31,9 +32,18 @@ type CanvasEdge = {
   id: string;
   from: string;
   to: string;
-  kind: "hub" | "source";
+  kind: "entity" | "source";
   label?: string;
 };
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "have", "will", "not",
+  "are", "was", "use", "using", "used", "prefer", "prefers", "decide", "decided",
+  "decision", "project", "like", "likes", "want", "wants", "always", "usually",
+  "我们", "决定", "使用", "采用", "选择", "偏好", "喜欢", "习惯", "平时", "计划",
+  "打算", "项目", "需要", "应该", "以后", "最近", "这个", "那个", "一个", "进行",
+  "已经", "没有", "不要", "不用", "关于", "目前", "现在", "自己", "可以", "还是",
+]);
 
 function trimText(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -41,9 +51,123 @@ function trimText(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : clean;
 }
 
+/**
+ * Extracts salient entity/topic terms (Latin proper nouns/tech terms + CJK phrases)
+ * from a memory's title and excerpt so real concepts form Obsidian-style hub nodes.
+ */
+function extractElements(title: string, excerpt: string): string[] {
+  const raw = `${title} ${excerpt}`.trim();
+  if (!raw) return [];
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const push = (term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (STOPWORDS.has(key) || seen.has(key)) return;
+    seen.add(key);
+    found.push(clean);
+  };
+
+  // 1. Latin / alphanumeric entities (e.g. Atlas, SQLite, DeepSeek, macOS)
+  const latinMatches = raw.match(/[A-Za-z][A-Za-z0-9._-]{1,24}/g) ?? [];
+  for (const m of latinMatches) {
+    if (m.length >= 2) push(m);
+  }
+
+  // 2. Concise CJK phrases from title first, then excerpt
+  const cjkSource = title.trim() || excerpt.trim();
+  const cjkChunks = cjkSource.match(/[\u4e00-\u9fff]{2,8}/g) ?? [];
+  for (const chunk of cjkChunks) {
+    // Strip common leading/trailing verb phrases
+    const trimmed = chunk
+      .replace(/^(我们|决定|采用|使用|喜欢|偏好|习惯|平时|计划|关于)/, "")
+      .replace(/(项目|决策|偏好|事件|计划)$/, "");
+    const candidate = trimmed.length >= 2 ? trimmed : chunk;
+    if (candidate.length >= 2 && candidate.length <= 6) {
+      push(candidate);
+    }
+  }
+
+  return found.slice(0, 3);
+}
+
+/**
+ * Deterministic lightweight force-directed relaxation so hubs settle near the center
+ * and linked memories cluster organically like an Obsidian graph without overlap.
+ */
+function relaxLayout(nodes: CanvasNode[], edges: CanvasEdge[], cx: number, cy: number) {
+  const map = new Map(nodes.map((n) => [n.id, n]));
+  const vx = new Map<string, number>();
+  const vy = new Map<string, number>();
+  for (const n of nodes) {
+    vx.set(n.id, 0);
+    vy.set(n.id, 0);
+  }
+
+  const iterations = 48;
+  for (let iter = 0; iter < iterations; iter++) {
+    // Pairwise repulsion
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 1) {
+          dx = ((a.seed % 7) - 3) || 1;
+          dy = (((b.seed >> 3) % 7) - 3) || 1;
+          dist = Math.hypot(dx, dy);
+        }
+        const minDist = a.r + b.r + 48;
+        const repulse = dist < minDist ? (minDist - dist) * 0.16 : 900 / (dist * dist);
+        const fx = (dx / dist) * repulse;
+        const fy = (dy / dist) * repulse;
+        vx.set(a.id, (vx.get(a.id) ?? 0) - fx);
+        vy.set(a.id, (vy.get(a.id) ?? 0) - fy);
+        vx.set(b.id, (vx.get(b.id) ?? 0) + fx);
+        vy.set(b.id, (vy.get(b.id) ?? 0) + fy);
+      }
+    }
+
+    // Spring attraction along edges
+    for (const e of edges) {
+      const a = map.get(e.from);
+      const b = map.get(e.to);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ideal = e.kind === "entity" ? a.r + b.r + 74 : a.r + b.r + 95;
+      const pull = (dist - ideal) * 0.045;
+      const fx = (dx / dist) * pull;
+      const fy = (dy / dist) * pull;
+      vx.set(a.id, (vx.get(a.id) ?? 0) + fx);
+      vy.set(a.id, (vy.get(a.id) ?? 0) + fy);
+      vx.set(b.id, (vx.get(b.id) ?? 0) - fx);
+      vy.set(b.id, (vy.get(b.id) ?? 0) - fy);
+    }
+
+    // Gentle centering gravity (stronger on higher-degree entity hubs)
+    for (const n of nodes) {
+      const gravity = n.kind === "entity" ? 0.045 : 0.016;
+      vx.set(n.id, ((vx.get(n.id) ?? 0) + (cx - n.x) * gravity) * 0.78);
+      vy.set(n.id, ((vy.get(n.id) ?? 0) + (cy - n.y) * gravity) * 0.78);
+      n.x = Math.max(76, Math.min(804, n.x + (vx.get(n.id) ?? 0)));
+      n.y = Math.max(74, Math.min(486, n.y + (vy.get(n.id) ?? 0)));
+    }
+  }
+
+  for (const n of nodes) {
+    n.x = Math.round(n.x);
+    n.y = Math.round(n.y);
+  }
+}
+
 function buildGraph(
   hits: MemoryHit[],
-  t: (key: string) => string,
+  t: (key: string, opts?: Record<string, unknown>) => string,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
   const cx = 440;
   const cy = 280;
@@ -54,29 +178,57 @@ function buildGraph(
     return { nodes, edges };
   }
 
-  // Group by category and place organically across the warm paper canvas
-  // without an artificial "Personal" hub node in the center.
-  const ordered = [...hits].sort((a, b) => {
-    const rank = (h: MemoryHit) =>
-      h.semantic_key === "trip"
-        ? 1
-        : h.kind === "decision"
-          ? 0
-          : h.kind === "event"
-            ? 2
-            : 3;
-    const diff = rank(a) - rank(b);
+  // Extract candidate elements from every memory
+  const memElements = new Map<string, string[]>();
+  const elementCounts = new Map<string, { display: string; memIds: string[] }>();
+
+  for (const h of hits) {
+    const els = extractElements(h.title || "", h.excerpt || "");
+    memElements.set(h.memory_id, els);
+    for (const el of els) {
+      const key = el.toLowerCase();
+      const entry = elementCounts.get(key) ?? { display: el, memIds: [] };
+      if (!entry.memIds.includes(h.memory_id)) entry.memIds.push(h.memory_id);
+      elementCounts.set(key, entry);
+    }
+  }
+
+  // Pick extracted entity hubs: prefer shared elements (degree >= 2), otherwise top salient elements
+  const rankedElements = [...elementCounts.entries()].sort((a, b) => {
+    const diff = b[1].memIds.length - a[1].memIds.length;
     if (diff !== 0) return diff;
-    return (
-      (b.evidence_count ?? b.citations.length) -
-      (a.evidence_count ?? a.citations.length)
-    );
+    return b[1].display.length - a[1].display.length;
   });
 
-  const n = ordered.length;
-  const goldenAngle = 2.399963229728653;
+  const sharedHubs = rankedElements.filter(([, v]) => v.memIds.length >= 2).slice(0, 5);
+  const chosenHubs =
+    sharedHubs.length > 0
+      ? sharedHubs
+      : rankedElements.slice(0, Math.min(3, Math.max(1, Math.ceil(hits.length / 2))));
 
-  ordered.forEach((h, idx) => {
+  const hubKeys = new Set(chosenHubs.map(([k]) => k));
+
+  // Place entity hubs near the center
+  chosenHubs.forEach(([key, info], idx) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * idx) / Math.max(chosenHubs.length, 1);
+    const radius = chosenHubs.length === 1 ? 0 : 92;
+    const deg = info.memIds.length;
+    nodes.push({
+      id: `entity:${key}`,
+      kind: "entity",
+      label: trimText(info.display, 8),
+      sub: t("graphEntityHub"),
+      fullText: `${info.display} · ${t("graphEntityCount", { count: deg })}`,
+      x: Math.round(cx + radius * Math.cos(angle)),
+      y: Math.round(cy + radius * Math.sin(angle)),
+      r: Math.min(46, 36 + Math.min(deg, 5) * 2.5),
+      seed: hashSeed(`entity:${key}`),
+      degree: deg,
+    });
+  });
+
+  // Place memory nodes around the hubs
+  hits.forEach((h, idx) => {
     const kind: CanvasNode["kind"] =
       h.semantic_key === "trip"
         ? "trip"
@@ -89,29 +241,9 @@ function buildGraph(
     const fullText = h.excerpt?.trim() || titleText;
     const evidenceCount = h.evidence_count ?? h.citations.length;
     const seed = hashSeed(h.memory_id);
-
-    let x = cx;
-    let y = cy;
-    if (n === 1) {
-      x = cx;
-      y = cy;
-    } else if (n === 2) {
-      x = cx + (idx === 0 ? -135 : 135);
-      y = cy + (idx === 0 ? -18 : 18);
-    } else if (n <= 6) {
-      const angle = -Math.PI * 0.65 + (2 * Math.PI * idx) / n;
-      const rx = n <= 3 ? 155 : 195;
-      const ry = n <= 3 ? 105 : 135;
-      const jitterX = (((seed % 29) - 14) / 14) * 14;
-      const jitterY = ((((seed >> 5) % 29) - 14) / 14) * 12;
-      x = Math.round(cx + rx * Math.cos(angle) + jitterX);
-      y = Math.round(cy + ry * Math.sin(angle) + jitterY);
-    } else {
-      const spread = Math.sqrt((idx + 0.6) / n);
-      const angle = idx * goldenAngle + 0.4;
-      x = Math.round(cx + spread * 310 * Math.cos(angle));
-      y = Math.round(cy + spread * 205 * Math.sin(angle));
-    }
+    const angle = -Math.PI * 0.68 + (2 * Math.PI * idx) / Math.max(hits.length, 1);
+    const rx = 215 + (idx % 2) * 32;
+    const ry = 152 + (idx % 2) * 20;
 
     nodes.push({
       id: h.memory_id,
@@ -120,17 +252,32 @@ function buildGraph(
       label: trimText(titleText, 8),
       sub: dates ? trimText(dates, 10) : t(kind === "trip" ? "tripEvent" : kind),
       fullText,
-      x,
-      y,
-      r: Math.min(46, 36 + Math.min(evidenceCount, 3) * 3),
+      x: Math.round(cx + rx * Math.cos(angle)),
+      y: Math.round(cy + ry * Math.sin(angle)),
+      r: Math.min(39, 31 + Math.min(evidenceCount, 3) * 2.5),
       seed,
+      degree: 1,
       pending: h.confirmation === "pending",
     });
+
+    // Connect memory to its matching extracted entity hubs
+    const els = memElements.get(h.memory_id) ?? [];
+    for (const el of els) {
+      const key = el.toLowerCase();
+      if (hubKeys.has(key)) {
+        edges.push({
+          id: `ent:${key}:${h.memory_id}`,
+          from: `entity:${key}`,
+          to: h.memory_id,
+          kind: "entity",
+        });
+      }
+    }
   });
 
-  // Connect memories that share an underlying conversation or document source.
+  // Also connect memories sharing the same conversation/document source
   const bySource = new Map<string, string[]>();
-  for (const h of ordered) {
+  for (const h of hits) {
     for (const c of h.citations) {
       const list = bySource.get(c.source_id) ?? [];
       if (!list.includes(h.memory_id)) list.push(h.memory_id);
@@ -155,34 +302,11 @@ function buildGraph(
     }
   }
 
-  // Soft chain between same-category memories when no source edge connects them yet.
-  const byKind = new Map<CanvasNode["kind"], CanvasNode[]>();
-  for (const node of nodes) {
-    const list = byKind.get(node.kind) ?? [];
-    list.push(node);
-    byKind.set(node.kind, list);
-  }
-  for (const [kind, group] of byKind) {
-    for (let i = 0; i + 1 < group.length; i++) {
-      const a = group[i];
-      const b = group[i + 1];
-      const pair = [a.id, b.id].sort().join("::");
-      if (seenPairs.has(pair)) continue;
-      seenPairs.add(pair);
-      edges.push({
-        id: `kind:${pair}`,
-        from: a.id,
-        to: b.id,
-        kind: "hub",
-        label: t(kind === "trip" ? "tripEvent" : kind),
-      });
-    }
-  }
-
+  relaxLayout(nodes, edges, cx, cy);
   return { nodes, edges };
 }
 
-function curveGeometry(a: CanvasNode, b: CanvasNode, bend = 16) {
+function curveGeometry(a: CanvasNode, b: CanvasNode, bend = 14) {
   const mx = (a.x + b.x) / 2;
   const my = (a.y + b.y) / 2;
   const dx = b.x - a.x;
@@ -211,6 +335,7 @@ export function MemoryCanvas({
 }) {
   const { t } = useTranslation();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedHubId, setFocusedHubId] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{
@@ -220,11 +345,13 @@ export function MemoryCanvas({
     originY: number;
   } | null>(null);
 
-  const { nodes, edges } = useMemo(() => buildGraph(hits, t), [hits, t]);
-
+  const { nodes, edges } = useMemo(
+    () => buildGraph(hits, (key, opts) => (opts ? t(key, opts) : t(key))),
+    [hits, t],
+  );
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  const activeId = hoveredId ?? selectedId ?? null;
+  const activeId = hoveredId ?? focusedHubId ?? selectedId ?? null;
   const focusSet = useMemo(() => {
     const set = new Set<string>();
     if (!activeId) return set;
@@ -249,6 +376,10 @@ export function MemoryCanvas({
       }}
     >
       <div className="memory-canvas-legend" aria-hidden="true">
+        <span className="legend-item entity">
+          <i />
+          {t("graphEntityHub")}
+        </span>
         <span className="legend-item decision">
           <i />
           {t("decision")}
@@ -270,6 +401,7 @@ export function MemoryCanvas({
         aria-label={t("memoryGraphLabel")}
         onPointerDown={(e) => {
           if ((e.target as Element).closest(".mc-node")) return;
+          setFocusedHubId(null);
           dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
@@ -300,7 +432,6 @@ export function MemoryCanvas({
             <circle cx="1.5" cy="1.5" r="0.85" fill="rgba(168, 152, 134, 0.22)" />
           </pattern>
 
-          {/* Colored-pencil diagonal hatch patterns */}
           {SKETCH_HATCHES.map((h) => (
             <pattern
               key={h.id}
@@ -322,7 +453,6 @@ export function MemoryCanvas({
             </pattern>
           ))}
 
-          {/* Soft paper backdrop behind node labels so text stays crisp over pencil hatching */}
           <radialGradient id="mc-label-wash" cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="rgba(255, 254, 251, 0.92)" />
             <stop offset="68%" stopColor="rgba(255, 254, 251, 0.72)" />
@@ -344,15 +474,14 @@ export function MemoryCanvas({
               activeId !== null &&
               (edge.from === activeId || edge.to === activeId);
             const dimmed = activeId !== null && !highlighted;
-            const bend = edge.kind === "source" ? 30 : idx % 2 === 0 ? 15 : -15;
+            const bend = edge.kind === "source" ? 28 : idx % 2 === 0 ? 12 : -12;
             const { path, lx, ly } = curveGeometry(a, b, bend);
-            const showLabel =
-              edge.label && (edge.kind === "source" || highlighted || hits.length <= 6);
+            const showLabel = edge.label && (edge.kind === "source" || highlighted);
             const pillW = Math.max(36, (edge.label?.length ?? 2) * 10 + 16);
             return (
               <g
                 key={edge.id}
-                style={{ opacity: dimmed ? 0.16 : 1 }}
+                style={{ opacity: dimmed ? 0.14 : 1 }}
                 className="mc-edge-group"
               >
                 <path
@@ -383,14 +512,17 @@ export function MemoryCanvas({
             );
           })}
 
-          {/* Colored-pencil sketched nodes */}
+          {/* Colored-pencil nodes: extracted entity hubs + memory nodes */}
           {nodes.map((node) => {
-            const isSelected = selectedId === node.id;
+            const isSelected =
+              node.kind === "entity"
+                ? focusedHubId === node.id
+                : selectedId === node.id;
             const isHovered = hoveredId === node.id;
             const isRelated = activeId !== null && focusSet.has(node.id);
             const isDimmed = activeId !== null && !isRelated;
-            const clickable = node.kind !== "space";
             const active = isSelected || isHovered;
+            const hatchKey = node.kind === "entity" ? "space" : node.kind;
             const [strokeA, strokeB] = sketchDoubleCircle(node.r, node.seed, 1.55);
             const haloPath = sketchCirclePath(node.r + 6, node.seed + 31, 1.9, 0.35);
 
@@ -398,31 +530,30 @@ export function MemoryCanvas({
               <g
                 key={node.id}
                 transform={`translate(${node.x}, ${node.y})`}
-                className={`mc-node kind-${node.kind}${isSelected ? " selected" : ""}${isHovered ? " hovered" : ""}${clickable ? " clickable" : ""}`}
-                style={{ opacity: isDimmed ? 0.24 : 1 }}
+                className={`mc-node kind-${node.kind}${isSelected ? " selected" : ""}${isHovered ? " hovered" : ""} clickable`}
+                style={{ opacity: isDimmed ? 0.22 : 1 }}
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={() => {
-                  if (clickable) onSelect(node.id);
+                  if (node.kind === "entity") {
+                    setFocusedHubId((cur) => (cur === node.id ? null : node.id));
+                  } else {
+                    setFocusedHubId(null);
+                    onSelect(node.id);
+                  }
                 }}
               >
                 <g className="mc-node-inner">
-                  {/* Soft paper base circle + colored-pencil hatch fill */}
                   <circle r={node.r - 1} className="mc-paper-base" />
                   <circle
                     r={node.r - 1.5}
-                    fill={`url(#mc-hatch-${node.kind})`}
+                    fill={`url(#mc-hatch-${hatchKey})`}
                     className="mc-hatch-fill"
                   />
-                  {/* Soft wash under text for crisp readability */}
                   <circle r={node.r * 0.78} fill="url(#mc-label-wash)" />
 
-                  {/* Animated hand-drawn selection ring */}
-                  {active && (
-                    <path d={haloPath} className="mc-sketch-halo" />
-                  )}
+                  {active && <path d={haloPath} className="mc-sketch-halo" />}
 
-                  {/* Double-pass colored-pencil strokes */}
                   <path
                     d={strokeA}
                     className="mc-sketch-stroke primary"
@@ -475,17 +606,20 @@ export function MemoryCanvas({
           onClick={() => {
             setScale(1);
             setPan({ x: 0, y: 0 });
+            setFocusedHubId(null);
           }}
         >
           <Maximize2 size={12} />
         </button>
       </div>
 
-      {hoveredNode && hoveredNode.kind !== "space" && (
+      {hoveredNode && (
         <div className="memory-canvas-tooltip" role="status">
-          <span className={`memory-kind-pill ${hoveredNode.kind}`}>
+          <span className={`memory-kind-pill ${hoveredNode.kind === "entity" ? "decision" : hoveredNode.kind}`}>
             <i className="memory-kind-dot" aria-hidden="true" />
-            {t(hoveredNode.kind === "trip" ? "tripEvent" : hoveredNode.kind)}
+            {hoveredNode.kind === "entity"
+              ? t("graphEntityHub")
+              : t(hoveredNode.kind === "trip" ? "tripEvent" : hoveredNode.kind)}
           </span>
           <p>{hoveredNode.fullText}</p>
         </div>

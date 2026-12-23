@@ -556,4 +556,6 @@ export const en = {
   graphZoomIn: "Zoom in",
   graphZoomOut: "Zoom out",
   graphResetView: "Reset view",
+  graphEntityHub: "Topic",
+  graphEntityCount: "{{count}} linked memories",
 };

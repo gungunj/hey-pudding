@@ -524,4 +524,6 @@ export const zh: Record<keyof typeof en, string> = {
   graphZoomIn: "放大",
   graphZoomOut: "缩小",
   graphResetView: "重置视角",
+  graphEntityHub: "核心主题",
+  graphEntityCount: "关联 {{count}} 条记忆",
 };

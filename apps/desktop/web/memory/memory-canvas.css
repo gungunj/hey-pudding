@@ -42,6 +42,9 @@
   border-radius: 50%;
 }
 
+.legend-item.entity i {
+  background: #e69148;
+}
 .legend-item.decision i {
   background: #6396c8;
 }
@@ -226,8 +229,8 @@
 }
 
 /* Colored-pencil palette from the hand-drawn reference */
-.mc-node.kind-space .mc-sketch-stroke,
-.mc-node.kind-space .mc-sketch-halo {
+.mc-node.kind-entity .mc-sketch-stroke,
+.mc-node.kind-entity .mc-sketch-halo {
   stroke: #e69148;
 }
 
@@ -271,12 +274,12 @@
   pointer-events: none;
 }
 
-.mc-node.kind-space .mc-label {
+.mc-node.kind-entity .mc-label {
   font-size: 12px;
   font-weight: 650;
 }
 
-.mc-node.kind-space .mc-sub {
+.mc-node.kind-entity .mc-sub {
   fill: #b46d2b;
 }
 
