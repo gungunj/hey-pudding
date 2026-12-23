@@ -371,7 +371,7 @@ fn extract_retrieval_terms(query: &str) -> Vec<String> {
     });
 
     let mut combined = Vec::with_capacity(MAX_RETRIEVAL_TERMS);
-    for t in latin_terms.into_iter().chain(cjk_terms.into_iter()) {
+    for t in latin_terms.into_iter().chain(cjk_terms) {
         if combined.len() >= MAX_RETRIEVAL_TERMS {
             break;
         }
