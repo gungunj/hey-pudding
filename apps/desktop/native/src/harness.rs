@@ -44,6 +44,30 @@ pub struct RetrievalSummary {
     pub stop_reason: StopReason,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SentRef {
+    Memory {
+        id: String,
+        #[serde(rename = "scopeId")]
+        scope_id: String,
+        category: String,
+        version: i64,
+    },
+    Trip {
+        id: String,
+        #[serde(rename = "scopeId")]
+        scope_id: String,
+        version: i64,
+    },
+    Wiki {
+        title: String,
+        version: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sources: Option<Vec<String>>,
+    },
+}
+
 #[derive(Serialize, Clone)]
 pub struct Preview {
     id: String,
@@ -51,6 +75,8 @@ pub struct Preview {
     request: Value,
     local: bool,
     extraction: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent: Option<Vec<SentRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retrieval: Option<RetrievalSummary>,
 }
@@ -167,27 +193,290 @@ impl ModelProvider for DesktopStreamingProvider {
     }
 }
 
+struct BoundTurn {
+    guard: outbound::Guard,
+    references: Vec<Reference>,
+    active_sources: Vec<SourceRef>,
+    sent: Vec<SentRef>,
+    retrieval: Option<RetrievalSummary>,
+}
+
+const MAX_RETRIEVAL_TERMS: usize = 10;
+
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF
+    )
+}
+
+fn is_cjk_splitter(ch: char) -> bool {
+    matches!(
+        ch,
+        '的' | '了' | '吗' | '呢' | '吧' | '啊' | '呀' | '哦' | '把' | '被' | '给' | '让' | '在'
+            | '是' | '有' | '和' | '与' | '对' | '为' | '我' | '你' | '他' | '她' | '它' | '们'
+            | '这' | '那' | '什' | '么' | '怎' | '哪' | '用' | '请' | '帮' | '问' | '说'
+            | '要' | '想' | '能' | '会' | '就' | '都' | '也' | '还' | '很' | '太' | '最' | '更'
+    )
+}
+
+fn is_stopword(term: &str) -> bool {
+    matches!(
+        term,
+        "the"
+            | "and"
+            | "this"
+            | "that"
+            | "tell"
+            | "what"
+            | "when"
+            | "where"
+            | "how"
+            | "why"
+            | "about"
+            | "with"
+            | "for"
+            | "have"
+            | "has"
+            | "had"
+            | "please"
+            | "does"
+            | "did"
+            | "are"
+            | "was"
+            | "were"
+            | "can"
+            | "could"
+            | "you"
+            | "your"
+            | "would"
+            | "from"
+            | "into"
+            | "want"
+            | "should"
+            | "need"
+            | "our"
+            | "their"
+            | "there"
+            | "which"
+            | "been"
+            | "being"
+            | "帮我"
+            | "请问"
+            | "怎么"
+            | "如何"
+            | "什么"
+            | "时候"
+            | "一个"
+            | "这个"
+            | "那个"
+            | "哪些"
+            | "可以"
+            | "需要"
+            | "介绍"
+            | "一下"
+            | "关于"
+            | "还有"
+            | "是否"
+            | "多少"
+            | "告诉"
+            | "详细"
+            | "资料"
+            | "文档"
+            | "知识"
+            | "根据"
+            | "为什么"
+            | "为何"
+            | "按照"
+    )
+}
+
+/// Extract searchable Latin tokens and CJK terms/bigrams from a natural-language question
+/// so `evidence::lookup`'s span matcher works on conversational desktop prompts.
+fn extract_retrieval_terms(query: &str) -> Vec<String> {
+    use std::collections::HashSet;
+
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut latin_terms: Vec<String> = Vec::new();
+    let mut cjk_terms: Vec<String> = Vec::new();
+
+    let mut latin_buf = String::new();
+    let mut cjk_buf: Vec<char> = Vec::new();
+
+    let flush_latin = |buf: &mut String, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if buf.is_empty() {
+            return;
+        }
+        let token = std::mem::take(buf);
+        let lower = token.to_lowercase();
+        let keep = (lower.len() >= 3
+            || (lower.len() >= 2 && token.chars().any(|c| c.is_ascii_digit())))
+            && !is_stopword(&lower);
+        if keep && seen.insert(lower) {
+            out.push(token);
+        }
+    };
+
+    let flush_cjk = |buf: &mut Vec<char>, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if buf.len() < 2 {
+            buf.clear();
+            return;
+        }
+        let chars = std::mem::take(buf);
+        if chars.len() <= 4 {
+            let whole: String = chars.iter().collect();
+            if !is_stopword(&whole) && seen.insert(whole.clone()) {
+                out.push(whole);
+            }
+        }
+        if chars.len() > 2 {
+            for pair in chars.windows(2) {
+                let bigram: String = pair.iter().collect();
+                if !is_stopword(&bigram) && seen.insert(bigram.clone()) {
+                    out.push(bigram);
+                }
+            }
+        }
+    };
+
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+            latin_buf.push(ch);
+        } else if is_cjk(ch) {
+            flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+            if is_cjk_splitter(ch) {
+                flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+            } else {
+                cjk_buf.push(ch);
+            }
+        } else {
+            flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+            flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+        }
+    }
+    flush_latin(&mut latin_buf, &mut latin_terms, &mut seen);
+    flush_cjk(&mut cjk_buf, &mut cjk_terms, &mut seen);
+
+    // Prefer more specific (longer / capitalized) Latin terms first, then CJK terms.
+    latin_terms.sort_by(|a, b| {
+        let a_cap = a.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        let b_cap = b.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        b_cap.cmp(&a_cap).then_with(|| b.len().cmp(&a.len()))
+    });
+
+    let mut combined = Vec::with_capacity(MAX_RETRIEVAL_TERMS);
+    for t in latin_terms.into_iter().chain(cjk_terms) {
+        if combined.len() >= MAX_RETRIEVAL_TERMS {
+            break;
+        }
+        combined.push(t);
+    }
+
+    if combined.is_empty() && trimmed.chars().count() >= 2 {
+        combined.push(trimmed.to_owned());
+    }
+    combined
+}
+
 fn retrieve_v4_references(
     db: &Connection,
     scope_id: &str,
-    question: &str,
+    include_prefs: bool,
+    query: &str,
     references: &mut Vec<Reference>,
-    active_sources: &mut Vec<SourceRef>,
+    binding_refs: &mut Vec<Value>,
 ) -> RetrievalSummary {
-    let mut session = RetrievalSession::new(
-        scope_id,
-        RetrievalBudget::default(),
-        CancellationToken::new(),
-    );
-    let op = RetrievalOp::Search {
-        query: question.to_owned(),
-        sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
-        limit: Some(4),
+    use std::collections::{HashMap, HashSet};
+
+    let terms = extract_retrieval_terms(query);
+    if terms.is_empty() {
+        return RetrievalSummary {
+            found: 0,
+            read: 0,
+            added_references: 0,
+            stop_reason: StopReason::SimpleQuerySkipped,
+        };
+    }
+
+    let budget = RetrievalBudget {
+        max_reads: terms.len().max(6) + 2,
+        ..RetrievalBudget::default()
     };
-    let stop_reason = match session.execute_op(db, &op) {
-        Ok(_) => StopReason::SufficientEvidence,
-        Err(reason) => reason,
-    };
+    let mut session = RetrievalSession::new(scope_id, budget, CancellationToken::new());
+    let mut stop_reason = StopReason::SufficientEvidence;
+    let mut hit_scores: HashMap<(EvidenceKind, String, String), usize> = HashMap::new();
+
+    for term in &terms {
+        let op = RetrievalOp::Search {
+            query: term.clone(),
+            sources: Some(vec![EvidenceKind::Memory, EvidenceKind::Wiki]),
+            limit: Some(8),
+        };
+        match session.execute_op(db, &op) {
+            Ok(agent_runtime::retrieval::OpOutcome::Hits { hits, .. }) => {
+                for hit in hits {
+                    let key = (
+                        hit.kind,
+                        hit.span.source_ref.scope_id.clone(),
+                        hit.span.source_ref.native_key.clone(),
+                    );
+                    *hit_scores.entry(key).or_insert(0) += 1;
+                }
+            }
+            Ok(_) => {}
+            Err(StopReason::DuplicateOp | StopReason::NoProgress) => continue,
+            Err(reason) => {
+                stop_reason = reason;
+                break;
+            }
+        }
+    }
+
+    // Rank hits by how many distinct query terms matched, preserving discovery order on ties.
+    let mut ranked_hits: Vec<(usize, usize, &agent_core::memory::evidence::EvidenceHit)> = session
+        .hits
+        .iter()
+        .enumerate()
+        .map(|(idx, hit)| {
+            let key = (
+                hit.kind,
+                hit.span.source_ref.scope_id.clone(),
+                hit.span.source_ref.native_key.clone(),
+            );
+            let score = hit_scores.get(&key).copied().unwrap_or(1);
+            (score, idx, hit)
+        })
+        .collect();
+    ranked_hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut seen_memories: HashSet<(String, String)> = HashSet::new();
+    let mut seen_wiki_pages: HashSet<String> = HashSet::new();
+    let mut wiki_excerpt_bytes: usize = 0;
+    for (key, reference) in binding_refs.iter().zip(references.iter()) {
+        match reference {
+            Reference::Memory { .. } | Reference::Trip { .. } => {
+                if let (Some(sc), Some(id)) = (
+                    key.get("scope_id").and_then(Value::as_str),
+                    key.get("id").and_then(Value::as_str),
+                ) {
+                    seen_memories.insert((sc.to_owned(), id.to_owned()));
+                }
+            }
+            Reference::Wiki { excerpt, .. } => {
+                wiki_excerpt_bytes += excerpt.len();
+                if let Some(page) = key.get("page").and_then(Value::as_str) {
+                    seen_wiki_pages.insert(page.trim().to_lowercase());
+                }
+            }
+        }
+    }
+
     let mut mem_count = references
         .iter()
         .filter(|r| matches!(r, Reference::Memory { .. }))
@@ -198,63 +487,101 @@ fn retrieve_v4_references(
         .count();
     let mut added = 0usize;
 
-    for hit in &session.hits {
+    for (_, _, hit) in ranked_hits {
         match hit.kind {
             EvidenceKind::Memory if mem_count < 2 => {
-                let excerpt = hit.span.excerpt.trim();
-                if excerpt.is_empty() || excerpt.chars().count() > 1200 {
+                let src_scope = hit.span.source_ref.scope_id.as_str();
+                let mem_id = hit.span.source_ref.native_key.as_str();
+                if src_scope != scope_id && !(include_prefs && src_scope == "personal") {
                     continue;
                 }
-                let kind_str: String = db
-                    .query_row(
-                        "SELECT kind FROM memories WHERE id = ?1 AND scope_id = ?2",
-                        rusqlite::params![hit.span.source_ref.native_key, hit.span.source_ref.scope_id],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or_else(|_| "decision".to_owned());
-                let candidate = Reference::Memory {
-                    category: kind_str,
-                    excerpt: excerpt.to_owned(),
-                };
-                if !references.contains(&candidate) {
-                    references.push(candidate);
-                    mem_count += 1;
-                    added += 1;
-                    let version = hit.span.source_ref.revision.parse::<i64>().unwrap_or(1);
-                    let src = SourceRef::Memory {
-                        scope_id: hit.span.source_ref.scope_id.clone(),
-                        id: hit.span.source_ref.native_key.clone(),
-                        version,
-                    };
-                    if !active_sources.contains(&src) {
-                        active_sources.push(src);
-                    }
+                if seen_memories.contains(&(src_scope.to_owned(), mem_id.to_owned())) {
+                    continue;
                 }
+                let Ok(record) = outbound::eligible(db, src_scope, mem_id) else {
+                    continue;
+                };
+                if record["semantic_key"] == "trip"
+                    || (src_scope != scope_id && record["kind"] != "preference")
+                {
+                    continue;
+                }
+                let Some(category) = record["kind"].as_str() else {
+                    continue;
+                };
+                let Some(version) = record["version"].as_i64() else {
+                    continue;
+                };
+                let Ok(excerpt) = outbound::memory_excerpt(&record) else {
+                    continue;
+                };
+                if excerpt.trim().is_empty() || excerpt.len() > 1200 {
+                    continue;
+                }
+                let candidate = Reference::Memory {
+                    category: category.to_owned(),
+                    excerpt,
+                };
+                if references.contains(&candidate) {
+                    continue;
+                }
+                references.push(candidate);
+                binding_refs.push(serde_json::json!({
+                    "id": mem_id,
+                    "scope_id": src_scope,
+                    "version": version,
+                }));
+                seen_memories.insert((src_scope.to_owned(), mem_id.to_owned()));
+                mem_count += 1;
+                added += 1;
             }
             EvidenceKind::Wiki if wiki_count < 2 => {
-                let excerpt = hit.span.excerpt.trim();
-                if excerpt.is_empty() || excerpt.chars().count() > 2000 {
+                if scope_id != "personal" {
                     continue;
                 }
-                let version = hit.span.source_ref.revision.parse::<i64>().ok();
-                let candidate = Reference::Wiki {
+                let excerpt = hit.span.excerpt.trim();
+                if hit.title.trim().is_empty()
+                    || hit.title.len() > 512
+                    || excerpt.is_empty()
+                    || wiki_excerpt_bytes + excerpt.len() > 6000
+                {
+                    continue;
+                }
+                if references
+                    .iter()
+                    .any(|r| matches!(r, Reference::Wiki { title, .. } if title == &hit.title))
+                {
+                    continue;
+                }
+                let page = hit.span.source_ref.native_key.clone();
+                let page_dedup = page.trim().to_lowercase();
+                if seen_wiki_pages.contains(&page_dedup) {
+                    continue;
+                }
+                let (version, sources) = if let Ok(ver) = hit.span.source_ref.revision.parse::<u64>()
+                {
+                    (Some(ver), Vec::new())
+                } else if let Some(source_id) = hit.span.source_ref.revision.strip_prefix("auto:") {
+                    if source_id.is_empty() {
+                        continue;
+                    }
+                    (None, vec![source_id.to_owned()])
+                } else {
+                    continue;
+                };
+                wiki_excerpt_bytes += excerpt.len();
+                references.push(Reference::Wiki {
                     title: hit.title.clone(),
                     excerpt: excerpt.to_owned(),
-                    version: version.and_then(|v| u64::try_from(v).ok()),
-                };
-                if !references.contains(&candidate) {
-                    references.push(candidate);
-                    wiki_count += 1;
-                    added += 1;
-                    let src = SourceRef::Wiki {
-                        page: hit.span.source_ref.native_key.clone(),
-                        version,
-                        material_ids: Vec::new(),
-                    };
-                    if !active_sources.contains(&src) {
-                        active_sources.push(src);
-                    }
-                }
+                    version,
+                });
+                binding_refs.push(serde_json::json!({
+                    "page": page,
+                    "sources": sources,
+                }));
+                seen_wiki_pages.insert(page_dedup);
+                wiki_count += 1;
+                added += 1;
             }
             _ => {}
         }
@@ -268,37 +595,133 @@ fn retrieve_v4_references(
     }
 }
 
-fn collect_active_sources(references: &[Reference], bindings: &Value, scope_id: &str) -> Vec<SourceRef> {
-    let mut sources = Vec::new();
-    if let Some(mems) = bindings.get("memories").and_then(Value::as_array) {
-        for m in mems {
-            if let Some(id) = m.get("id").and_then(Value::as_str) {
-                let version = m.get("version").and_then(Value::as_i64).unwrap_or(1);
-                let sc = m.get("scope_id").and_then(Value::as_str).unwrap_or(scope_id);
+fn derive_sources_and_sent(
+    binding_refs: &[Value],
+    references: &[Reference],
+    fallback_scope: &str,
+) -> (Vec<SourceRef>, Vec<SentRef>) {
+    let mut active_sources = Vec::new();
+    let mut sent = Vec::new();
+    for (key, reference) in binding_refs.iter().zip(references) {
+        match reference {
+            Reference::Memory { category, .. } => {
+                let id = key["id"].as_str().unwrap_or_default().to_owned();
+                let sc = key["scope_id"]
+                    .as_str()
+                    .unwrap_or(fallback_scope)
+                    .to_owned();
+                let version = key["version"].as_i64().unwrap_or(1);
                 let src = SourceRef::Memory {
-                    scope_id: sc.to_owned(),
-                    id: id.to_owned(),
+                    scope_id: sc.clone(),
+                    id: id.clone(),
                     version,
                 };
-                if !sources.contains(&src) {
-                    sources.push(src);
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
                 }
+                sent.push(SentRef::Memory {
+                    id,
+                    scope_id: sc,
+                    category: category.clone(),
+                    version,
+                });
+            }
+            Reference::Trip { .. } => {
+                let id = key["id"].as_str().unwrap_or_default().to_owned();
+                let sc = key["scope_id"]
+                    .as_str()
+                    .unwrap_or(fallback_scope)
+                    .to_owned();
+                let version = key["version"].as_i64().unwrap_or(1);
+                let src = SourceRef::Memory {
+                    scope_id: sc.clone(),
+                    id: id.clone(),
+                    version,
+                };
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
+                }
+                sent.push(SentRef::Trip {
+                    id,
+                    scope_id: sc,
+                    version,
+                });
+            }
+            Reference::Wiki { title, version, .. } => {
+                let page = key["page"].as_str().unwrap_or(title).to_owned();
+                let sources: Vec<String> = serde_json::from_value(key["sources"].clone())
+                    .unwrap_or_default();
+                let src = SourceRef::Wiki {
+                    page,
+                    version: version.and_then(|v| i64::try_from(v).ok()),
+                    material_ids: sources.clone(),
+                };
+                if !active_sources.contains(&src) {
+                    active_sources.push(src);
+                }
+                sent.push(SentRef::Wiki {
+                    title: title.clone(),
+                    version: *version,
+                    sources: (!sources.is_empty()).then_some(sources),
+                });
             }
         }
     }
-    for r in references {
-        if let Reference::Wiki { title, version, .. } = r {
-            let src = SourceRef::Wiki {
-                page: title.clone(),
-                version: version.and_then(|v| i64::try_from(v).ok()),
-                material_ids: Vec::new(),
-            };
-            if !sources.contains(&src) {
-                sources.push(src);
-            }
-        }
+    (active_sources, sent)
+}
+
+fn bind_turn_references(
+    db: &Connection,
+    bindings: &Value,
+    mut references: Vec<Reference>,
+    history: &mut Vec<Turn>,
+    question: &str,
+) -> Result<BoundTurn> {
+    let scope_id = bindings["scope_id"]
+        .as_str()
+        .unwrap_or("personal")
+        .to_owned();
+    let include_prefs = bindings["preferences"] == true && scope_id != "personal";
+    let auto_retrieve = bindings["auto_retrieve"].as_bool().unwrap_or(false);
+    let retrieval_query = bindings["retrieval_query"]
+        .as_str()
+        .unwrap_or(question);
+    let mut effective_bindings = bindings.clone();
+    let mut binding_refs = effective_bindings
+        .get("references")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or("referenceError")?;
+    if binding_refs.len() != references.len() {
+        return Err("referenceError");
     }
-    sources
+
+    let retrieval = if auto_retrieve && retrieval_query.trim().chars().count() >= 2 {
+        Some(retrieve_v4_references(
+            db,
+            &scope_id,
+            include_prefs,
+            retrieval_query,
+            &mut references,
+            &mut binding_refs,
+        ))
+    } else {
+        None
+    };
+
+    effective_bindings["references"] = Value::Array(binding_refs.clone());
+    // Bind and validate the complete reference set (including v4-retrieved sources and revisions).
+    let guard = outbound::bind(db, &effective_bindings, &references, history)
+        .map_err(|_| "referenceError")?;
+    let (active_sources, sent) = derive_sources_and_sent(&binding_refs, &references, &scope_id);
+
+    Ok(BoundTurn {
+        guard,
+        references,
+        active_sources,
+        sent,
+        retrieval,
+    })
 }
 
 fn prepare(
@@ -317,6 +740,7 @@ fn prepare(
         local: profile.local(),
         extraction: false,
         destination: profile.destination(),
+        sent: None,
         retrieval: None,
     };
     Ok(Prepared {
@@ -346,28 +770,14 @@ pub async fn prepare_turn(
     no_record: Option<bool>,
 ) -> Result<Preview> {
     crate::storage::require_main_window(&window, "referenceError")?;
-    let mut references = references.unwrap_or_default();
+    let references = references.unwrap_or_default();
     let mut history = history;
     let scope_id = bindings["scope_id"]
         .as_str()
         .unwrap_or("personal")
         .to_owned();
-    let use_v4 = bindings["use_v4_retrieval"].as_bool().unwrap_or(false);
-    let mut active_sources = collect_active_sources(&references, &bindings, &scope_id);
-    let mut retrieval_summary: Option<RetrievalSummary> = None;
-    let guard = storage.with_db(&window, "storageError", |db| {
-        let g = outbound::bind(db, &bindings, &references, &mut history)
-            .map_err(|_| "referenceError")?;
-        if use_v4 && question.trim().chars().count() >= 2 {
-            retrieval_summary = Some(retrieve_v4_references(
-                db,
-                &scope_id,
-                &question,
-                &mut references,
-                &mut active_sources,
-            ));
-        }
-        Ok(g)
+    let bound = storage.with_db(&window, "storageError", |db| {
+        bind_turn_references(db, &bindings, references, &mut history, &question)
     })?;
     let running = state.running.lock().unwrap_or_else(|e| e.into_inner());
     if running.is_some() {
@@ -386,14 +796,15 @@ pub async fn prepare_turn(
             &question,
         )
     };
-    let mut plan = prepare(id.clone(), profile, history, question, references)?;
-    plan.guard = Some(guard);
+    let mut plan = prepare(id.clone(), profile, history, question, bound.references)?;
+    plan.guard = Some(bound.guard);
     plan.preview.extraction = extraction.is_some();
-    plan.preview.retrieval = retrieval_summary;
+    plan.preview.sent = Some(bound.sent);
+    plan.preview.retrieval = bound.retrieval;
     plan.extraction = extraction;
     plan.chat = bindings["chat"].as_i64().unwrap_or(0);
     plan.scope_id = scope_id;
-    plan.active_sources = active_sources;
+    plan.active_sources = bound.active_sources;
     let preview = plan.preview.clone();
     *pending_slot = Some(plan);
     drop(pending_slot);
@@ -682,14 +1093,28 @@ mod tests {
         );
     }
 
+    fn setup_workspace_chat(db: &Connection, scope_id: &str, chat_id: i64) {
+        db.execute(
+            "INSERT OR REPLACE INTO chats(id, scope_id, draft) VALUES(?1, ?2, '')",
+            rusqlite::params![chat_id, scope_id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE workspace SET state = ?1 WHERE singleton = 1",
+            [serde_json::json!({ "selected": chat_id, "nextId": chat_id + 1 }).to_string()],
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn v4_retrieval_collects_scoped_references_and_active_sources() {
+    fn v4_retrieval_collects_scoped_references_and_binds_memory_guard() {
         use agent_core::memory::service::execute;
         use serde_json::json;
 
         let dir = tempfile::tempdir().unwrap();
         let mut db = agent_core::storage::open(dir.path()).unwrap();
-        execute(
+        setup_workspace_chat(&db, "personal", 0);
+        let stored = execute(
             &mut db,
             &json!({
                 "action": "store",
@@ -701,6 +1126,7 @@ mod tests {
             }),
         )
         .unwrap();
+        let mem_id = stored["memory_id"].as_str().unwrap().to_owned();
         let proj = execute(
             &mut db,
             &json!({"action": "create_scope", "op_id": "h-v4-scope", "label": "Other"}),
@@ -720,16 +1146,269 @@ mod tests {
         )
         .unwrap();
 
-        let mut refs = Vec::new();
-        let mut active = Vec::new();
-        let summary = retrieve_v4_references(&db, "personal", "SQLite", &mut refs, &mut active);
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        let summary = bound.retrieval.as_ref().unwrap();
         assert!(summary.found >= 1);
         assert_eq!(summary.added_references, 1);
-        assert_eq!(refs.len(), 1);
-        assert_eq!(active.len(), 1);
+        assert_eq!(bound.references.len(), 1);
+        assert_eq!(bound.active_sources.len(), 1);
+        assert_eq!(bound.sent.len(), 1);
         assert!(matches!(
-            &active[0],
-            SourceRef::Memory { scope_id, .. } if scope_id == "personal"
+            &bound.active_sources[0],
+            SourceRef::Memory { scope_id, id, .. } if scope_id == "personal" && id == &mem_id
         ));
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Memory { scope_id, id, .. } if scope_id == "personal" && id == &mem_id
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        // Forgetting the retrieved memory between preview and execution must fail Guard::check.
+        execute(
+            &mut db,
+            &json!({
+                "action": "forget",
+                "scope_id": "personal",
+                "op_id": "h-v4-forget",
+                "memory_id": mem_id,
+                "expected_version": 1
+            }),
+        )
+        .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn v4_retrieved_wiki_revision_is_bound_into_outbound_guard() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('atlas architecture', 1, 'Atlas uses SQLite locally.')",
+            [],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(
+            &bound.references[0],
+            Reference::Wiki { version: Some(1), .. }
+        ));
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Wiki { version: Some(1), sources: None, .. }
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        // Inserting a newer Wiki revision does not bump memory sequence,
+        // yet Guard::check must still reject the stale excerpt.
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('atlas architecture', 2, 'Atlas migrated to Postgres.')",
+            [],
+        )
+        .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn v4_retrieved_auto_wiki_material_deletion_invalidates_outbound_guard() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        db.execute(
+            "INSERT INTO materials(id, name, kind, body) VALUES('mat-1', 'notes.md', 'md', X'00')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wiki(source, model, entries) VALUES('mat-1', 'local', ?1)",
+            [json!([{ "title": "Coast Trail", "summary": "Bay trail has a lighthouse" }]).to_string()],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "lighthouse")
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(
+            &bound.sent[0],
+            SentRef::Wiki { version: None, sources: Some(s), .. } if s == &vec!["mat-1".to_owned()]
+        ));
+        assert!(bound.guard.check(&db).is_ok());
+
+        db.execute("DELETE FROM materials WHERE id = 'mat-1'", [])
+            .unwrap();
+        assert!(bound.guard.check(&db).is_err());
+    }
+
+    #[test]
+    fn bind_turn_skips_v4_retrieval_when_auto_retrieve_is_false() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "h-v4-disabled",
+                "kind": "decision",
+                "title": "Atlas DB",
+                "body": "Atlas uses SQLite for local storage"
+            }),
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": false,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, "SQLite")
+            .unwrap();
+        assert!(bound.retrieval.is_none());
+        assert!(bound.references.is_empty());
+        assert!(bound.sent.is_empty());
+        assert!(bound.guard.check(&db).is_ok());
+    }
+
+    #[test]
+    fn v4_retrieval_matches_natural_language_questions_in_english_and_chinese() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        setup_workspace_chat(&db, "personal", 0);
+        execute(
+            &mut db,
+            &json!({
+                "action": "store",
+                "scope_id": "personal",
+                "op_id": "h-v4-nl-mem",
+                "kind": "decision",
+                "title": "Atlas DB",
+                "body": "Atlas uses SQLite for local storage"
+            }),
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wiki_revisions(page, version, body) VALUES('海岸步道', 1, '海岸步道沿途有一座白色灯塔。')",
+            [],
+        )
+        .unwrap();
+
+        let bindings = json!({
+            "chat": 0,
+            "scope_id": "personal",
+            "preferences": false,
+            "auto_retrieve": true,
+            "references": []
+        });
+
+        for question in [
+            "Why did Atlas choose SQLite?",
+            "Atlas 项目为什么决定用 SQLite？",
+        ] {
+            let mut history = Vec::new();
+            let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, question)
+                .unwrap();
+            assert_eq!(bound.references.len(), 1, "question={question}");
+            assert!(matches!(&bound.references[0], Reference::Memory { .. }));
+            assert!(bound.guard.check(&db).is_ok());
+            assert!(prepare("nl".into(), local(), history, question.into(), bound.references).is_ok());
+        }
+
+        let mut history = Vec::new();
+        let wiki_q = "请帮我介绍一下海岸步道上有什么灯塔？";
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, wiki_q).unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert!(matches!(&bound.references[0], Reference::Wiki { version: Some(1), .. }));
+        assert!(bound.guard.check(&db).is_ok());
+        assert!(prepare("nl-wiki".into(), local(), history, wiki_q.into(), bound.references).is_ok());
+    }
+
+    #[test]
+    fn v4_retrieval_deduplicates_identical_memory_content_across_scopes() {
+        use agent_core::memory::service::execute;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = agent_core::storage::open(dir.path()).unwrap();
+        let proj = execute(
+            &mut db,
+            &json!({"action": "create_scope", "op_id": "h-v4-dedup-scope", "label": "Atlas"}),
+        )
+        .unwrap();
+        let proj_scope = proj["scope"]["id"].as_str().unwrap().to_owned();
+        setup_workspace_chat(&db, &proj_scope, 1);
+
+        for (scope_id, op_id) in [("personal", "h-v4-dup-1"), (proj_scope.as_str(), "h-v4-dup-2")] {
+            execute(
+                &mut db,
+                &json!({
+                    "action": "store",
+                    "scope_id": scope_id,
+                    "op_id": op_id,
+                    "kind": "preference",
+                    "title": "Reply style",
+                    "body": "Prefer concise bullet replies"
+                }),
+            )
+            .unwrap();
+        }
+
+        let bindings = json!({
+            "chat": 1,
+            "scope_id": proj_scope,
+            "preferences": true,
+            "auto_retrieve": true,
+            "references": []
+        });
+        let mut history = Vec::new();
+        let question = "How should I format concise bullet replies?";
+        let bound = bind_turn_references(&db, &bindings, Vec::new(), &mut history, question)
+            .unwrap();
+        assert_eq!(bound.references.len(), 1);
+        assert_eq!(bound.sent.len(), 1);
+        assert!(bound.guard.check(&db).is_ok());
+        // Must pass context::budget::build without duplicate (category, excerpt) referenceError.
+        assert!(prepare("dedup".into(), local(), history, question.into(), bound.references).is_ok());
     }
 }

@@ -24,7 +24,7 @@
 
 React 管理设置、引用记录与流式展示。[上下文模块](../../crates/agent-core/src/context/budget.rs) 从当前会话选取最近最多 6 轮未附引用的模型问答，输入上限为 16,000 字节，含引用和历史合计最多 24,000 字节。模型没有工具执行、活动感知或直接写入记忆的权限。
 
-[前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts) 先执行[本地检索](../../packages/agent-runtime/context/retrieval.ts)，再将流式请求交给 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)。桌面端通过 DesktopSecurityGate 核对聊天请求。
+[前端回合入口](../../packages/agent-runtime/pi/piRuntime.ts)在桌面端将自动记忆与 Wiki 检索统一交给 [Rust 执行控制器](../../apps/desktop/native/src/harness.rs)（`RetrievalSession`）完成，并将完整引用集合纳入 `outbound::Guard` 绑定与校验后回传权威 `sent` 审计明细给前端，再交由 [Rust 运行时](../../crates/agent-runtime/src/runner.rs)流式执行。桌面端通过 `DesktopSecurityGate` 复核该 guard，浏览器/非桌面环境保留[本地检索](../../packages/agent-runtime/context/retrieval.ts)。
 
 [自动记忆提取](../../apps/desktop/native/src/memory_extract.rs)在工作区备份外以 `memory-grants/global` 保存全局[开关](../../apps/desktop/native/src/memory_extract/permission.rs)，默认开启，并保留旧的按服务关闭记录直到手动覆盖。Rust 将成功回合绑定到原模型、空间、会话和问题。切换当前模型不会取消进行中的提取；更换或删除密钥以及关闭开关会取消待处理任务并清空临时上下文。可用历史为同一会话中跨模型的最近最多 3 条用户提问，仅限同一空间（不回填）。标记 `noRecord` 的轮次同时跳过前端规则、行程写入、模型提取及后续轮次的历史回看，但保留聊天记录与既有外发规则。提取提示词会附带这些符合条件的历史轮次中已保存且未编辑的记忆，同一空间内的原生提取只对忽略大小写和空白差异后正文相同、事件时间一致的记录自动去重，追加独立来源。发送、重试和写入前重新检查来源与授权；关闭开关无法收回已发出的内容。
 

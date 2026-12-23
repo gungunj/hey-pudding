@@ -1,0 +1,419 @@
+.memory-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: #fffefb;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.memory-canvas-legend {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 254, 251, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(154, 140, 124, 0.2);
+  box-shadow: 0 3px 12px rgba(68, 52, 32, 0.05);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #544b42;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend-item.entity i {
+  background: #e69148;
+}
+.legend-item.decision i {
+  background: #6396c8;
+}
+.legend-item.event i {
+  background: #78b865;
+}
+.legend-item.preference i {
+  background: #9d75b8;
+}
+
+.memory-canvas-zoom {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(255, 254, 251, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(154, 140, 124, 0.2);
+  box-shadow: 0 3px 12px rgba(68, 52, 32, 0.06);
+  color: #544b42;
+}
+
+.memory-canvas-zoom button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #544b42;
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.memory-canvas-zoom button:hover {
+  background: #f5efe4;
+  color: #1f1b16;
+}
+
+.zoom-value {
+  min-width: 36px;
+  text-align: center;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #6b6156;
+}
+
+.zoom-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(154, 140, 124, 0.2);
+  margin: 0 2px;
+}
+
+.memory-canvas-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  user-select: none;
+}
+
+.memory-canvas-svg:active {
+  cursor: grabbing;
+}
+
+.mc-edge-group {
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mc-edge {
+  fill: none;
+  stroke: #d4cbc0;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  transition: stroke 0.22s ease, stroke-width 0.22s ease;
+}
+
+.mc-edge.kind-source {
+  stroke: #b997d1;
+  stroke-dasharray: 5 5;
+}
+
+.mc-edge.highlighted {
+  stroke: #e69148;
+  stroke-width: 2;
+}
+
+.mc-edge-flow {
+  fill: none;
+  stroke: #e06c5c;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-dasharray: 8 18;
+  animation: mc-flow 1.6s linear infinite;
+  pointer-events: none;
+}
+
+.mc-edge-pill {
+  fill: #fffefb;
+  stroke: rgba(154, 140, 124, 0.24);
+  stroke-width: 1;
+}
+
+.mc-edge-pill.highlighted {
+  fill: #fff7eb;
+  stroke: rgba(230, 145, 72, 0.52);
+}
+
+.mc-edge-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  fill: #7d7368;
+  pointer-events: none;
+}
+
+.mc-edge-label.highlighted {
+  fill: #b85d1c;
+  font-weight: 600;
+}
+
+.mc-node {
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mc-node.clickable {
+  cursor: pointer;
+  outline: none;
+}
+
+.mc-node:focus-visible .mc-node-inner {
+  transform: scale(1.08);
+}
+
+.mc-node:focus-visible .mc-sketch-stroke.primary {
+  stroke-width: 2.8;
+}
+
+.mc-node-inner {
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.mc-node.clickable:hover .mc-node-inner,
+.mc-node.selected .mc-node-inner {
+  transform: scale(1.08);
+}
+
+.mc-paper-base {
+  fill: #fffefb;
+}
+
+.mc-hatch-fill {
+  transition: opacity 0.2s ease;
+}
+
+.mc-node.selected .mc-hatch-fill,
+.mc-node.hovered .mc-hatch-fill {
+  opacity: 1.25;
+}
+
+.mc-sketch-stroke {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke-width 0.2s ease;
+}
+
+.mc-sketch-stroke.primary {
+  stroke-width: 1.9;
+}
+
+.mc-sketch-stroke.secondary {
+  stroke-width: 1.1;
+  opacity: 0.55;
+}
+
+.mc-sketch-halo {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 360;
+  stroke-dashoffset: 0;
+  opacity: 0.55;
+  animation: mc-draw-ring 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Colored-pencil palette from the hand-drawn reference */
+.mc-node.kind-entity .mc-sketch-stroke,
+.mc-node.kind-entity .mc-sketch-halo {
+  stroke: #e69148;
+}
+
+.mc-node.kind-decision .mc-sketch-stroke,
+.mc-node.kind-decision .mc-sketch-halo {
+  stroke: #6396c8;
+}
+
+.mc-node.kind-event .mc-sketch-stroke,
+.mc-node.kind-event .mc-sketch-halo {
+  stroke: #78b865;
+}
+
+.mc-node.kind-preference .mc-sketch-stroke,
+.mc-node.kind-preference .mc-sketch-halo {
+  stroke: #9d75b8;
+}
+
+.mc-node.kind-trip .mc-sketch-stroke,
+.mc-node.kind-trip .mc-sketch-halo {
+  stroke: #5fb4a2;
+}
+
+.mc-node.selected .mc-sketch-stroke.primary,
+.mc-node.hovered .mc-sketch-stroke.primary {
+  stroke-width: 2.5;
+}
+
+.mc-label {
+  font-size: 11px;
+  font-weight: 600;
+  fill: #241e18;
+  letter-spacing: -0.01em;
+  pointer-events: none;
+}
+
+.mc-sub {
+  font-size: 9px;
+  font-weight: 450;
+  fill: #786e63;
+  pointer-events: none;
+}
+
+.mc-node.kind-entity .mc-label {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mc-node.kind-entity .mc-sub {
+  fill: #b46d2b;
+}
+
+.memory-canvas-tooltip {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  max-width: min(360px, calc(100% - 170px));
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(255, 254, 251, 0.95);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(154, 140, 124, 0.22);
+  box-shadow: 0 8px 24px rgba(56, 42, 24, 0.09);
+  pointer-events: none;
+  z-index: 3;
+  animation: mc-tip-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.memory-canvas-tooltip p {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #2b241c;
+}
+
+.memory-canvas-pagination {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+.memory-canvas-more {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 254, 251, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(154, 140, 124, 0.24);
+  box-shadow: 0 3px 12px rgba(68, 52, 32, 0.06);
+  color: #3a3026;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.memory-canvas-more:hover {
+  background: #fff7eb;
+  border-color: rgba(230, 145, 72, 0.55);
+  color: #1f1b16;
+}
+
+.memory-canvas-truncated {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 254, 251, 0.92);
+  border: 1px solid rgba(154, 140, 124, 0.2);
+  color: #7b7166;
+  font-size: 11.5px;
+}
+
+.memory-canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 62px;
+  pointer-events: none;
+}
+
+.memory-canvas-empty p {
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(255, 254, 251, 0.94);
+  border: 1px solid rgba(154, 140, 124, 0.2);
+  box-shadow: 0 4px 14px rgba(56, 42, 24, 0.05);
+  font-size: 12.5px;
+  color: #6b6055;
+}
+
+@keyframes mc-draw-ring {
+  from {
+    stroke-dashoffset: 360;
+    opacity: 0.15;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.55;
+  }
+}
+
+@keyframes mc-flow {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
+
+@keyframes mc-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-edge-flow,
+  .mc-sketch-halo,
+  .memory-canvas-tooltip {
+    animation: none;
+  }
+  .mc-edge-group,
+  .mc-edge,
+  .mc-node,
+  .mc-node-inner,
+  .mc-sketch-stroke {
+    transition: none;
+  }
+}

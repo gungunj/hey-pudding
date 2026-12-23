@@ -145,3 +145,13 @@
   background: #fbf1e2;
   font-size: 13px;
 }
+.capture-bar-unsure {
+  background: #fdf4e5;
+  border-color: #efd8b4;
+}
+.capture-bar-primary {
+  background: #1f1b16 !important;
+  color: #fffdf9 !important;
+  border-radius: 6px;
+  padding: 3px 8px !important;
+}

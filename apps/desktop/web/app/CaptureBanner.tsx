@@ -52,31 +52,63 @@ export function MemoryNoticeBar({
   items,
   onView,
   onUndo,
+  onConfirm,
+  onReject,
   onDismiss,
 }: {
   items: MemoryNoticeItem[];
   onView: (id: string) => void;
   onUndo: (items: MemoryNoticeItem[]) => void;
+  onConfirm?: (items: MemoryNoticeItem[]) => void;
+  onReject?: (items: MemoryNoticeItem[]) => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
   if (!items.length) return null;
+  const pendingItems = items.filter((i) => i.pending);
+  const isPending = pendingItems.length > 0;
   return (
-    <div className="capture-bar" role="status">
+    <div
+      className={`capture-bar${isPending ? " capture-bar-unsure" : ""}`}
+      role="status"
+    >
       <Sparkles size={15} />
       <span className="truncate">
-        {items.length === 1
-          ? t("memoryCapturedOne", { title: items[0].title })
-          : t("memoryCapturedMany", {
-              count: items.length,
-              title: items[0].title,
-            })}
+        {isPending
+          ? pendingItems.length === 1
+            ? t("memoryUnsureOne", { title: pendingItems[0].title })
+            : t("memoryUnsureMany", {
+                count: pendingItems.length,
+                title: pendingItems[0].title,
+              })
+          : items.length === 1
+            ? t("memoryCapturedOne", { title: items[0].title })
+            : t("memoryCapturedMany", {
+                count: items.length,
+                title: items[0].title,
+              })}
       </span>
-      <button onClick={() => onView(items[0].id)}>{t("viewMemory")}</button>
-      <button onClick={() => onUndo(items)}>
-        <Undo2 size={14} />
-        {t("undoMemory")}
-      </button>
+      {isPending && onConfirm && onReject ? (
+        <>
+          <button
+            className="capture-bar-primary"
+            onClick={() => onConfirm(pendingItems)}
+          >
+            {t("acceptInlineMemory")}
+          </button>
+          <button onClick={() => onReject(pendingItems)}>
+            {t("dismissInlineMemory")}
+          </button>
+        </>
+      ) : (
+        <>
+          <button onClick={() => onView(items[0].id)}>{t("viewMemory")}</button>
+          <button onClick={() => onUndo(items)}>
+            <Undo2 size={14} />
+            {t("undoMemory")}
+          </button>
+        </>
+      )}
       <button aria-label={t("close")} onClick={onDismiss}>
         <X size={14} />
       </button>
