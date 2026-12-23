@@ -466,6 +466,9 @@ export function Review({ initial, autoEdit, menu, jump, openNote }: Props) {
               hits={page?.hits ?? []}
               spaceLabel={currentScopeLabel}
               selectedId={id}
+              hasMore={!!page?.next_cursor}
+              truncated={!!page?.truncated}
+              onLoadMore={more}
               onSelect={(memoryId) => {
                 setSelectedPassage(undefined);
                 setFocus(memoryId);

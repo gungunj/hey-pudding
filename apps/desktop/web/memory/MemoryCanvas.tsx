@@ -326,11 +326,17 @@ function curveGeometry(a: CanvasNode, b: CanvasNode, bend = 14) {
 export function MemoryCanvas({
   hits,
   selectedId,
+  hasMore,
+  truncated,
+  onLoadMore,
   onSelect,
 }: {
   hits: MemoryHit[];
   spaceLabel?: string;
   selectedId?: string;
+  hasMore?: boolean;
+  truncated?: boolean;
+  onLoadMore?: () => void;
   onSelect: (memoryId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -526,22 +532,41 @@ export function MemoryCanvas({
             const [strokeA, strokeB] = sketchDoubleCircle(node.r, node.seed, 1.55);
             const haloPath = sketchCirclePath(node.r + 6, node.seed + 31, 1.9, 0.35);
 
+            const activateNode = () => {
+              if (node.kind === "entity") {
+                setFocusedHubId((cur) => (cur === node.id ? null : node.id));
+              } else {
+                setFocusedHubId(null);
+                onSelect(node.id);
+              }
+            };
+
             return (
               <g
                 key={node.id}
                 transform={`translate(${node.x}, ${node.y})`}
                 className={`mc-node kind-${node.kind}${isSelected ? " selected" : ""}${isHovered ? " hovered" : ""} clickable`}
                 style={{ opacity: isDimmed ? 0.22 : 1 }}
+                role="button"
+                tabIndex={0}
+                aria-label={node.fullText}
+                aria-pressed={isSelected}
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                onClick={() => {
-                  if (node.kind === "entity") {
-                    setFocusedHubId((cur) => (cur === node.id ? null : node.id));
-                  } else {
+                onFocus={() => setHoveredId(node.id)}
+                onBlur={() =>
+                  setHoveredId((cur) => (cur === node.id ? null : cur))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    activateNode();
+                  } else if (e.key === "Escape") {
                     setFocusedHubId(null);
-                    onSelect(node.id);
+                    setHoveredId(null);
                   }
                 }}
+                onClick={activateNode}
               >
                 <g className="mc-node-inner">
                   <circle r={node.r - 1} className="mc-paper-base" />
@@ -622,6 +647,24 @@ export function MemoryCanvas({
               : t(hoveredNode.kind === "trip" ? "tripEvent" : hoveredNode.kind)}
           </span>
           <p>{hoveredNode.fullText}</p>
+        </div>
+      )}
+
+      {(hasMore || truncated) && (
+        <div className="memory-canvas-pagination">
+          {hasMore && onLoadMore ? (
+            <button
+              type="button"
+              className="memory-canvas-more"
+              onClick={onLoadMore}
+            >
+              {t("moreClaims")}
+            </button>
+          ) : truncated ? (
+            <small className="memory-canvas-truncated">
+              {t("claimPartial")}
+            </small>
+          ) : null}
         </div>
       )}
 

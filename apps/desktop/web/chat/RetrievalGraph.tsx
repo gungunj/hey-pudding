@@ -434,14 +434,31 @@ export function RetrievalGraph({
                 {satellites.map((node) => {
                   const active = hoveredId === null || hoveredId === node.id;
                   const [sA, sB] = sketchDoubleCircle(node.r, node.seed, 1.2);
+                  const interactive = !!node.memoryId;
                   return (
                     <g
                       key={node.id}
                       transform={`translate(${node.x}, ${node.y})`}
-                      className={`rg-node kind-${node.kind}${node.memoryId ? " clickable" : ""}${hoveredId === node.id ? " hovered" : ""}`}
+                      className={`rg-node kind-${node.kind}${interactive ? " clickable" : ""}${hoveredId === node.id ? " hovered" : ""}`}
                       style={{ opacity: active ? 1 : 0.28 }}
+                      role={interactive ? "button" : undefined}
+                      tabIndex={interactive ? 0 : undefined}
+                      aria-label={interactive ? node.fullText : undefined}
                       onMouseEnter={() => setHoveredId(node.id)}
                       onMouseLeave={() => setHoveredId(null)}
+                      onFocus={() => setHoveredId(node.id)}
+                      onBlur={() =>
+                        setHoveredId((cur) => (cur === node.id ? null : cur))
+                      }
+                      onKeyDown={(e) => {
+                        if (
+                          interactive &&
+                          (e.key === "Enter" || e.key === " ")
+                        ) {
+                          e.preventDefault();
+                          onSelectMemory(node.memoryId!);
+                        }
+                      }}
                       onClick={() => {
                         if (node.memoryId) onSelectMemory(node.memoryId);
                       }}
@@ -471,8 +488,29 @@ export function RetrievalGraph({
                   <g
                     transform={`translate(${center.x}, ${center.y})`}
                     className={`rg-node kind-${center.kind}${onInspectTurn && mode === "active" ? " clickable" : ""}`}
+                    role={onInspectTurn && mode === "active" ? "button" : undefined}
+                    tabIndex={onInspectTurn && mode === "active" ? 0 : undefined}
+                    aria-label={
+                      onInspectTurn && mode === "active"
+                        ? center.fullText
+                        : undefined
+                    }
                     onMouseEnter={() => setHoveredId("center")}
                     onMouseLeave={() => setHoveredId(null)}
+                    onFocus={() => setHoveredId("center")}
+                    onBlur={() =>
+                      setHoveredId((cur) => (cur === "center" ? null : cur))
+                    }
+                    onKeyDown={(e) => {
+                      if (
+                        mode === "active" &&
+                        onInspectTurn &&
+                        (e.key === "Enter" || e.key === " ")
+                      ) {
+                        e.preventDefault();
+                        onInspectTurn();
+                      }
+                    }}
                     onClick={() => {
                       if (mode === "active" && onInspectTurn) onInspectTurn();
                     }}

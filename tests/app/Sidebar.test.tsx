@@ -21,6 +21,7 @@ vi.mock("@agent-runtime/pi/models", () => ({
 
 const { Sidebar } = await import("@desktop/app/Sidebar");
 const { RetrievalGraph } = await import("@desktop/chat/RetrievalGraph");
+const { MemoryCanvas } = await import("@desktop/memory/MemoryCanvas");
 
 it("renders unified navigation without standalone Home or pending badge", () => {
   const html = renderToStaticMarkup(
@@ -88,4 +89,33 @@ it("renders RetrievalGraph with matched memory and wiki nodes", () => {
   expect(html).toContain("retrieval-graph-svg");
   expect(html).toContain("retrievalGraphActive:2");
   expect(html).toContain("Atlas 架构");
+  expect(html).toContain('role="button"');
+  expect(html).toContain('tabindex="0"');
+});
+
+it("renders MemoryCanvas with keyboard-focusable nodes and pagination button", () => {
+  const html = renderToStaticMarkup(
+    <MemoryCanvas
+      hits={[
+        {
+          outbound: true,
+          memory_id: "m1",
+          version: 1,
+          title: "Atlas SQLite",
+          excerpt: "Atlas uses SQLite",
+          kind: "decision",
+          confirmation: "confirmed",
+          citations: [],
+        },
+      ]}
+      selectedId="m1"
+      hasMore
+      onLoadMore={() => {}}
+      onSelect={() => {}}
+    />,
+  );
+  expect(html).toContain('role="button"');
+  expect(html).toContain('tabindex="0"');
+  expect(html).toContain('aria-label="Atlas uses SQLite"');
+  expect(html).toContain("moreClaims");
 });

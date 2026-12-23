@@ -149,6 +149,15 @@
 
 .rg-node.clickable {
   cursor: pointer;
+  outline: none;
+}
+
+.rg-node:focus-visible .rg-node-inner {
+  transform: scale(1.08);
+}
+
+.rg-node:focus-visible .rg-sketch-stroke.primary {
+  stroke-width: 2.5;
 }
 
 .rg-node-inner {
